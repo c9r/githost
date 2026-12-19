@@ -47,6 +47,10 @@ const start = {
     waitsUntil: null,
     remoteControl: false,
     remoteControlUrl: null,
+    model: null,
+    effort: null,
+    modelFrom: null,
+    effortFrom: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -136,6 +140,10 @@ const sessionById = {
     waitsUntil: null,
     remoteControl: false,
     remoteControlUrl: null,
+    model: null,
+    effort: null,
+    modelFrom: null,
+    effortFrom: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -279,9 +287,6 @@ const wakeCheck = {
   body: {
     authors: [ACCOUNTS.person],
     at: 0,
-    reasons: [],
-    writer: null,
-    asked: null,
   },
   status: 200,
   answer: { wake: false, why: "no-session" },
@@ -323,9 +328,23 @@ const mod = {
   match: ["key", "session", "why"],
 } satisfies Fixture<Inbound.ModStartMessage, Session.ModStart>;
 
+/** Its owner's Account asks the agent to tell its listing row again (agents/retell). */
+const retell = {
+  name: "an owner asks its agent to tell its listing row again",
+  method: "POST",
+  route: "/session/retell",
+  path: "/session/retell",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "retell", for: "person" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
-  name: "an agent tells its owner its compact state, usage, budget and goal",
+  name: "an agent tells its owner its compact state and the runner it's on",
   method: "PUT",
   route: "/session/listed",
   path: "/session/listed",
@@ -336,19 +355,6 @@ const listed = {
     generation: 1,
     compact: { state: "asleep", since: 0, session: "s1" },
     runner: "r1",
-    goal: "acme/web#12",
-    usage: {
-      tokens: { uncached: 100, cached: 50, output: 20 },
-      activity: "idle",
-      activitySince: 0,
-    },
-    budget: {
-      budget: 5_000_000,
-      spent: 1_000,
-      allotted: 0,
-      unpriced: [],
-      exhaustedAt: null,
-    },
   },
   status: 204,
   answer: null,
@@ -384,6 +390,7 @@ const ends = {
     spentAt: null,
     remoteControl: false,
     remoteControlBy: null,
+    personId: ACCOUNTS.person,
   },
   match: [
     "revokedAt",
@@ -880,13 +887,14 @@ const reach = {
     session: null,
     exhausted: false,
     manage: true,
+    sees: true,
     grant: null,
   },
-  match: ["ownerId", "session", "exhausted", "manage"],
+  match: ["ownerId", "session", "exhausted", "manage", "sees"],
 } satisfies Fixture<null, Session.Reach>;
 
 const reachStranger = {
-  name: "a stranger's comment box sees the agent, and may not manage it",
+  name: "a stranger's comment box is told the agent isn't theirs to see or manage",
   method: "GET",
   route: "/session/reach",
   path: "/session/reach",
@@ -907,9 +915,10 @@ const reachStranger = {
     session: null,
     exhausted: false,
     manage: false,
+    sees: false,
     grant: null,
   },
-  match: ["ownerId", "manage"],
+  match: ["ownerId", "manage", "sees"],
 } satisfies Fixture<null, Session.Reach>;
 
 const claudeUsed = {
@@ -956,6 +965,7 @@ const SESSION_FIXTURES = {
   wakeCheck,
   mod,
   listed,
+  retell,
   sessionToken,
   ends,
   usage,

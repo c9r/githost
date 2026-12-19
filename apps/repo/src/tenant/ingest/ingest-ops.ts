@@ -7,6 +7,7 @@
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
 // throws denies its agent (fails closed) or, where it can't, stalls the stream as before (AUTHORITY).
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
+import { failedCause, failedWhy } from "@githost/lib/failed-turn";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -28,16 +29,23 @@ import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
 import { excerptIn } from "../../events/excerpt.ts";
+import { withoutSentence } from "../../events/words.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
 import * as TimelineSql from "../timeline/timeline-sql.ts";
+import type * as Listing from "../listing/listing.ts";
+import * as ListingFillOps from "../listing/listing-fill-ops.ts";
+import * as ListingSql from "../listing/listing-sql.ts";
+import * as RetiredSql from "../listing/retired-sql.ts";
+import * as SpendOps from "../listing/spend-ops.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import * as Ingest from "./ingest.ts";
 import {
   MAX_DELIVER_EVENTS,
   SEARCH_TEXT,
+  type AgentStopped,
   type DeliverAnswer,
   type StreamEvent,
   type StreamRef,
@@ -53,6 +61,12 @@ const isObject = (v: unknown): v is Json =>
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** A session moment's detail: a failed turn's as its cause (failed-turn.ts), whatever was sent. */
+function detailOf(v: unknown, why: Ingest.SessionWhy | null): string | null {
+  if (!isStr(v) || v.trim() === "") return null;
+  return why === "turn" ? failedCause(v) : failedWhy(v);
+}
 
 /** A feed event's subject, or null where it's absent or malformed: the event stands without it. */
 function parseSubject(v: unknown): Subject | null {
@@ -171,6 +185,30 @@ function queueOf(v: unknown): Reviews.Queue | null | undefined {
     : undefined;
 }
 
+/** A cause's and an about id's longest. */
+const MAX_STOPPED = 100;
+
+/** What stopped an agent, or null for nothing; undefined when it doesn't read. */
+function stoppedOf(v: unknown): AgentStopped | null | undefined {
+  if (v === null) return null;
+  if (!isObject(v) || !isObject(v.about)) return undefined;
+  const { kind, id } = v.about;
+  const isShort = (s: unknown): s is string =>
+    isStr(s) && s !== "" && s.length <= MAX_STOPPED;
+  return isShort(v.cause) &&
+    (kind === "account" || kind === "runner") &&
+    isShort(id) &&
+    isInt(v.since) &&
+    isIntOrNull(v.until)
+    ? {
+        cause: v.cause,
+        about: { kind, id },
+        since: v.since,
+        until: v.until,
+      }
+    : undefined;
+}
+
 /** A repository's label: a name, six hex digits of color, and whether it's deleted. */
 function labelOf(v: unknown): Reviews.Label | null {
   return isObject(v) &&
@@ -201,6 +239,26 @@ function addedOf(v: unknown): Reviews.PeopleAdded | null {
 
 /** The most mentions one event adds: the Repo's 50 a text (issues-parse.ts MENTIONS_MAX). */
 const MAX_ADDED_MENTIONS = 50;
+
+/** A run's compact states (auth's Session.Compact). */
+const RUN_STATES: readonly Listing.RunState[] = [
+  "starting",
+  "running",
+  "asleep",
+  "stopping",
+  "ended",
+  "unheard",
+  "none",
+];
+/** The longest goal a run fact carries: a repository's full name and an issue file's path. */
+const MAX_GOAL = 1024;
+/** The longest model id or effort a model fact carries, and the most models its cap names. */
+const MAX_MODEL = 128;
+const MAX_MODELS = 64;
+
+function isModelOrNull(v: unknown): v is string | null {
+  return v === null || (isStr(v) && v !== "" && v.length <= MAX_MODEL);
+}
 
 /** One event, or null when it isn't one this version knows how to apply. */
 function parseEvent(v: unknown): StreamEvent | null {
@@ -258,9 +316,78 @@ function parseEvent(v: unknown): StreamEvent | null {
             moment,
             why,
             until: moment === "waiting" && isInt(v.until) ? v.until : null,
-            detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
+            detail: detailOf(v.detail, why),
             // Absent from a moment its Account wrote before it said who.
             by: moment === "ended" && isInt(v.by) ? v.by : null,
+          }
+        : null;
+    }
+    case "account/run": {
+      const state = RUN_STATES.find((r) => r === v.state);
+      // Absent from a run its Account wrote before it said what stopped it.
+      const stopped = stoppedOf(v.stopped ?? null);
+      return isInt(v.accountId) &&
+        stopped !== undefined &&
+        state !== undefined &&
+        isIntOrNull(v.since) &&
+        (v.session === null || (isStr(v.session) && v.session !== "")) &&
+        (v.goal === null || (isStr(v.goal) && v.goal.length <= MAX_GOAL))
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            state,
+            since: v.since,
+            session: v.session,
+            goal: v.goal,
+            stopped,
+          }
+        : null;
+    }
+    case "account/spend":
+      return isInt(v.accountId) &&
+        isInt(v.spent) &&
+        v.spent >= 0 &&
+        isIntOrNull(v.budget) &&
+        isInt(v.allotted) &&
+        v.allotted >= 0 &&
+        isIntOrNull(v.exhaustedAt) &&
+        // Absent from a spend its Account told before it kept its own.
+        (v.own === undefined || (isInt(v.own) && v.own >= 0)) &&
+        (v.ownSince === undefined || isIntOrNull(v.ownSince))
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            spent: v.spent,
+            budget: v.budget,
+            allotted: v.allotted,
+            exhaustedAt: v.exhaustedAt,
+            own: v.own ?? null,
+            ownSince: v.ownSince ?? null,
+          }
+        : null;
+    case "account/model": {
+      const allowed = v.modelsAllowed;
+      const models = Array.isArray(allowed)
+        ? allowed.filter((m): m is string => m !== null && isModelOrNull(m))
+        : null;
+      return isInt(v.accountId) &&
+        isModelOrNull(v.model) &&
+        isModelOrNull(v.effort) &&
+        isModelOrNull(v.effortMax) &&
+        (allowed === null ||
+          (Array.isArray(allowed) &&
+            allowed.length <= MAX_MODELS &&
+            models?.length === allowed.length))
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            model: v.model,
+            effort: v.effort,
+            modelsAllowed: models,
+            effortMax: v.effortMax,
           }
         : null;
     }
@@ -361,7 +488,10 @@ function parseEvent(v: unknown): StreamEvent | null {
         isIntOrNull(v.pushedAt) &&
         isLastPush(v.lastPush) &&
         isInt(v.refs) &&
-        isInt(v.openPulls)
+        isInt(v.openPulls) &&
+        (v.archived === undefined || typeof v.archived === "boolean") &&
+        (v.publicStatuses === undefined ||
+          typeof v.publicStatuses === "boolean")
         ? {
             ...base,
             type: v.type,
@@ -374,6 +504,10 @@ function parseEvent(v: unknown): StreamEvent | null {
             lastPush: v.lastPush,
             refs: v.refs,
             openPulls: v.openPulls,
+            ...(v.archived === undefined ? {} : { archived: v.archived }),
+            ...(v.publicStatuses === undefined
+              ? {}
+              : { publicStatuses: v.publicStatuses }),
           }
         : null;
     case "repo/label": {
@@ -412,7 +546,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             actorId: v.actorId,
             actorHome: v.actorHome,
             kind: v.kind,
-            payload: v.payload,
+            payload: withoutSentence(v.payload),
             involved: v.involved,
             subject: parseSubject(v.subject),
             title: isStr(v.title) ? v.title : null,
@@ -527,6 +661,9 @@ function applyEvent(
     case "account/grant":
     case "account/chain":
     case "account/session":
+    case "account/run":
+    case "account/spend":
+    case "account/model":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -547,6 +684,8 @@ function applyEvent(
       if (stream.kind !== "repo" || stream.id !== e.entry.repoId) return false;
       break;
   }
+  const owner = context.entity.tenantId;
+  if (stream.kind === "account") ListingFillOps.before(context, stream.id);
   switch (e.type) {
     case "account/created":
       DirectorySql.putAccount(sql, {
@@ -556,14 +695,67 @@ function applyEvent(
         name: e.name,
         ownerId: e.ownerId,
       });
+      // The owner's listing: one row for each agent this Tenant is home to.
+      if (e.kind === "Bot" && e.ownerId === owner)
+        ListingSql.insert(sql, owner, {
+          accountId: e.accountId,
+          login: e.login,
+          name: e.name,
+          at: e.at,
+        });
       return true;
     case "account/renamed":
       DirectorySql.renameAccount(sql, e.accountId, e.login);
+      ListingSql.setNames(sql, e.accountId, { login: e.login });
       return true;
     case "account/profile":
       DirectorySql.setAccountName(sql, e.accountId, e.name);
+      ListingSql.setNames(sql, e.accountId, { name: e.name });
+      return true;
+    case "account/run":
+      ListingSql.setRun(
+        sql,
+        e.accountId,
+        { state: e.state, since: e.since, session: e.session },
+        e.goal,
+        e.stopped,
+        e.at,
+      );
+      return true;
+    case "account/spend":
+      if (
+        ListingSql.setSpend(
+          sql,
+          e.accountId,
+          {
+            spent: e.spent,
+            budget: e.budget,
+            allotted: e.allotted,
+            exhaustedAt: e.exhaustedAt,
+            own: e.own ?? null,
+            ownSince: e.ownSince ?? null,
+          },
+          e.at,
+        )
+      )
+        SpendOps.heard(context, Date.now());
+      return true;
+    case "account/model":
+      ListingSql.setChoice(
+        sql,
+        e.accountId,
+        {
+          model: e.model,
+          effort: e.effort,
+          modelsAllowed: e.modelsAllowed,
+          effortMax: e.effortMax,
+        },
+        e.at,
+      );
       return true;
     case "account/deleted":
+      ListingSql.remove(sql, e.accountId);
+      RetiredSql.remove(sql, e.accountId);
       DirectorySql.removeAccount(sql, e.accountId);
       ReachSql.deleteAgentKeys(sql, e.accountId);
       // The audit log keeps the id, and no longer says whose it was.
@@ -588,11 +780,15 @@ function applyEvent(
       return true;
     case "account/revoked":
       ReachOps.revoked(context, e.accountId);
+      ListingSql.setRevoked(sql, e.accountId, e.at);
       return true;
     case "account/retired":
+      ListingSql.remove(sql, e.accountId);
       // For good: the lists of agents at work leave it out, and so do the organization's members and
       // teams.
       DirectorySql.retireAccount(sql, e.accountId, e.at);
+      // What it last said stays in its team's list, marked retired.
+      RetiredSql.place(sql, e.accountId);
       if (
         AuditActs.following(context, e.at, "agent-retired", () =>
           ReachSql.removeMember(sql, e.accountId),
@@ -618,6 +814,8 @@ function applyEvent(
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
       );
+      if (e.chain !== "unreadable")
+        ListingSql.setChain(sql, owner, e.accountId, e.chain);
       MadeOps.chained(
         context,
         e.accountId,
@@ -626,14 +824,22 @@ function applyEvent(
       return e.chain !== "unreadable";
     case "account/grant":
       ReachOps.putGrant(context, e.accountId, e, Date.now());
+      ListingSql.setStop(
+        sql,
+        e.accountId,
+        e.stopped === null
+          ? null
+          : { at: e.stopped.at, by: e.stopped.by, why: e.stopped.why ?? "" },
+        e.at,
+      );
       // auth tells a revoked agent's home a grant that allows nothing (agents-ops.ts homeGrant), and
       // its own again on a restore. One its owner left with nothing can't work either.
-      if (e.grant !== "unreadable")
-        DirectorySql.setRevoked(
-          sql,
-          e.accountId,
-          e.grant !== null && allowsNothing(e.grant) ? e.at : null,
-        );
+      if (e.grant !== "unreadable") {
+        const revokedAt =
+          e.grant !== null && allowsNothing(e.grant) ? e.at : null;
+        DirectorySql.setRevoked(sql, e.accountId, revokedAt);
+        ListingSql.setRevoked(sql, e.accountId, revokedAt);
+      }
       // An unreadable one is logged as refused, saying what it does to the agent: until its grant
       // is saved again, it's refused everything (no-grant), and only this log says why.
       if (e.grant === "unreadable")
@@ -681,6 +887,8 @@ function applyEvent(
         lastPushId: e.lastPush?.accountId ?? null,
         refs: e.refs,
         openPulls: e.openPulls,
+        archived: e.archived ?? null,
+        publicStatuses: e.publicStatuses ?? null,
       });
       return true;
     case "repo/label":
@@ -907,6 +1115,9 @@ const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
   "account/plan",
   "account/caps",
   "account/chain",
+  "account/run",
+  "account/spend",
+  "account/model",
   "repo/renamed",
   "repo/visibility",
   "repo/facts",

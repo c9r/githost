@@ -392,6 +392,12 @@ function reviewsWhere(q: ReviewFilters): {
       ASSIGNED | REQUESTED | MENTIONED | COMMENTED,
     );
   }
+  if (n.ownerId !== undefined) {
+    where.push(
+      "EXISTS (SELECT 1 FROM repos o WHERE o.repo_id = v.repo_id AND o.owner_id = ?)",
+    );
+    args.push(n.ownerId);
+  }
   // One group's names in one bound argument: DO SQL takes at most 100 a statement.
   for (const group of n.labels ?? []) {
     where.push(
@@ -440,6 +446,14 @@ function reviewsWhere(q: ReviewFilters): {
   rangeWhere(where, args, "v.created_at", n.created);
   rangeWhere(where, args, "v.closed_at", n.closed);
   rangeWhere(where, args, "v.merged_at", n.mergedAt);
+  // Archived repositories: out of a list spanning repositories unless asked for; one repository's
+  // list keeps its own. One probe of the directory's row a candidate entry.
+  const archived = n.archived ?? (q.repoId === null ? false : "any");
+  if (archived !== "any")
+    where.push(
+      (archived ? "" : "NOT ") +
+        "EXISTS (SELECT 1 FROM repos AS ar WHERE ar.repo_id = v.repo_id AND ar.archived = 1)",
+    );
   return { where, args };
 }
 

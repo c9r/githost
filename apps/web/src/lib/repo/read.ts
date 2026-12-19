@@ -172,6 +172,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
       "/" +
       encodeURIComponent(d.name) +
       ".git",
+    archived: view.repo.settings.archived,
     role: roleOf(p),
     permissions: permissionsOf(p),
     // The pages read the default branch as the gateway named it: the full ref.
@@ -185,6 +186,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
     inside: view.inside,
     record: view.record,
     issue_files: view.issueFiles,
+    has_wiki: view.repo.settings.hasWiki,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };
@@ -198,7 +200,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
 }
 
 /** Whether a protected pattern (a ref name, or a glob with `*`) covers the ref. */
-function covers(pattern: string, ref: string): boolean {
+export function covers(pattern: string, ref: string): boolean {
   const short = ref.replace(/^refs\/(heads|tags)\//, "");
   const re = new RegExp(
     "^" +

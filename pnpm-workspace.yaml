@@ -22,8 +22,8 @@ packageExtensions:
       astro: '*'
 # Every external dependency's version, in one place; packages name it as `catalog:`.
 catalog:
-  '@astrojs/check': '0.9.12'
   '@astrojs/cloudflare': '^15.0.0'
+  '@astrojs/language-server': '^2.17.4'
   '@astrojs/react': '^7.1.10'
   '@cloudflare/build-output-utils': '^1.0.2'
   '@cloudflare/vitest-plugin': '^1.11.3'
@@ -40,12 +40,16 @@ catalog:
   '@types/node': '24.19.5'
   '@types/react': '^19.3.3'
   '@types/react-dom': '^19.3.0'
+  '@xterm/addon-fit': '^0.11.0'
+  '@xterm/xterm': '^6.0.0'
   'astro': '~7.5.1'
   'axe-core': '^4.14.1'
   'cf': '^1.1.0'
+  'dompurify': '^3.5.1'
   'esbuild': '0.28.2'
   'graphql': '17.1.0'
   'jsdom': '^31.3.0'
+  'marked': '^18.4.2'
   # serve:system runs every Worker's Build Output in one Miniflare (scripts/serve-system.ts): the version wrangler and cf use.
   'miniflare': '5.20261208.1'
   'mermaid': '^12.4.1'
@@ -63,7 +67,7 @@ catalog:
   'vitest': '^5.1.2'
   'wrangler': '^4.173.1'
   'yaml': '2.9.1'
-# @astrojs/check runs on TypeScript's JS API, which the native TypeScript 7 lacks (until 7.1).
+# apps/astro-check runs on TypeScript's JS API, which the native TypeScript 7 lacks (until 7.1).
 catalogs:
   typescript6:
     typescript: '~6.0.3'

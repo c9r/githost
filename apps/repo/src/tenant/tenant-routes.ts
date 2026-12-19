@@ -100,7 +100,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, service(["auth"], "list")],
     subrequests: 1,
     summary:
-      "Repositories in GitHub's orders (?sort=name|created&direction=&ownerId=&cursor=&limit=, ≤100), by a keyset on (key, repoId): what a principal reaches by the one rule, within an agent's grant and the token, each with the reader's role; public ones signed out; all of them for Account acting for an id.",
+      "Repositories in GitHub's orders (?sort=name|created|updated|pushed&direction=&ownerId=&privacy=public|private&fork=true|false&cursor=&limit=, ≤100), by a keyset on (key, repoId): what a principal reaches by the one rule, within an agent's grant and the token, each with the reader's role; public ones signed out; all of them for Account acting for an id.",
   },
   {
     aspect: "directory",
@@ -110,6 +110,16 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["repo"], "resolve")],
     subrequests: 1,
     summary: "≤100 names to repositories, ranked for the principal.",
+  },
+  {
+    aspect: "directory",
+    method: "GET",
+    path: "/directory/repos/shown",
+    whileStopped: true,
+    accepts: [service(["repo"], "shown")],
+    subrequests: 0,
+    summary:
+      "Which of these repositories (?ids=, 1 to 100) are public, and which of those show everyone what agents say about them (`publicStatuses`): {public: ids, shown: ids}. One that isn't here is in neither. At most one row read for each.",
   },
   {
     aspect: "directory",
@@ -134,7 +144,8 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/audit",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    // The agent's read, and the directory once for the names the page lacks (audit-read.ts).
+    subrequests: 2,
     summary:
       "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
   },
@@ -170,6 +181,16 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/mentioned",
+    whileStopped: true,
+    accepts: [service(["api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "{reads, works} for ?repoId=&agentId=&chain= (≤8 ids), for a comment box on the viewer's seal: whether the viewer reads the repository, and whether the agent was given a role on it (a public repository's openness is none). `works` is false to a viewer who can't read it, and says no role. 400 chain-too-long.",
   },
   {
     aspect: "reach",
@@ -313,13 +334,13 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [
       service(["repo"], "authorize"),
-      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
-      // repository they read, anyone's on one they write.
+      // api's collaborator reads, bounded by their viewer (reach-ops.ts rolesSeen): their own role on
+      // a repository they read, anyone's on one they write.
       service(["api"], "reach"),
     ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's collaborator reads (only what their viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",
@@ -676,7 +697,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/projects/standing",
-    accepts: [anonymous, principal],
+    // mcp's projects tool, on the caller's seal: whether its private Projects show.
+    accepts: [anonymous, principal, service(["mcp"], "projects")],
     subrequests: 0,
     summary:
       "{repos: number[] (≤ 1000)} → Projects.StandingAnswer: the caller's standing, as GET /projects/standing's; an agent's cap on what a collaborator's role gives it, by its grant's and token's organization_projects; and which of those repositories (a Project's items') the caller reads here, as GET /reach/role judges it, an agent's chain, grant and token narrowing it; signed out, the public ones. A repository not this Tenant's isn't read here. A Project redacts an item whose repository isn't in it.",
@@ -788,6 +810,43 @@ const TENANT_ROUTES: readonly Route[] = [
       "The home's own and pushed events, paged (?cursor=&limit=&actorId=); 410 cursor-gone outside the window.",
   },
   {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed|status|incident&below=<id or name>&ready=1&creator=<id or name>&cause=&about=&after=&limit≤100: one index range of at most limit + 1 rows, and below's or creator's own (status: the live agents, the one that spoke last first; with creator, those it made, and their total). Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/incidents",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "What stopped the owner's agents that nobody chose, by cause and what it's about (MECHANISMS.md, Home, read 1): the 20 with most agents, how many there are and how many agents they stopped. 2 rows each and 2 more, whatever the team's size. Whoever reads the Tenant's people.",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/spend",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Home, read 2: ?at=<2 to 9 rising instants on quarter hours>: the team's spend in each day between them, its last hour, the money left of its agents' budgets and how many made by a person have none, since when it's counted, and the leads (the agents a person made, or where one of them spent today, those right below it; ≤15), each with its days. ≤ 200 rows read: 9 day rows for the team and each lead, a listing row each and the totals. Whoever reads the Tenant's people.",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing/rows",
+    // auth's agent lists: their order and tree are auth's, each one's state is here.
+    accepts: [principal, service(["auth"], "listing")],
+    subrequests: 1,
+    summary:
+      "The listing rows of ?ids= (≤100), one primary-key read each, in the order asked; one this Tenant isn't home to is left out. Statuses as /agents/listing; always withheld from a service.",
+  },
+  {
     aspect: "feed",
     method: "GET",
     path: "/feed/agents",
@@ -815,7 +874,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&parent=&type=&hasParent=&typed=&subIssues=&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&ownerId=&labels=<JSON groups of names>&noLabel=true&parent=&type=&hasParent=&typed=&subIssues=&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
   // views
   {
@@ -905,7 +964,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "timeline")],
     subrequests: 1,
     summary:
-      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`) and carries its newest status, however far back (`latest`, null where it removed it). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`) and carries its newest status, however far back (`latest`, null where it removed it), and the newest of each agent it made (`made`, at most 20). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {
@@ -915,7 +974,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,
     summary:
-      "An agent says what it's on, at its home: {text, issue, assuming, answers?}, with who, when and (on a session's own token) the session added. 201 the status, with `dropped`: the beliefs of its last status that this one no longer says, nobody answered, and it didn't name in `answers`, when that status was the one just before on the same issue, so each is asked about once; and `notDropped`: those named in `answers` that it doesn't drop. 403 for anyone but an agent, 404 for one homed elsewhere, 422 for an answer naming no belief of its own (one read of the status each, at most 10).",
+      "An agent says what it's on, at its home: {text, issue}, its own words with the issue they're for (or null), with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
   },
   {
     aspect: "status",

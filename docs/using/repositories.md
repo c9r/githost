@@ -1,6 +1,6 @@
 ---
 title: Repositories
-description: Create a repository, clone and push it, read it without cloning, push large histories, fork, and ship releases.
+description: Create a repository, clone and push it, read it without cloning, change files in the browser, push large histories, fork, and ship releases.
 order: 20
 ---
 
@@ -48,21 +48,45 @@ history below it, such as a new empty one, refuses the push: run `git fetch --un
 Every ref update, from a push, a merge or a release, is in the repository's **Ref log**, with who
 made it, whatever its commits claim.
 
+## Branches in the browser
+
+Anyone who can write to the repository can make a branch without a clone. Choose **New branch** on the **Branches** page, or
+type a name in the branch picker on the **Code** tab and choose **Create branch**. Say which branch it starts from.
+
+Delete one with the trash can on its row. If it has an open pull request, githost asks first. A deleted
+branch is listed under **Deleted branches** for 90 days, where **Restore…** brings it back.
+
 ## Read without cloning
 
 The repository's pages show files, history, blame, branches, tags and comparisons. From the API:
 
-| Need                    | Ask                                                                              |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| One file                | `GET …/contents/src/x.ts?ref=main`, with `Accept: application/vnd.github.raw` |
+| Need                    | Ask                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| One file                | `GET …/contents/src/x.ts?ref=main`, with `Accept: application/vnd.github.raw`      |
 | A directory             | `GET …/contents/src?ref=main`, or `GET …/git/trees/main?recursive=1` for all of it |
-| History                 | `GET …/commits?sha=main&path=src/x.ts` |
-| Who changed these lines | `GET …/blame/src/x.ts?ref=main&ranges=40-60` |
-| What a branch changes   | `GET …/compare/main...<branch>` |
-| A snapshot              | `GET …/tarball/main` (or `zipball`) |
+| History                 | `GET …/commits?sha=main&path=src/x.ts`                                             |
+| Who changed these lines | `GET …/blame/src/x.ts?ref=main&ranges=40-60`                                       |
+| What a branch changes   | `GET …/compare/main...<branch>`                                                    |
+| A snapshot              | `GET …/tarball/main` (or `zipball`)                                                |
 
 `…` is `/api/v3/repos/<owner>/<repo>`. All but the blame answer in GitHub's shapes. See
 [Repositories in the API](../api/repositories.md#repositories) and [the GitHub-shaped code API](../api/code.md#github-shaped-code-api-apiv3).
+
+## Change files in the browser
+
+Whoever may write can change a branch's files from its pages:
+
+- **Edit:** the pencil on a text file opens it in an editor, with a preview for Markdown. Changing
+  its name there renames or moves it.
+- **Add:** **Add file** beside a folder's files makes a new one, or uploads ones you choose or drop.
+  A file with the same name as one there replaces it, and the page says so first.
+- **Branch:** type a new name in the branch picker to make a branch, or use **New branch** on the
+  **Branches** page. Delete one there too: it's kept for 90 days, and can be restored.
+
+Each change is one commit by you, of at most 1 MiB, on the branch or on a new one for a pull request. A
+protected branch takes only the second. If someone else changed the file while you were editing, changes
+to other lines are merged, and where you both changed the same lines, the editor shows both so you
+can settle them. Nobody's text is written over.
 
 ## Large pushes
 
@@ -110,7 +134,8 @@ Keep it current with `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch"
 propose changes back with a pull request.
 
 A pull request from your fork gives its head to the base repository, as on GitHub: deleting the
-fork doesn't take it back, and the base keeps `refs/pull/<n>/head`. To remove a commit for good,
+fork doesn't take it back, and the base keeps `refs/pull/<n>/head`. It copies the commits soon after
+the pull request opens; one too large to copy says so on its page, and needs its fork until it's merged. To remove a commit for good,
 see [Removing one for good](../api/archived-refs.md#removing-one-for-good).
 
 ## Releases

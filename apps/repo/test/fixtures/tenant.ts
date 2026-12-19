@@ -289,6 +289,30 @@ const TENANT_FIXTURES = {
     answer: { roles: [] },
     match: ["roles"],
   } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
+  aCommentBoxAsksOfAnAgent: {
+    name: "web's comment box asks, for a reader, whether an agent works on the repository",
+    method: "GET",
+    route: "/reach/mentioned",
+    path:
+      "/reach/mentioned?repoId=" +
+      String(REPOS.orgRepo) +
+      "&agentId=" +
+      String(ACCOUNTS.agent) +
+      "&chain=" +
+      String(ACCOUNTS.person),
+    object: tenant("org"),
+    caller: {
+      kind: "service",
+      iss: "web",
+      purpose: "reach",
+      for: null,
+      on: "member",
+    },
+    body: null,
+    status: 200,
+    answer: { reads: true, works: false, writes: false },
+    match: ["reads", "works"],
+  } satisfies Fixture<null, Reach.MentionedAnswer>,
   acceptanceGrantsWritersAndReaders: {
     name: "acceptance grants a repository's writers and readers at once",
     method: "POST",

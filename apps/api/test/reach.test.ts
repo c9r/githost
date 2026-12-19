@@ -2,7 +2,7 @@
 // judged for the viewer on the comment's repository, within its route's bound. The Account's and
 // the Tenant's halves are tested in auth and repo; here, how api joins them.
 import { describe, expect, it } from "vitest";
-import { judge } from "../src/rest/reach-ops.ts";
+import { stateOf } from "@githost/rest/reach";
 import { API_ROUTES } from "../src/routes.ts";
 import { SCOUT_ID, fakeWorld, type FakeReach } from "./fakes.ts";
 import { call } from "./http.ts";
@@ -21,6 +21,7 @@ const world = (reach: Partial<FakeReach> = {}) =>
       session: {
         state: "running",
         goal: { repo: "acceptance/pin", number: 7 },
+        machine: false,
       },
       exhausted: false,
       roles: { [MONA]: "admin", [SCOUT_ID]: "write" },
@@ -29,43 +30,45 @@ const world = (reach: Partial<FakeReach> = {}) =>
   });
 
 describe("judging reach", () => {
-  const base = { exhausted: false, here: "o/r", tree: false, writers: false };
+  const base = { exhausted: false, here: "o/r" };
   const live = (state: "running" | "asleep", repo: string | null) => ({
     state,
     goal: repo === null ? null : { repo, number: 1 },
+    machine: false,
   });
 
   it("names the state: exhausted, stopped, asleep, elsewhere, working", () => {
     expect(
-      judge({ ...base, session: live("running", "o/r"), exhausted: true })
-        .state,
+      stateOf({ ...base, session: live("running", "o/r"), exhausted: true }),
     ).toBe("exhausted");
-    expect(judge({ ...base, session: null }).state).toBe("stopped");
-    expect(judge({ ...base, session: live("asleep", "x/y") }).state).toBe(
-      "asleep",
-    );
-    expect(judge({ ...base, session: live("running", "x/y") }).state).toBe(
+    expect(stateOf({ ...base, session: null })).toBe("stopped");
+    expect(stateOf({ ...base, session: live("asleep", "x/y") })).toBe("asleep");
+    expect(stateOf({ ...base, session: live("running", "x/y") })).toBe(
       "elsewhere",
     );
-    expect(judge({ ...base, session: live("running", "O/R") }).state).toBe(
+    expect(stateOf({ ...base, session: live("running", "O/R") })).toBe(
       "working",
     );
+    // On a person's own machine: githost can't wake it there, though running it works as any does.
+    const own = (state: "running" | "asleep") =>
+      stateOf({ ...base, session: { ...live(state, "o/r"), machine: true } });
+    expect([own("asleep"), own("running")]).toEqual(["away", "working"]);
   });
 });
 
 describe("GET /api/v3/users/:agent/reach", () => {
-  it("its person: working here, the goal named with its title, now, manage; within the bound", async () => {
+  it("its person: working here, the goal named with its title, manage; within the bound", async () => {
     const w = world();
     const r = await call(w, "GET", PATH, {
       auth: "Bearer " + w.accounts.admin.token,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toEqual({
+      login: "mona/scout",
       state: "working",
       goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
       owner: "mona",
       funder: "mona",
-      may_now: true,
       manage: true,
     });
     // The worst case: every call, the title's included.
@@ -80,44 +83,23 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ]);
   });
 
-  it("a writer here is its teammate only where the agent writes too", async () => {
-    const mate = world({
-      roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "write" },
-    });
-    expect(
-      (
-        await call(mate, "GET", PATH, {
-          auth: "Bearer " + mate.accounts.person.token,
-        })
-      ).body,
-    ).toMatchObject({ may_now: true, manage: false });
-    // The agent reads only, or its chain caps it: not a teammate.
-    for (const roles of [
-      { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: "write" },
-      { [MONA]: "read", [SCOUT_ID]: "write", [HUBOT]: "write" },
-    ] as const) {
-      const w = world({ roles });
-      expect(
-        (
-          await call(w, "GET", PATH, {
-            auth: "Bearer " + w.accounts.person.token,
-          })
-        ).body,
-      ).toMatchObject({ may_now: false });
+  it("tells whoever writes there, where the agent has a role, and one who can't read it nothing", async () => {
+    for (const role of ["write", "admin"] as const) {
+      const w = world({
+        roles: { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: role },
+      });
+      const r = await call(w, "GET", PATH, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.body, role).toEqual({
+        login: "mona/scout",
+        state: "working",
+        goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
+        owner: "mona",
+        funder: "mona",
+        manage: false,
+      });
     }
-  });
-
-  it("a reader may only send; one who can't read the repository learns nothing", async () => {
-    const reader = world({
-      roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "read" },
-    });
-    expect(
-      (
-        await call(reader, "GET", PATH, {
-          auth: "Bearer " + reader.accounts.person.token,
-        })
-      ).body,
-    ).toMatchObject({ state: "working", may_now: false });
     const outsider = world();
     expect(
       (
@@ -128,9 +110,70 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ).toBe(404);
   });
 
-  it("elsewhere names no goal and fetches no title; exhausted and stopped reach nobody now", async () => {
+  it("on a public repository, an agent that doesn't work there answers a stranger as a made-up name does", async () => {
+    const at = async (
+      agent: string,
+      reach: Partial<FakeReach>,
+    ): Promise<{ readonly status: number; readonly body: unknown }> => {
+      const w = world({ open: true, roles: { [MONA]: "admin" }, ...reach });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/users/" +
+          encodeURIComponent(agent) +
+          "/reach?repo=acceptance/pin",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      return { status: r.status, body: r.body };
+    };
+    const nobody = await at("mona/nobody", {});
+    expect(nobody.status).toBe(404);
+    expect(await at("mona/scout", {})).toEqual(nobody);
+    // Its own grant leaves this repository out: it works nowhere here, whatever it was given.
+    const roles = { [MONA]: "admin", [SCOUT_ID]: "write" } as const;
+    expect(
+      await at("mona/scout", {
+        roles,
+        grant: { repos: [999], refs: null, paths: null },
+      }),
+    ).toEqual(nobody);
+    // Given a role there, or to someone who reads its sessions, it's told.
+    expect((await at("mona/scout", { roles })).status).toBe(200);
+    expect((await at("mona/scout", { sees: [HUBOT] })).status).toBe(200);
+  });
+
+  it("tells someone outside the same whatever is so: no state, funder or goal", async () => {
+    for (const over of [
+      {},
+      { exhausted: true },
+      { session: null },
+      { session: { state: "asleep" as const, goal: null, machine: false } },
+      { session: { state: "asleep" as const, goal: null, machine: true } },
+    ])
+      for (const there of [
+        { roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "read" } },
+        { open: true, roles: { [MONA]: "admin", [SCOUT_ID]: "read" } },
+      ] as const) {
+        const w = world({ ...over, ...there });
+        const r = await call(w, "GET", PATH, {
+          auth: "Bearer " + w.accounts.person.token,
+        });
+        expect(r.body).toEqual({
+          login: "mona/scout",
+          state: "uncertain",
+          owner: "mona",
+        });
+        expect(w.subrequests()).toBeLessThanOrEqual(bound);
+      }
+  });
+
+  it("elsewhere names no goal and fetches no title; exhausted and stopped say so", async () => {
     const elsewhere = world({
-      session: { state: "running", goal: { repo: "other/repo", number: 3 } },
+      session: {
+        state: "running",
+        goal: { repo: "other/repo", number: 3 },
+        machine: false,
+      },
     });
     const r = await call(elsewhere, "GET", PATH, {
       auth: "Bearer " + elsewhere.accounts.admin.token,
@@ -148,7 +191,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
             auth: "Bearer " + w.accounts.admin.token,
           })
         ).body,
-      ).toMatchObject({ state, may_now: false });
+      ).toMatchObject({ state });
     }
   });
 

@@ -62,7 +62,7 @@ pub struct Workflow {
 }
 
 /// `permissions:` as githost's token permissions (contents, issues, pull_requests, checks,
-/// actions, metadata) → read | write. GitHub's scopes githost has no counterpart for are dropped.
+/// actions, metadata, deployments) → read | write. GitHub's scopes githost has no counterpart for are dropped.
 pub type Permissions = BTreeMap<String, String>;
 
 /// GitHub's permission scopes, and githost's name for each (None: no counterpart, dropped).
@@ -71,7 +71,7 @@ const SCOPES: &[(&str, Option<&str>)] = &[
     ("attestations", None),
     ("checks", Some("checks")),
     ("contents", Some("contents")),
-    ("deployments", None),
+    ("deployments", Some("deployments")),
     ("discussions", None),
     ("id-token", None),
     ("issues", Some("issues")),

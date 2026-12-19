@@ -6,6 +6,7 @@ import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
 import { usd, usdDown, usdExact, usdRow } from "./money";
 import type { Goal } from "./goal";
+import type { StartCause } from "./started";
 import { issueFilePath } from "./record";
 
 export { usd, usdDown, usdExact, usdRow };
@@ -46,6 +47,8 @@ export interface AgentSession {
   since: number;
   startedAt: number;
   startedBy: string;
+  /** What started it when nobody did by hand (a rule, an assignment); null for a start by hand. */
+  cause: StartCause | null;
   goal: Goal | null;
   message: string | null;
   goalSetAt: number | null;
@@ -60,6 +63,10 @@ export interface AgentSession {
   endedBy: string | null;
   /** Running, but nothing has taken its deliveries since then. */
   unheardSince: number | null;
+  /** Who last woke it from asleep (a comment's writer, whoever messaged it, or a wake by hand), and
+   *  when; null when nobody has, or when it woke itself (githost on its behalf, its own watch answered). */
+  wokenBy: string | null;
+  wokenAt: number | null;
   /** The role it was started in, and the guide githost read for it, pinned to a commit. */
   role: Role | null;
   /** What its harness says it used, turn by turn (docs/api/runners.md "Usage"); null before a report. */
@@ -306,6 +313,16 @@ const field = (f: FormData, k: string): string => {
 const time = (v: unknown): number | null =>
   typeof v === "string" ? Date.parse(v) : null;
 
+/** What started a session, from the API's `rule` (docs/api/runners.md): null for a start by hand. */
+export function causeOf(s: Json): StartCause | null {
+  const r = s.rule;
+  if (typeof r !== "object" || r === null) return null;
+  const o = r as Json;
+  return typeof o.repository === "string" && typeof o.name === "string"
+    ? { kind: "rule", repo: o.repository, hook: o.name }
+    : null;
+}
+
 export function goalOf(v: unknown): Goal | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Json;
@@ -329,6 +346,7 @@ export function sessionOf(s: Json): AgentSession {
     since: time(s.since) ?? 0,
     startedAt: time(s.started_at) ?? 0,
     startedBy: txt(s.started_by, ""),
+    cause: causeOf(s),
     goal: goalOf(s.goal),
     message: str(s.message),
     goalSetAt: time(s.goal_set_at),
@@ -340,6 +358,8 @@ export function sessionOf(s: Json): AgentSession {
     endedWhy: str(s.ended_why),
     endedBy: str(s.ended_by),
     unheardSince: time(s.unheard_since),
+    wokenBy: str(s.woken_by),
+    wokenAt: time(s.woken_at),
     role: roleOf(s.guide),
     usage: usageOf(s.reported_usage),
     resumes: str(s.resumes),
@@ -496,11 +516,6 @@ export const renewSession = async (
           : {}),
       },
     ),
-  );
-export const stopSession = (api: Api, agent: string, id: string) =>
-  api.v3send<Json>(
-    "POST",
-    `${agentBase(agent)}/${encodeURIComponent(id)}/stop`,
   );
 export const wakeSession = (api: Api, agent: string, id: string) =>
   api.v3send<Json>(

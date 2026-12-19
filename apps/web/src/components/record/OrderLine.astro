@@ -1,0 +1,75 @@
+---
+/**
+ * The order's own line on a project's page: who put the first open issue first and when, which
+ * issues share first place, and how many open issues have a place in the order at all.
+ *
+ * Nothing is worked out by guessing: who put it first comes from the issue's own history (the
+ * newest commit that set its rank, else the one that filed it), and when that history doesn't reach
+ * either, or is behind the board, the line names no one (lib/board-order.ts putFirst).
+ *
+ * It's a server island: the page keeps its own budget, and this reads with one of its own.
+ * Subrequests, at most 4: the shell's two, the first issue's history (1, only when one issue is
+ * first) and who put it there (1, only when the history names them).
+ */
+import { issueFilePath } from "../../lib/record";
+import { relativeWords } from "../../lib/format";
+import { onRepo, people } from "../../lib/repo/collab";
+import { putFirst } from "../../lib/board-order";
+import * as RecordClient from "@githost/repo/record-client";
+
+interface Props {
+  repoId: number;
+  /** owner/name. */
+  repo: string;
+  /** The one open issue first in the order, when one is. */
+  top: { path: string; title: string; rank: string | null } | null;
+  /** Issues that share first place (two projects' own firsts): no one put either first. */
+  tied: readonly { path: string; title: string }[];
+  /** Open issues with a place in the order, of all the open ones. */
+  ranked: number;
+  open: number;
+}
+const { repoId, repo, top, tied, ranked, open } = Astro.props;
+// Who's named differs by viewer ("You"): never shared from a cache.
+Astro.response.headers.set("cache-control", "private, no-store");
+
+const s = Astro.locals.services;
+const history =
+  top === null
+    ? null
+    : await onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, repoId, top.path)).then(
+        (f) => f.history,
+        () => null,
+      );
+const put = top === null || history === null ? null : putFirst(top.rank, history);
+const who = put?.accountId == null ? null : (await people(s, [put.accountId]))(put.accountId);
+const by = put === null || who === null ? null : put.accountId === s.viewerId ? "You" : who.login;
+/** One style for a sentence's numbers: words to nine, digits once any is ten or more. */
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const word = (n: number) => (open >= 10 ? String(n) : (WORDS[n] ?? String(n)));
+const capital = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+const count =
+  ranked === 0 || ranked >= open
+    ? null
+    : ranked === 1
+      ? `It's the only one of ${word(open)} open issues with a place in the order.`
+      : `${capital(word(ranked))} of ${word(open)} open issues have a place in the order.`;
+---
+{(top !== null || tied.length > 0) && (
+  <p class="order-line ink-links">
+    {top !== null && (by !== null && put !== null ? (
+      <>{by} put <a href={issueFilePath(repo, top.path)}>{top.title}</a> first in the order, {relativeWords(put.at)}.</>
+    ) : (
+      <>First in the order is <a href={issueFilePath(repo, top.path)}>{top.title}</a>.</>
+    ))}
+    {tied.length > 0 && (
+      <>{tied.map((c, i) => <>{i > 0 && (i === tied.length - 1 ? " and " : ", ")}<a href={issueFilePath(repo, c.path)}>{c.title}</a></>)} share first place in the order.</>
+    )}
+    {count !== null && <> {count}</>}
+  </p>
+)}
+<style>
+  /* A line of its own between the picker and the views, with the page's row gap above it (the
+     stack's), and as much again below before the views: it's about the order, not about either. */
+  .order-line { margin-block: var(--gap-rows) var(--space-2); max-width: 44rem; font-size: var(--text-sm); color: var(--fg-muted); text-wrap: pretty; overflow-wrap: anywhere; }
+</style>

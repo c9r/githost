@@ -85,7 +85,7 @@ without asking who said so. Any other name is a **reported** check: shown with w
 and satisfied by whoever posts it.
 
 A new rule also asks for a pull request with one approval, and nobody can approve their own. If you
-work alone, set **How a change lands** to *A pull request, no approval needed*, or nothing will merge.
+work alone, set **How a change lands** to _A pull request, no approval needed_, or nothing will merge.
 
 ## Report your own check
 
@@ -156,17 +156,17 @@ named **Invalid workflow file**, failed, whose log lists every error as
 
 ### Top level
 
-| Key | Supported | Notes |
-|---|---|---|
-| `name` | yes | Defaults to the file's path. |
-| `on` | push, pull_request, merge_group, workflow_dispatch, schedule, issues, issue_comment | See [Triggers](#triggers). |
-| `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
-| `defaults.run` | `shell`, `working-directory` | |
-| `jobs` | yes | |
-| `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
-| `permissions` | yes | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token). |
-| `run-name` | yes | The run's title, from `github`, `inputs` and `vars`. Empty or failing, the run keeps its usual title, the head commit's subject. |
-| anything else | error | |
+| Key            | Supported                                                                           | Notes                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | yes                                                                                 | Defaults to the file's path.                                                                                                     |
+| `on`           | push, pull_request, merge_group, workflow_dispatch, schedule, issues, issue_comment | See [Triggers](#triggers).                                                                                                       |
+| `env`          | yes                                                                                 | Strings, numbers and booleans (become strings). May use `${{ }}`.                                                                |
+| `defaults.run` | `shell`, `working-directory`                                                        |                                                                                                                                  |
+| `jobs`         | yes                                                                                 |                                                                                                                                  |
+| `concurrency`  | yes                                                                                 | See [Concurrency](#concurrency). `group` may use `github`, `inputs`.                                                             |
+| `permissions`  | yes                                                                                 | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token).                                                                     |
+| `run-name`     | yes                                                                                 | The run's title, from `github`, `inputs` and `vars`. Empty or failing, the run keeps its usual title, the head commit's subject. |
+| anything else  | error                                                                               |                                                                                                                                  |
 
 ### Triggers
 
@@ -251,25 +251,25 @@ twin can't both be given.
 
 ### Jobs
 
-| Key | Supported | Notes |
-|---|---|---|
-| `name` | yes | May use `matrix`, `github`, `inputs`. |
-| `runs-on` | x86 Linux only | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job runs in a Container of its own, 1 vCPU and 6 GiB unless it names a size beside its runner: `runs-on: [githost, standard-4]` for 4 vCPU and 12 GiB; `standard-1` (½ vCPU, 4 GiB), `standard-2` (the default) and `standard-3` (2 vCPU, 8 GiB) are the others. A size githost doesn't have, or two sizes, fail the job rather than give it another. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
-| `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
-| `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
-| `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
-| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings, unless it has `continue-on-error`. One refused for its `runs-on` cancels them only if the workflow writes `fail-fast: true`. |
-| `strategy.max-parallel` | yes | |
-| `timeout-minutes` | yes | Default 360. Fractions work. Exceeding it ends the job with conclusion `timed_out`. |
-| `continue-on-error` | yes | The job still concludes `failure`, but jobs that need it see `success`. |
-| `outputs` | yes | Values that contain a secret are dropped with a warning, as on GitHub. |
-| `env`, `defaults.run` | yes | |
-| `steps` | yes | |
-| `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`, `needs`, `matrix`, `strategy`. |
-| `permissions` | yes | Replaces the workflow's for this job. See [GITHUB_TOKEN](#github_token). |
-| `environment` | accepted, ignored | The log says so. |
-| `container`, `services` | yes | From any registry. |
-| `uses`, `with`, `secrets` (reusable workflows) | not built yet | The job fails saying so. |
+| Key                                            | Supported         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                         | yes               | May use `matrix`, `github`, `inputs`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `runs-on`                                      | x86 Linux only    | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job runs in a Container of its own, 1 vCPU and 6 GiB unless it names a size beside its runner: `runs-on: [githost, standard-4]` for 4 vCPU and 12 GiB; `standard-1` (½ vCPU, 4 GiB), `standard-2` (the default) and `standard-3` (2 vCPU, 8 GiB) are the others. A size githost doesn't have, or two sizes, fail the job rather than give it another. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
+| `needs`                                        | yes               | A string or list. Unknown jobs and cycles are errors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `if`                                           | yes               | Implicitly `success() && (...)` unless it calls a status function.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `strategy.matrix`                              | yes               | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `strategy.fail-fast`                           | yes               | Default true: a failed combination cancels its siblings, unless it has `continue-on-error`. One refused for its `runs-on` cancels them only if the workflow writes `fail-fast: true`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `strategy.max-parallel`                        | yes               |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `timeout-minutes`                              | yes               | Default 360. Fractions work. Exceeding it ends the job with conclusion `timed_out`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `continue-on-error`                            | yes               | The job still concludes `failure`, but jobs that need it see `success`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `outputs`                                      | yes               | Values that contain a secret are dropped with a warning, as on GitHub.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `env`, `defaults.run`                          | yes               |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `steps`                                        | yes               |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `concurrency`                                  | yes               | See [Concurrency](#concurrency). `group` may use `github`, `inputs`, `needs`, `matrix`, `strategy`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `permissions`                                  | yes               | Replaces the workflow's for this job. See [GITHUB_TOKEN](#github_token).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `environment`                                  | accepted, ignored | The log says so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `container`, `services`                        | yes               | From any registry.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `uses`, `with`, `secrets` (reusable workflows) | not built yet     | The job fails saying so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 Job ids start with a letter or `_` and hold letters, digits, `-` and `_`.
 
@@ -306,23 +306,23 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 
 ### Steps
 
-| Key | Supported | Notes |
-|---|---|---|
-| `id`, `name` | yes | |
-| `run` | yes | `${{ }}` are substituted before the shell sees the script. |
-| `shell` | `bash`, `sh`, `python`, or a command with `{0}` | `bash` runs `bash --noprofile --norc -eo pipefail {0}`, `sh` runs `sh -e {0}`; unspecified is `bash -e {0}` (or `sh -e {0}` without bash). `{0}` is the script's path. The step fails if the shell isn't installed, as `pwsh` isn't. |
-| `working-directory` | yes | Relative to the workspace; must exist. |
-| `env` | yes | Overrides job and workflow env and values set through GITHUB_ENV. |
-| `if` | yes | |
-| `continue-on-error` | yes | `steps.<id>.outcome` is `failure`, `conclusion` is `success`. |
-| `timeout-minutes` | yes | The step fails; later steps follow the usual rules. |
-| `uses: actions/checkout@<any>` | built in | See below. |
-| `uses: actions/upload-artifact@<any>` | built in | See *Artifacts*. |
-| `uses: actions/download-artifact@<any>` | built in | See *Artifacts*. |
-| `uses: actions/cache@<any>`, `actions/cache/restore@<any>`, `actions/cache/save@<any>` | built in | See *Caches*. |
-| `uses: <owner>/<repository>[/<path>]@<ref>` | yes | A JavaScript or composite action from github.com. See [Actions from GitHub](#actions-from-github). |
-| `uses: ./<path>` | yes | An action in this repository, once a checkout step has run. |
-| `uses: docker://<image>`, and actions that run in Docker | yes | With the workspace at `/github/workspace`, as on GitHub. |
+| Key                                                                                    | Supported                                       | Notes                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`, `name`                                                                           | yes                                             |                                                                                                                                                                                                                                      |
+| `run`                                                                                  | yes                                             | `${{ }}` are substituted before the shell sees the script.                                                                                                                                                                           |
+| `shell`                                                                                | `bash`, `sh`, `python`, or a command with `{0}` | `bash` runs `bash --noprofile --norc -eo pipefail {0}`, `sh` runs `sh -e {0}`; unspecified is `bash -e {0}` (or `sh -e {0}` without bash). `{0}` is the script's path. The step fails if the shell isn't installed, as `pwsh` isn't. |
+| `working-directory`                                                                    | yes                                             | Relative to the workspace; must exist.                                                                                                                                                                                               |
+| `env`                                                                                  | yes                                             | Overrides job and workflow env and values set through GITHUB_ENV.                                                                                                                                                                    |
+| `if`                                                                                   | yes                                             |                                                                                                                                                                                                                                      |
+| `continue-on-error`                                                                    | yes                                             | `steps.<id>.outcome` is `failure`, `conclusion` is `success`.                                                                                                                                                                        |
+| `timeout-minutes`                                                                      | yes                                             | The step fails; later steps follow the usual rules.                                                                                                                                                                                  |
+| `uses: actions/checkout@<any>`                                                         | built in                                        | See below.                                                                                                                                                                                                                           |
+| `uses: actions/upload-artifact@<any>`                                                  | built in                                        | See _Artifacts_.                                                                                                                                                                                                                     |
+| `uses: actions/download-artifact@<any>`                                                | built in                                        | See _Artifacts_.                                                                                                                                                                                                                     |
+| `uses: actions/cache@<any>`, `actions/cache/restore@<any>`, `actions/cache/save@<any>` | built in                                        | See _Caches_.                                                                                                                                                                                                                        |
+| `uses: <owner>/<repository>[/<path>]@<ref>`                                            | yes                                             | A JavaScript or composite action from github.com. See [Actions from GitHub](#actions-from-github).                                                                                                                                   |
+| `uses: ./<path>`                                                                       | yes                                             | An action in this repository, once a checkout step has run.                                                                                                                                                                          |
+| `uses: docker://<image>`, and actions that run in Docker                               | yes                                             | With the workspace at `/github/workspace`, as on GitHub.                                                                                                                                                                             |
 
 **actions/checkout** is built in, whatever version is named. It writes the run's commit into
 the workspace (or `with.path`) and leaves a working `.git`: HEAD on the pushed branch (push to
@@ -359,15 +359,15 @@ there without a toolchain, and Docker starts when a job first uses it.
 
 **actions/upload-artifact** (any version) zips files and stores them with the run:
 
-| Input | Notes |
-|---|---|
-| `name` | Default `artifact`. 1..255 characters, none of `" : < > \| * ? \ /` or line breaks. |
-| `path` | Required. One pattern per line, relative to the workspace: `*` and `?` within a path segment, `**` across segments, `!` excludes. A directory matched means everything under it. Paths in the zip are relative to the least common ancestor of the patterns. Nothing outside the job's directory. |
-| `if-no-files-found` | `warn` (default), `error` or `ignore`. |
-| `retention-days` | 1..90; default (and `0`) 90. |
-| `compression-level` | 0 (stored) .. 9; default 6. |
-| `overwrite` | `true` replaces an artifact of the same name in this run attempt; otherwise a second upload of that name fails. |
-| `include-hidden-files` | Default `false`: files and directories starting with `.` are left out. |
+| Input                  | Notes                                                                                                                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                 | Default `artifact`. 1..255 characters, none of `" : < > \| * ? \ /` or line breaks.                                                                                                                                                                                                               |
+| `path`                 | Required. One pattern per line, relative to the workspace: `*` and `?` within a path segment, `**` across segments, `!` excludes. A directory matched means everything under it. Paths in the zip are relative to the least common ancestor of the patterns. Nothing outside the job's directory. |
+| `if-no-files-found`    | `warn` (default), `error` or `ignore`.                                                                                                                                                                                                                                                            |
+| `retention-days`       | 1..90; default (and `0`) 90.                                                                                                                                                                                                                                                                      |
+| `compression-level`    | 0 (stored) .. 9; default 6.                                                                                                                                                                                                                                                                       |
+| `overwrite`            | `true` replaces an artifact of the same name in this run attempt; otherwise a second upload of that name fails.                                                                                                                                                                                   |
+| `include-hidden-files` | Default `false`: files and directories starting with `.` are left out.                                                                                                                                                                                                                            |
 
 Outputs: `artifact-id`, `artifact-url`, `artifact-digest` (`sha256:<hex>` of the zip). The
 zip is sent to githost in parts of up to 64 MiB; an artifact is at most 4 GiB (no zip64)
@@ -376,13 +376,13 @@ and 65,000 files. Unix file modes are kept.
 **actions/download-artifact** (any version) fetches artifacts of the same run, typically one a
 job listed in `needs` uploaded:
 
-| Input | Notes |
-|---|---|
-| `name` | One artifact, extracted into `path`. Fails if the run has none of that name (the error lists what it has). |
-| `pattern` | Without `name`: every artifact whose name matches the glob. |
-| `path` | Default the workspace. Without `name`, each artifact goes into `path/<name>/` unless `merge-multiple: true`. |
-| `merge-multiple` | Extract several artifacts into `path` itself. |
-| `run-id`, `github-token`, `repository` | Refused: only this run's artifacts can be downloaded. |
+| Input                                  | Notes                                                                                                        |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `name`                                 | One artifact, extracted into `path`. Fails if the run has none of that name (the error lists what it has).   |
+| `pattern`                              | Without `name`: every artifact whose name matches the glob.                                                  |
+| `path`                                 | Default the workspace. Without `name`, each artifact goes into `path/<name>/` unless `merge-multiple: true`. |
+| `merge-multiple`                       | Extract several artifacts into `path` itself.                                                                |
+| `run-id`, `github-token`, `repository` | Refused: only this run's artifacts can be downloaded.                                                        |
 
 Output: `download-path`. Each zip's sha256 digest is checked before it is extracted; entries
 with `..` or absolute paths are refused. A re-run attempt sees, per name, the newest artifact
@@ -397,14 +397,14 @@ they expire after their retention period.
 **actions/cache** (any version) restores files saved by an earlier run and, after the job,
 saves them; **actions/cache/restore** and **actions/cache/save** do one half each.
 
-| Input | Notes |
-|---|---|
-| `key` | Required. At most 512 characters, no commas. Matched exactly. |
-| `path` | Required. Patterns as for upload-artifact (`~/` is the job's home), nothing outside the job's directory. Hidden files are included. |
-| `restore-keys` | One prefix per line: when `key` has no entry, the newest entry whose key starts with the first prefix, then the second, … (at most 10 keys in all). |
-| `fail-on-cache-miss` | Fail the step when nothing matches. |
-| `lookup-only` | Say whether an entry exists without downloading it. |
-| `enableCrossOsArchive`, `upload-chunk-size`, `save-always` | Ignored. |
+| Input                                                      | Notes                                                                                                                                               |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`                                                      | Required. At most 512 characters, no commas. Matched exactly.                                                                                       |
+| `path`                                                     | Required. Patterns as for upload-artifact (`~/` is the job's home), nothing outside the job's directory. Hidden files are included.                 |
+| `restore-keys`                                             | One prefix per line: when `key` has no entry, the newest entry whose key starts with the first prefix, then the second, … (at most 10 keys in all). |
+| `fail-on-cache-miss`                                       | Fail the step when nothing matches.                                                                                                                 |
+| `lookup-only`                                              | Say whether an entry exists without downloading it.                                                                                                 |
+| `enableCrossOsArchive`, `upload-chunk-size`, `save-always` | Ignored.                                                                                                                                            |
 
 Outputs: `cache-hit` (`true` on an exact `key` match, `false` on a restore-key match, unset on
 a miss, as actions/cache v4), and from restore: `cache-primary-key`, `cache-matched-key`.
@@ -504,8 +504,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
 - It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
-  GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, which
-  switches the built-in rules (policy, as a ruleset is on GitHub, takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, the
+  repository's own settings (as on GitHub, changing them takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
@@ -664,14 +664,14 @@ API reference: [Actions API](../api/ci.md); for agents: [Quickstart for agents](
 Pushes, pull requests and merge groups reach CI as the repository's events, through platform's router and
 the `ci` queue; `workflow_dispatch` comes through the API.
 
-| Event | When | `sha` / `ref` the run sees |
-|---|---|---|
-| `push` | a branch or tag is created or moved (not deleted; not `refs/reviews/*`, `refs/for/*`) | the new tip / that ref |
-| `pull_request` | the PR is `opened`, `synchronize`d (new head) or `reopened` | the PR's **head commit** / `refs/pull/<n>/head` |
-| `merge_group` | the merge queue asks for checks (`checks_requested`) on a group it formed | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
-| `workflow_dispatch` | `POST …/actions/workflows/<file>/dispatches` | the tip of the `ref` asked for |
-| `schedule` | a `cron` line of a workflow on the default branch comes due | the default branch's tip / that branch |
-| `issues`, `issue_comment` | an issue or a conversation's comment changes, for the `types` a workflow on the default branch names | the default branch's tip / that branch |
+| Event                     | When                                                                                                 | `sha` / `ref` the run sees                                           |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `push`                    | a branch or tag is created or moved (not deleted; not `refs/reviews/*`, `refs/for/*`)                | the new tip / that ref                                               |
+| `pull_request`            | the PR is `opened`, `synchronize`d (new head) or `reopened`                                          | the PR's **head commit** / `refs/pull/<n>/head`                      |
+| `merge_group`             | the merge queue asks for checks (`checks_requested`) on a group it formed                            | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
+| `workflow_dispatch`       | `POST …/actions/workflows/<file>/dispatches`                                                         | the tip of the `ref` asked for                                       |
+| `schedule`                | a `cron` line of a workflow on the default branch comes due                                          | the default branch's tip / that branch                               |
+| `issues`, `issue_comment` | an issue or a conversation's comment changes, for the `types` a workflow on the default branch names | the default branch's tip / that branch                               |
 
 githost reads every workflow file at that commit and starts the ones whose `on:` filters match
 (branches, tags, paths, PR `types`). It reads at most 100 files in `.github/workflows`, 512 KiB each
@@ -776,6 +776,12 @@ the commit, not by who started them. `schedule`, `issues` and the other events t
 branch's own workflow have the secrets, and so does a merge queue's group, whose every change
 whoever queued it could land.
 
+**A commit githost makes on top of someone's work is held to their limits too.** An applied suggestion,
+or a file written to a branch that's there through the API or a page here, still carries what was under
+it. So when its author applies a change to a head someone more limited brought, its runs get what that
+head's would, however many such commits follow. Pushing the commit with git is different: whoever pushes
+it answers for all of it. So does whoever merges it into the default branch.
+
 **A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
 a push to `refs/for/<branch>`. When it changes something outside their folders that isn't as it is on the
 default branch, none of its runs gets secrets, since its jobs would run that change. One that stays
@@ -821,6 +827,10 @@ work, whatever the history.
 
 Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
 and the job's log says so in a line.
+
+A job also ends `failed` when the runner's own work, such as checking out or restoring a cache, makes no
+progress for 20 minutes. Its page and check run name the step and say to re-run it. A `run:` step that's
+quiet isn't cut off: only its own time limit ends it.
 
 A push to `ended/…`, where an agent's unfinished work is saved when it's stopped, starts no run.
 

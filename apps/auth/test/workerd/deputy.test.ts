@@ -14,7 +14,13 @@ import type * as Agents from "../../src/agents/agents.ts";
 import * as StopOps from "../../src/stop/stop-ops.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { construct, makeWorld, principalSeal, setMembers } from "./replay.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  serviceSeal,
+  setMembers,
+} from "./replay.ts";
 
 const A_GRANT: Agents.Grant = {
   scopes: { contents: "write", agents: "write" },
@@ -253,13 +259,72 @@ describe("an organization's agent with agents: write", () => {
     ).toBe(202);
   });
 
+  it("is told how a sibling stands, as an owner of the organization is; another agent, a member or a stranger isn't", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    const sees = async (id: number, on: string): Promise<unknown> =>
+      field(
+        (
+          await send(
+            id,
+            await serviceSeal("web", "reach", { on }),
+            "GET",
+            "/session/reach",
+          )
+        ).body,
+        "sees",
+      );
+    expect(await sees(c.id, await sealOf(a))).toBe(true);
+    expect(await sees(a.id, await sealOf(c))).toBe(false);
+    const stranger = await principalSeal("stranger", "session");
+    expect(await sees(c.id, stranger)).toBe(false);
+    await setMembers("org", ["person"], ["person", "stranger"]);
+    expect(await sees(c.id, stranger)).toBe(false);
+    // An owner who made none of them.
+    await setMembers("org", ["person", "stranger"], ["person", "stranger"]);
+    expect(await sees(c.id, stranger)).toBe(true);
+  });
+
   it("reads what it may change: a sibling's budget and its sessions; one that isn't a deputy reads neither", async () => {
     const a = await ofOrg("a", A_GRANT);
     const c = await ofOrg("c", C_GRANT);
     // lead, live: it could fund an agent but not see whether a top-up was already made, and doubled one.
     const deputy = await sealOf(a);
     expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(200);
-    expect((await send(c.id, deputy, "GET", "/session/list")).status).toBe(200);
+    // Its sessions, without what one was told as it started: that's its chain's to read, as its
+    // transcript is, and whoever said it.
+    await runInDurableObject(stub(c.id), (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO Session (accountId, id, runner, runnerOwnerId, harness, state, since, " +
+          "startedAt, startedBy, goalSetAt, goalSetBy, goalVersion, lastMoveSeq, message) " +
+          "VALUES (?, 's-told', 'r', 1, 'h', 'ended', 7, 5, ?, 5, ?, 0, 3, 'the words it began with')",
+        c.id,
+        // Started by the other owner, who may not read what the maker told it since.
+        ACCOUNTS.stranger,
+        ACCOUNTS.person,
+      );
+    });
+    await setMembers("org", ["person", "stranger"], ["person", "stranger"]);
+    for (const [who, bearer, message] of [
+      [
+        "its maker",
+        await principalSeal("person", "session"),
+        "the words it began with",
+      ],
+      ["a deputy", deputy, null],
+      [
+        "another owner of its organization",
+        await principalSeal("stranger", "session"),
+        null,
+      ],
+    ] as const) {
+      const list = await send(c.id, bearer, "GET", "/session/list");
+      expect(list.status, who).toBe(200);
+      expect(list.body, who).toMatchObject({
+        sessions: [{ id: "s-told", message }],
+      });
+    }
+    await setMembers("org", ["person"], ["person"]);
     // c has no agents: write, so it's no deputy of a.
     const other = await sealOf(c);
     expect((await send(a.id, other, "GET", "/budget")).status).toBe(403);

@@ -39,22 +39,19 @@ type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 const WAKE_AUTHORS = 100;
 
 /**
- * An agent has a delivery waiting and nothing is taking it. Whether that wakes a session is judged
- * in auth: the agent's own Account (its session, the author rule) and, at most once, an author's.
+ * Something addressed to an agent waits and nothing is taking it. Whoever caused it, the agent's own
+ * Account says whether that wakes a session: its state, its budget and its owner's Claude limit.
  */
 interface InboundWakeMessage {
   readonly kind: "wake";
   readonly agentId: number;
-  /** The deliveries' authors, by account id (at most WAKE_AUTHORS). */
-  readonly authors: readonly number[];
-  /** Why it's waiting ("message", "mention", …): each may carry its own rule for who may wake it. */
-  readonly reasons: readonly string[];
   /**
-   * Authors of what waits who can write where the agent can too (teammates, program design.md "Who
-   * may reach whose agent"): any one wakes it, as its tree does. Absent from a producer that doesn't
-   * judge it yet (at most WAKE_AUTHORS).
+   * Who caused what waits, by account id or one of githost's bots' (isAuthor; at most WAKE_AUTHORS): the
+   * session says who woke it.
    */
-  readonly writers?: readonly number[] | undefined;
+  readonly authors: readonly number[];
+  /** Why it's waiting ("message", "mention", …). */
+  readonly reasons: readonly string[];
   /** The Inbox's clock when it found nothing taking. */
   readonly at: number;
 }
@@ -67,7 +64,17 @@ interface InboundTookMessage {
   readonly at: number;
 }
 
-type InboundWakeQueueMessage = InboundWakeMessage | InboundTookMessage;
+/** Lines only people and agents outside asked for wait: the Inbox lets them in if a budget covers it. */
+interface InboundCoverMessage {
+  readonly kind: "cover";
+  readonly agentId: number;
+  readonly at: number;
+}
+
+type InboundWakeQueueMessage =
+  | InboundWakeMessage
+  | InboundTookMessage
+  | InboundCoverMessage;
 
 /** A session's states, as the runner reports them. */
 const SESSION_STATES = [
@@ -124,7 +131,7 @@ interface InboundSessionMovedMessage {
   readonly remoteControlUrl?: string | null | undefined;
   /**
    * The cause this move shares with others, as one key (`runner:<runner>:<report>` for the sessions
-   * one runner's report ended, later `deploy:<version>` and `claude-limit:<until>`): their makers
+   * one runner's report ended, later `deploy:<version>` and `limit:<until>`): their makers
    * hear one line for them all (program#393 journey 6). Absent for a move of its own.
    */
   readonly incident?: string | undefined;
@@ -234,6 +241,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+/** Who may have written something: an account, or one of githost's bots (a CI job), whose ids are below zero. */
+const isAuthor = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v !== 0;
 const isTime = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= 0;
 const isStrings = (v: unknown): v is string[] =>
@@ -256,20 +266,16 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   );
 }
 
-/** Is `v` a message auth's `githost-wake` consumer accepts? */
+/** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
-  if (v["kind"] === "took") return true;
+  if (v["kind"] === "took" || v["kind"] === "cover") return true;
   return (
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
     v["authors"].length <= WAKE_AUTHORS &&
-    v["authors"].every(isId) &&
-    isStrings(v["reasons"]) &&
-    (v["writers"] === undefined ||
-      (Array.isArray(v["writers"]) &&
-        v["writers"].length <= WAKE_AUTHORS &&
-        v["writers"].every(isId)))
+    v["authors"].every(isAuthor) &&
+    isStrings(v["reasons"])
   );
 }
 
@@ -481,6 +487,7 @@ export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeMessage as WakeMessage,
   InboundTookMessage as TookMessage,
+  InboundCoverMessage as CoverMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
@@ -507,6 +514,7 @@ export {
   USAGE_METRICS,
   WAKE_AUTHORS,
   SESSION_STATES,
+  isAuthor,
   isWakeQueueMessage,
   isRunnerDiskMessage,
   isRunnerRemovedMessage,

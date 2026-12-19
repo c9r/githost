@@ -27,6 +27,8 @@ export type ChangeFacts =
       readonly number: number;
       readonly title: string;
       readonly words: string;
+      /** Another repository's id, when `from` is "public": its name is said with the number. */
+      readonly repoId?: number | undefined;
     }
   | { readonly kind: "referenced"; readonly from: "private" }
   | { readonly kind: "assigned"; readonly on: boolean }
@@ -158,6 +160,10 @@ export interface ThreadShaping<R> {
   readonly people: (id: number) => Account | undefined;
   /** The reader's login, to quote the passage that mentions them; undefined when unknown. */
   readonly reader?: string | undefined;
+  /** A repository's `owner/name` by id, for a reference from another one (the directory batch). */
+  readonly repoName?: ((repoId: number) => string | undefined) | undefined;
+  /** Whether an id names a retired agent (the directory batch knows); absent: none is. */
+  readonly retired?: ((id: number) => boolean) | undefined;
 }
 
 /** Who caused a thread's latest update, as the gateway named them: an agent with its owner's login. */
@@ -165,6 +171,8 @@ export interface ThreadActor {
   readonly login: string;
   readonly type: string;
   readonly owner?: string | undefined;
+  /** Ours, present only as true: an agent since retired. A person's Notifications leaves it out. */
+  readonly retired?: true | undefined;
 }
 
 const threadUrl = (origin: string, threadId: number): string =>
@@ -232,9 +240,13 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (a === undefined) return null;
   // The Inbox may not know an agent's owner; the agent's own name comes with one.
   const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
-  return owner === undefined || owner === null
-    ? { login: a.login, type: t.actor.kind }
-    : { login: a.login, type: t.actor.kind, owner: owner.login };
+  const named: ThreadActor =
+    owner === undefined || owner === null
+      ? { login: a.login, type: t.actor.kind }
+      : { login: a.login, type: t.actor.kind, owner: owner.login };
+  return s.retired?.(t.actor.accountId) === true
+    ? { ...named, retired: true }
+    : named;
 }
 
 /** GitHub's notification thread, with our `actor`, `summary`, `message`, `watch` and `retired_mention`. */
@@ -254,6 +266,21 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     t.change === null
       ? []
       : saidShape(t.change.items, links.html_url, s.reader, s.people);
+  const facts: SummaryFacts | null =
+    t.change === null
+      ? null
+      : {
+          reason: t.reason,
+          actor: actor ?? undefined,
+          repoName: s.repoName,
+          change: {
+            by: t.change.by.flatMap((id) => {
+              const p = s.people(id);
+              return p === undefined ? [] : [p.login];
+            }),
+            items: t.change.items,
+          },
+        };
   return {
     id: String(t.threadId),
     /** null only on an account notice, never in GitHub's list. */
@@ -275,23 +302,12 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     /** Ours: who caused the latest update. */
     actor,
     /** Ours: what changed since you last saw it, in the words a push uses; null once read. */
-    summary:
-      t.change === null
-        ? null
-        : notificationSummary(
-            {
-              reason: t.reason,
-              actor: actor ?? undefined,
-              change: {
-                by: t.change.by.flatMap((id) => {
-                  const p = s.people(id);
-                  return p === undefined ? [] : [p.login];
-                }),
-                items: t.change.items,
-              },
-            },
-            actor?.login,
-          ),
+    summary: facts === null ? null : notificationSummary(facts, actor?.login),
+    /**
+     * Ours: what changed, the first change alone (changeWords), for a line that says one thing and
+     * says why it's yours elsewhere.
+     */
+    changed: facts === null ? null : changeWords(facts, actor?.login, 1),
     /** Ours: what was written since you last saw it, each by its own author, quoted (githost#96). */
     ...(said.length === 0 ? {} : { said }),
     /** Ours: a message's whole text; its sender is `actor`. */
@@ -383,42 +399,230 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
 
 /**
  * How a notification asks to be heard (product-head's rule, program#396): `ready_for_you` when
- * something is asked of the reader or said to them, `in_it` when it's said where they take part,
+ * something is for the reader or said to them, `in_it` when it's said where they take part,
  * `machinery` for the rest. The receiver decides when to say it: githost publishes every one at once.
  */
 export type Tier = "ready_for_you" | "in_it" | "machinery";
 
-const TIERS: Readonly<Record<string, Tier>> = {
-  mention: "ready_for_you",
-  team_mention: "ready_for_you",
-  assign: "ready_for_you",
-  review_requested: "ready_for_you",
-  message: "ready_for_you",
-  goal: "ready_for_you",
-  goal_closed: "ready_for_you",
-  watch_done: "ready_for_you",
-  next: "ready_for_you",
-  budget: "ready_for_you",
-  invitation: "ready_for_you",
-  delegated: "ready_for_you",
-  // A build of the reader's own work failed.
-  ci_activity: "ready_for_you",
-  comment: "in_it",
-  author: "in_it",
-  subscribed: "in_it",
-  manual: "in_it",
-  state_change: "in_it",
-  watch: "in_it",
-  hook: "in_it",
-};
+/**
+ * How long a reason's line settles before it's told (the Inbox's slots): an ask briefly, what's said
+ * a little longer, a board's move and a file's edit longest, so ten comments in a minute are one line.
+ */
+export type SettleKind = "ask" | "comment" | "board" | "file";
 
-/** The reasons that are ready for you: what may wake a sleeping agent (the Inbox's wake judge). */
-export const READY_FOR_YOU: readonly string[] = Object.keys(TIERS).filter(
-  (r) => TIERS[r] === "ready_for_you",
+/** What a reason is: the one place each property is decided (MECHANISMS.md §6). */
+export interface ReasonProps {
+  /** GitHub's own reason (`true`), or one githost adds. */
+  readonly github: boolean;
+  /**
+   * Ready for you, in it, or machinery. Ready for you is both what a person's Notifications puts
+   * first and what wakes a sleeping agent: one property, so a page and an agent can't disagree.
+   */
+  readonly tier: Tier;
+  /**
+   * Said or asked of the recipient by someone who'd want it heard, rather than what it follows or
+   * its own affairs: a retired agent's heir is handed these, and an unread one rings again.
+   */
+  readonly addressed: boolean;
+  /** How long its line settles (the Inbox's slots). */
+  readonly settle: SettleKind;
+  /** Whether an event's payload may tell an account by this reason (notify's `tell`). */
+  readonly told: boolean;
+}
+
+/**
+ * Every notification reason, GitHub's and githost's, with its properties. The order is priority:
+ * the reason that names a thread when several changed, a request above what's said to you, so a
+ * request never folds silently under a comment.
+ */
+export const REASONS = {
+  goal: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  message: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: false,
+  },
+  key_ask: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: false,
+  },
+  invitation: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  budget: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  watch_done: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  delegated: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  review_requested: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  assign: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  goal_closed: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "file",
+    told: true,
+  },
+  next: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "board",
+    told: true,
+  },
+  mention: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "comment",
+    told: true,
+  },
+  team_mention: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "comment",
+    told: true,
+  },
+  // A build of the reader's own work failed.
+  ci_activity: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "file",
+    told: true,
+  },
+  comment: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "comment",
+    told: true,
+  },
+  hook: {
+    github: false,
+    tier: "in_it",
+    addressed: false,
+    settle: "comment",
+    told: false,
+  },
+  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  subscribed: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "comment",
+    told: false,
+  },
+  watch: {
+    github: false,
+    tier: "in_it",
+    addressed: false,
+    settle: "board",
+    told: false,
+  },
+  state_change: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "file",
+    told: true,
+  },
+  manual: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
+  author: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
+  account: {
+    github: false,
+    tier: "machinery",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
+} as const satisfies Readonly<Record<string, ReasonProps>>;
+
+/** A notification reason: one of REASONS. */
+export type Reason = keyof typeof REASONS;
+
+/** Every reason, in priority order. */
+export const REASON_NAMES = Object.keys(REASONS) as readonly Reason[];
+
+export const isReason = (v: unknown): v is Reason =>
+  typeof v === "string" && Object.hasOwn(REASONS, v);
+
+/** A reason's properties; undefined for a string that isn't one. */
+export const reasonOf = (reason: string): ReasonProps | undefined =>
+  isReason(reason) ? REASONS[reason] : undefined;
+
+/** The reasons that are ready for you: first on a person's Notifications, and what wakes an agent. */
+export const READY_FOR_YOU: readonly Reason[] = REASON_NAMES.filter(
+  (r) => REASONS[r].tier === "ready_for_you",
 );
 
-/** A reason's tier; a reason not named here is machinery. */
-export const tierOf = (reason: string): Tier => TIERS[reason] ?? "machinery";
+/** Whether a reason's line wakes a sleeping agent: exactly when it's ready for you. */
+export const wakes = (reason: string): boolean =>
+  reasonOf(reason)?.tier === "ready_for_you";
+
+/** A reason's tier; a string that isn't a reason is machinery. */
+export const tierOf = (reason: string): Tier =>
+  reasonOf(reason)?.tier ?? "machinery";
+
+/** A reason's place in priority, lower first; a string that isn't a reason comes last. */
+export const priorityOf = (reason: string): number =>
+  isReason(reason) ? REASON_NAMES.indexOf(reason) : REASON_NAMES.length;
 
 /** Where a written text is on its subject's page, as GitHub anchors it. */
 function anchorOf(w: WroteFacts): string {
@@ -486,9 +690,12 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
   const url = pageOf(s.origin, repo, t.subject);
   const said = saidShape(t.change?.items ?? [], url, s.reader, s.people);
   // Who did the rest: what was written names its own authors, and a mention is in what was written.
+  // A place in line names no mover (docs/program/issues.md, "Who hears"): "you're next", not who
+  // dragged the card that put you there.
+  const items = t.change?.items ?? [];
   const by =
-    said.length > 0 &&
-    (t.change?.items ?? []).every((c) => WRITTEN.includes(c.kind))
+    (said.length > 0 && items.every((c) => WRITTEN.includes(c.kind))) ||
+    (items.length > 0 && items.every((c) => c.kind === "next"))
       ? []
       : (t.change?.by ?? []).flatMap((id) => s.people(id)?.login ?? []);
   const words = t.change?.text ?? "";
@@ -755,6 +962,8 @@ export interface SummaryFacts {
   };
   /** The reader's login, when known. */
   readonly login?: string | undefined;
+  /** A repository's `owner/name` by id, for a reference from another one; undefined when unknown. */
+  readonly repoName?: ((repoId: number) => string | undefined) | undefined;
 }
 
 /** Why it's yours, in GitHub's words for the reason. */
@@ -830,8 +1039,41 @@ const EDITED: Readonly<
   milestone: "milestone changed",
 };
 
+/**
+ * Where a subject was mentioned, as a line says it: the issue by its number and title, never the
+ * sentence's raw Markdown (what was written is quoted on its own), and the other repository by name
+ * where it's known ("octo/other#114 “Spend”"), else "another repository's #114" (program#393).
+ */
+export function referencedWords(
+  c: Extract<ChangeFacts, { readonly kind: "referenced" }>,
+  repoName?: (repoId: number) => string | undefined,
+): string {
+  if (c.from === "private") return "mentioned in a private repository";
+  const name =
+    c.from === "public" && c.repoId !== undefined
+      ? repoName?.(c.repoId)
+      : undefined;
+  const where =
+    c.from === "here"
+      ? "#"
+      : name === undefined
+        ? "another repository's #"
+        : name + "#";
+  const title = c.title.replace(/\s+/g, " ").trim();
+  return (
+    "mentioned in " +
+    where +
+    String(c.number) +
+    (title === "" ? "" : " “" + title + "”")
+  );
+}
+
 /** One change as a phrase; undefined when the reason already says it. */
-function changeOf(c: ChangeFacts, reason: string): string | undefined {
+function changeOf(
+  c: ChangeFacts,
+  reason: string,
+  repoName?: (repoId: number) => string | undefined,
+): string | undefined {
   switch (c.kind) {
     case "assigned":
       if (c.on && reason === "assign") return undefined;
@@ -846,9 +1088,7 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
     case "referenced":
-      return c.from === "private"
-        ? "mentioned in a private repository"
-        : "mentioned in #" + String(c.number) + ": " + c.words;
+      return referencedWords(c, repoName);
     case "edited":
       return EDITED[c.field];
     case "state":
@@ -925,11 +1165,25 @@ function commonDir(paths: readonly string[]): string {
  * named beside the line (the thread's actor): "from" with only them is left out.
  */
 export function notificationSummary(s: SummaryFacts, shown?: string): string {
-  const parts = [whyOf(s)];
+  const what = changeWords(s, shown);
+  return cut([whyOf(s), what].filter((x) => x !== "").join(" · "), BODY_MAX);
+}
+
+/**
+ * What changed, without why it's yours: "3 new comments from ana, bo", or "" when nothing says
+ * more than the reason. A person's Notifications leads with this for what's only for their
+ * information: why they follow a thread is the Participating view's business.
+ */
+export function changeWords(
+  s: SummaryFacts,
+  shown?: string,
+  /** How many changes to say: a line that says one reason (Notifications) asks for 1. */
+  most = 2,
+): string {
   const said = s.change.items
-    .map((c) => changeOf(c, s.reason))
+    .map((c) => changeOf(c, s.reason, s.repoName))
     .filter((p): p is string => p !== undefined)
-    .slice(0, 2);
+    .slice(0, most);
   // Comments alone: no more names than comments (one comment has one author).
   const counted = s.change.items.flatMap((c) =>
     c.kind === "comments" ? [c.count] : [],
@@ -953,7 +1207,5 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
       ? "from " + by.join(", ") + (people.length > 2 ? " and others" : "")
       : "";
   // "3 new comments from ana, bo"; with nothing else to say, "from planner".
-  const what = [said.join(", "), from].filter((x) => x !== "").join(" ");
-  if (what !== "") parts.push(what);
-  return cut(parts.join(" · "), BODY_MAX);
+  return [said.join(", "), from].filter((x) => x !== "").join(" ");
 }

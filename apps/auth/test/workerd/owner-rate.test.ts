@@ -5,8 +5,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type * as Rate from "@githost/lib/ratelimit";
+import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as CapsSql from "../../src/caps/caps-sql.ts";
-import * as RateLimitSql from "../../src/ratelimit/ratelimit-sql.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import {
@@ -52,14 +52,11 @@ async function charge(credential: string, cost: number): Promise<Rate.State> {
 
 /** The owner's shared graphql bucket: how much its agents have leased. */
 async function ownerUsed(): Promise<number> {
-  return await runInDurableObject(
-    stubOf("person"),
-    (_i, state) =>
-      RateLimitSql.selectBucket(state.storage.sql, {
-        accountId: ACCOUNTS.person,
-        bucket: "owner:graphql",
-      })?.used ?? 0,
-  );
+  return await runInDurableObject(stubOf("person"), (instance) => {
+    if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+    // The owner's shared bucket is memory (ratelimit-memory.ts), never a row.
+    return instance.context?.rate.buckets.get("owner:graphql")?.used ?? 0;
+  });
 }
 
 /** Set the owner's shared bucket, as a site administrator's raise does. */
@@ -77,13 +74,38 @@ async function ownerCap(cap: number): Promise<void> {
 }
 
 describe("an owner's shared bucket", () => {
-  it("leases 200 at a time, and gives a fresh lease to an agent that spent its own", async () => {
+  it("leases what an agent uses, then as much again, and gives more once it's spent", async () => {
     await makeWorld(RATELIMIT_FIXTURES.anAgentLeasesFromItsOwnerSSharedBucket);
     const credential = await agentCredential();
     for (const _ of [1, 2, 3])
       expect((await charge(credential, 100)).refused).toBeNull();
-    // Two leases of 200: one asked on the first request, one once it was spent.
-    expect(await ownerUsed()).toBe(400);
+    // Two leases: 100 for the first request, and 200 for the second and as much again.
+    expect(await ownerUsed()).toBe(300);
+  });
+
+  it("costs the owner only what was used, when an agent's object is evicted between requests", async () => {
+    await makeWorld(RATELIMIT_FIXTURES.anAgentLeasesFromItsOwnerSSharedBucket);
+    const credential = await agentCredential();
+    for (let i = 0; i < 20; i++) {
+      expect((await charge(credential, 1)).refused).toBeNull();
+      // Its object goes, and the lease in its memory with it, as after a few idle seconds.
+      await runInDurableObject(stubOf("agent"), (_i, state) => {
+        state.abort("evicted");
+      }).catch(() => undefined);
+    }
+    expect(await ownerUsed()).toBe(20);
+  });
+
+  it("serves an agent's requests made at once, each one counted", async () => {
+    await makeWorld(RATELIMIT_FIXTURES.anAgentLeasesFromItsOwnerSSharedBucket);
+    const credential = await agentCredential();
+    const states = await Promise.all(
+      Array.from({ length: 40 }, () => charge(credential, 1)),
+    );
+    expect(states.filter((s) => s.refused !== null)).toEqual([]);
+    const used = await ownerUsed();
+    expect(used).toBeGreaterThanOrEqual(40);
+    expect(used).toBeLessThanOrEqual(400);
   });
 
   it("refuses, as the owner's bucket, once it's empty, after what's left of it is leased", async () => {
@@ -102,7 +124,8 @@ describe("an owner's shared bucket", () => {
   it("lets an agent finish the lease it holds after its owner's bucket is emptied, and no more", async () => {
     await makeWorld(RATELIMIT_FIXTURES.anAgentLeasesFromItsOwnerSSharedBucket);
     const credential = await agentCredential();
-    expect((await charge(credential, 100)).refused).toBeNull();
+    for (const _ of [1, 2])
+      expect((await charge(credential, 100)).refused).toBeNull();
     // The owner's bucket is lowered to what's leased: the agent still holds 100 of it.
     await ownerCap(200);
     expect((await charge(credential, 100)).refused).toBeNull();

@@ -49,11 +49,12 @@ import {
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
 import { bindingTarget, download } from "../../scripts/backup-upload.ts";
-import { verifyExport } from "../../scripts/backup.ts";
+import { fetchSaying, told, verifyExport } from "../../scripts/backup.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { PEOPLE, seed } from "./seed.ts";
 import { unsettledCi } from "./settled.ts";
+import { addStray, STRAY, STRAY_ROWS } from "./stray.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -238,6 +239,7 @@ async function main(): Promise<string[]> {
   )
     await new Promise((r) => setTimeout(r, 1000));
   log(`seeded: ${Object.keys(manifest.repos).join(", ")}`);
+  const strays = addStray(state);
 
   const engineKeys = keysIn(join(state, "keys.json")).service.engine;
   if (engineKeys === undefined)
@@ -265,9 +267,16 @@ async function main(): Promise<string[]> {
           BACKUP_DIR: join(work, "scratch"),
           BACKUP_BUCKET_URL: `${way.url}/bucket`,
         },
-        stdio: ["ignore", "inherit", "inherit"],
+        stdio: ["ignore", "pipe", "pipe"],
       },
     );
+    // Its output is what Cloudflare's logs would publish: kept here, passed on, and checked below.
+    const lines: string[] = [];
+    for (const s of [run.stdout, run.stderr])
+      createInterface({ input: s }).on("line", (l) => {
+        lines.push(l);
+        process.stderr.write(`${l}\n`);
+      });
     const code = await new Promise<number | null>((r) =>
       run.on("exit", (c) => r(c)),
     );
@@ -283,8 +292,12 @@ async function main(): Promise<string[]> {
       failures.push(`${String(reports.length)} reports, not 1`);
     else if (
       report.failed.length > 0 ||
+      report.storeDamaged.length > 0 ||
       report.uploaded === null ||
-      report.sha !== "0123456789ab"
+      report.sha !== "0123456789ab" ||
+      report.readback === null ||
+      report.readback.problems.length > 0 ||
+      report.readback.verified !== report.done.length
     )
       failures.push(`the report: ${JSON.stringify(report).slice(0, 500)}`);
 
@@ -298,9 +311,17 @@ async function main(): Promise<string[]> {
     log(
       `downloaded and verified ${String(d.repositories.length)} repositories`,
     );
+    // A table githost doesn't know (stray.ts) is in each copy, and the run says so.
+    const said = lines.filter((l) =>
+      l.includes(`${STRAY} (${String(STRAY_ROWS)} rows)`),
+    ).length;
+    if (strays === 0 || said !== strays)
+      failures.push(
+        `${STRAY} is in ${String(strays)} repositories, and the run says it copied it from ${String(said)}`,
+      );
     // Every repository the administrator sees is in the copy.
     const seen = (await (
-      await fetch(`${host.base}/api/admin/repos?limit=500`, {
+      await fetchSaying(`${host.base}/api/admin/repos?limit=500`, {
         headers: { authorization: `Bearer ${host.admin}` },
       })
     ).json()) as { full_name: string }[];
@@ -321,6 +342,41 @@ async function main(): Promise<string[]> {
     log(`the copy holds ${String(accounts)} accounts`);
     if (accounts < PEOPLE.length + 1)
       failures.push(`only ${String(accounts)} accounts in the copy`);
+
+    // The run read its own copy back from the bucket, every repository verifying, and said so.
+    const readLine = lines.find((l) => l.includes("read back "));
+    if (readLine === undefined)
+      failures.push("the run printed no read-back line");
+    else if (
+      !readLine.includes(
+        `${String(d.repositories.length)} of ${String(d.repositories.length)} repositories verify`,
+      )
+    )
+      failures.push(`read back short: ${readLine}`);
+    const index = await bindingTarget(`${way.url}/bucket`).getJson<{
+      backups: { dir: string }[];
+    }>(`${HOST}/index.json`);
+    const last = index?.backups.at(-1)?.dir;
+    const readback =
+      last === undefined
+        ? null
+        : await bindingTarget(`${way.url}/bucket`).getJson<{
+            verified: number;
+            problems: Record<string, string[]>;
+          }>(`${HOST}/${last}/readback.json`);
+    if (readback === null) failures.push("no readback.json beside the backup");
+    else if (Object.keys(readback.problems).length > 0)
+      failures.push(
+        `readback.json names problems: ${JSON.stringify(readback.problems).slice(0, 300)}`,
+      );
+
+    // And its output names no repository: private repositories' names are their owners' business.
+    for (const name of seen.map((r) => r.full_name))
+      for (const form of [name, encodeURIComponent(name)]) {
+        const at = lines.find((l) => l.includes(form));
+        if (at !== undefined)
+          failures.push(`the run's output names ${name}: ${at.slice(0, 200)}`);
+      }
   } finally {
     await way.close();
   }
@@ -341,7 +397,7 @@ try {
   }
 } catch (e) {
   stopServe();
-  log(`FAILED: ${(e as Error).stack ?? String(e)} (work kept in ${work})`);
+  log(`FAILED: ${told(e)}\n${(e as Error).stack ?? ""} (work kept in ${work})`);
   process.exitCode = 1;
 }
 // Done either way: a handle the run's servers leave open would otherwise keep this waiting forever,

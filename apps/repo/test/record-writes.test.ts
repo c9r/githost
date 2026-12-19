@@ -13,7 +13,7 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
-import type { Principal } from "@githost/lib/claims";
+import type { Claims, Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -258,6 +258,7 @@ function owner(): CanAnswer {
     bypass: null,
     skipped: [],
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
+    teams: [],
     on: () => null,
     refs: [],
     paths: pathGate([]),
@@ -2308,7 +2309,6 @@ describe("record: a hook's comment on an issue file", () => {
                   from: null,
                 },
               ],
-              builtins: { "keep-comments": null },
             },
             code: "export default () => {};",
           },
@@ -2400,7 +2400,9 @@ describe("record: a hook's comment on an issue file", () => {
         issue: issue.path,
       };
     });
-    const credit = "<sub>register.ts's hook say, on octo's push</sub>\n\n";
+    // Marked as a mod's: which, where, on what by whom, linked at the version that ran, and who
+    // githost saw land it, who answers for it.
+    const credit = `<sub>mod [say](http://127.0.0.1:8787/octo/web/blob/${"a".repeat(40)}/.githost/register.ts) in octo/web, on push by octo · octo answers for it</sub>\n\n`;
     expect(out.files).toEqual([
       ["say", expect.any(Number), out.issue, credit + "Noted."],
       ["say", expect.any(Number), out.issue, credit + "Again."],
@@ -2816,7 +2818,7 @@ async function asked(
   method: string,
   path: string,
   body?: unknown,
-  who: Principal = user(OWNER, "octo"),
+  who: Claims = user(OWNER, "octo"),
   route = path.startsWith("/record")
     ? RecordHttp.routeRecord
     : IssuesHttp.routeIssues,
@@ -3029,6 +3031,41 @@ describe("record: issue files by number", () => {
           q,
           column((await list("files=true&" + q)).json, "number"),
         ]).toEqual([q, want]);
+
+      // Possible duplicates: both kinds, but `except`, and no file for who can't read the contents.
+      const like = async (q: string, who?: Claims, as = access) =>
+        column(
+          (await asked(as, "GET", "/issues/similar?" + q, undefined, who)).json,
+          "number",
+        );
+      expect(await like("title=Wrap+the+header+row")).toEqual([n, row]);
+      expect(await like(`title=Wrap+the+header&except=${String(n)}`)).toEqual(
+        [],
+      );
+      const issuesOnly: Claims = {
+        ...user(OWNER, "octo"),
+        token: {
+          id: "t1",
+          scopes: { issues: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      };
+      const { context } = access;
+      const privately: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...context,
+          entity: { ...context.entity, visibility: "private" },
+        },
+      };
+      const same = "title=Wrap+the+header+row";
+      expect(await like(same, undefined, privately)).toEqual([n, row]);
+      expect(await like(same, issuesOnly, privately)).toEqual([row]);
+      expect((await asked(access, "GET", "/issues/similar")).status).toBe(400);
 
       const said = await asked(
         access,
@@ -3259,6 +3296,67 @@ describe("record: issue files by number", () => {
     });
   });
 
+  it("makes two edits of one issue file sent together one after the other, neither refused (gh issue edit)", async () => {
+    const PAT = 21;
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [marked(first())],
+      calls: [],
+      roles: new Map([[PAT, "triage"]]),
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const pat = user(PAT, "pat");
+      const made = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Ship it",
+          body: "Can we?",
+          state: null,
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0,
+      );
+      const opened = RecordText.issueText("Ship it", "Can we?", {
+        state: "todo",
+      });
+      await keep(fake, made.path, opened);
+      // The engine holds what each commit wrote, as it would: the label's, then the assignee's.
+      const labelled = RecordText.withFront(opened, { labels: ["bug"] });
+      const both = RecordText.withFront(labelled, {
+        assignees: ["octo/helper"],
+      });
+      const written = [
+        { text: labelled, oid: await blobOid(labelled) },
+        { text: both, oid: await blobOid(both) },
+      ];
+      fake.onPut = () => {
+        const next = written.shift();
+        if (next !== undefined) fake.files.set(made.path, next);
+      };
+      const issue = `/issues/${String(made.number)}`;
+      // gh sends a label's mutation and an assignee's at once.
+      const [a, b] = await Promise.all([
+        asked(access, "PATCH", issue, { labels: ["bug"] }, pat),
+        asked(access, "PATCH", issue, { assignees: [AGENT] }, pat),
+      ]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      const row = RecordSql.selectFileRow(sql, "record_files", made.path);
+      expect(JSON.parse(row?.front ?? "null")).toMatchObject({
+        labels: ["bug"],
+        assignees: ["octo/helper"],
+      });
+    });
+  });
+
   it("commits for someone with a role who can't push: their words, as theirs, and no more than on a numbered issue", async () => {
     const PAT = 21;
     const RAE = 22;
@@ -3322,9 +3420,13 @@ describe("record: issue files by number", () => {
       expect(String(at(said.json, "body"))).toContain("author: octo");
       const row = RecordSql.selectFileRow(sql, "record_files", path);
       expect(JSON.parse(row?.front ?? "null")).toEqual({});
-      // Only a writer's mention asks anyone to look now: rae's is told, and the owner's tree decides.
-      expect(at(said.json, "reach")).toBeUndefined();
-      expect(RecordSql.selectCommentReach(sql, path)).toBeNull();
+      // Her mention asks whom it names to look now, though githost commits it for her.
+      expect(at(said.json, "reach")).toEqual([
+        { accountId: OWNER, act: "now" },
+      ]);
+      expect(RecordSql.selectCommentReach(sql, path)).toBe(
+        JSON.stringify({ [OWNER]: "now" }),
+      );
       const push = ProvenanceSql.selectCommitPushes(sql, [
         row?.added_sha ?? "",
       ]).get(row?.added_sha ?? "");

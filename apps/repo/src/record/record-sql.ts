@@ -565,26 +565,15 @@ type ListedRow = FileRow & {
   readonly comment_reach: string | null;
 };
 
-/** Listed rows from record_files `f`, an index named by `indexedBy` ("" to let SQLite choose). */
-const listedFrom = (indexedBy: string): string =>
+/** Listed rows from record_files `f`. */
+const LISTED =
   "SELECT " +
   FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
     .join(", ") +
   ", n.number AS number, c.id AS comment_id, c.reach AS comment_reach FROM record_files f " +
-  indexedBy +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
-
-const LISTED = listedFrom("");
-
-/**
- * The issue files changed last, walked down record_files_changed (forced, and ordered as the index
- * is, so no sort of every issue before the limit).
- */
-const RECENT_ISSUES =
-  listedFrom("INDEXED BY record_files_changed ") +
-  " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path DESC LIMIT ?";
 
 function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
   return sql
@@ -682,13 +671,6 @@ function countFiles(
     )
     .one();
   return { open: row.open, closed: row.closed };
-}
-
-/** The `limit` issue files changed last (record_files_changed), newest first. */
-function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
-  return sql
-    .exec<ListedRow & Record<string, SqlStorageValue>>(RECENT_ISSUES, limit)
-    .toArray();
 }
 
 /** `f.project` is `project` or below it: the clause and its arguments (the root's is everything). */
@@ -854,8 +836,11 @@ const NUMBERED_ACTIVE =
 const NUMBERED_CLOSED =
   "(COALESCE(json_extract(f.front, s.state_path), '') = s.closed OR lower(COALESCE(json_extract(f.front, s.state_path), '')) = 'closed')";
 /** Its argument: every ClosedBy, as JSON. */
+const CLOSED_BY =
+  "(SELECT json_extract(value, '$.project') AS project, json_extract(value, '$.path') AS state_path, json_extract(value, '$.closed') AS closed FROM json_each(?)) s";
 const NUMBERED_FROM =
-  " FROM (SELECT json_extract(value, '$.project') AS project, json_extract(value, '$.path') AS state_path, json_extract(value, '$.closed') AS closed FROM json_each(?)) s" +
+  " FROM " +
+  CLOSED_BY +
   " JOIN record_files f ON f.kind = 'issue' AND f.project = s.project" +
   " JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
 const NUMBERED =
@@ -978,6 +963,51 @@ function selectNumberedPage(
       .toArray(),
     counts,
   };
+}
+
+/**
+ * The issue files among the repository's newest numbers (how many is its argument), each found by its
+ * path. The `+` keeps `kind` from choosing an index: with it, SQLite reads every issue file for each
+ * number, from an index that holds the project too.
+ */
+const NEWEST_FILES =
+  " FROM (SELECT number, kind, path FROM issue_numbers ORDER BY number DESC LIMIT ?) n" +
+  " CROSS JOIN record_files f ON f.path = n.path AND +f.kind = 'issue' AND n.kind = 'file'";
+
+/** The projects of the issue files among the newest `among` numbers. */
+function selectNewestProjects(sql: SqlStorage, among: number): string[] {
+  return sql
+    .exec<{ project: string }>(
+      "SELECT DISTINCT f.project" + NEWEST_FILES,
+      among,
+    )
+    .toArray()
+    .map((r) => r.project);
+}
+
+/**
+ * The open issue files among the repository's newest `among` numbers, newest first. Down the numbers'
+ * own key, then each file by its path, then its project (CROSS JOIN keeps that order), so it reads no
+ * more however many issue files there are.
+ */
+function selectOpenNumberedTitles(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  among: number,
+): { readonly number: number; readonly title: string }[] {
+  return sql
+    .exec<{ readonly number: number; readonly title: string }>(
+      "SELECT n.number, f.title" +
+        NEWEST_FILES +
+        " CROSS JOIN " +
+        CLOSED_BY +
+        " ON s.project = f.project WHERE NOT " +
+        NUMBERED_CLOSED +
+        " ORDER BY n.number DESC",
+      among,
+      JSON.stringify(by),
+    )
+    .toArray();
 }
 
 /** The first `limit` places in the same list: what its merge with the issues counts by. */
@@ -1470,6 +1500,8 @@ export {
   selectNumbered,
   selectNumberedPage,
   selectNumberedPlaces,
+  selectNewestProjects,
+  selectOpenNumberedTitles,
   selectCommentById,
   settleParents,
   countComments,
@@ -1514,8 +1546,6 @@ export {
   selectSubtree,
   selectComments,
   selectCommentsById,
-  selectRecentIssues,
-  RECENT_ISSUES,
   commentId,
   selectCommentId,
   setCommentReach,

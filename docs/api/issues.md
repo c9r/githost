@@ -327,6 +327,17 @@ loop, and never a pull request. Writing them takes triage. A sub-issue is in the
 its parent: an `id` names an issue only within its repository. An issue file's parent is its front
 matter's, as above, and it is no sub-issue.
 
+**Issue dependencies.** An issue can be blocked by others, in GitHub's REST and GraphQL shapes:
+`GET …/issues/:n/dependencies/blocked_by` and `…/dependencies/blocking` (the latest linked first),
+`POST …/dependencies/blocked_by {issue_id}` and `DELETE …/dependencies/blocked_by/{issue_id}`, each
+write answering the blocked issue. An issue carries `issue_dependencies_summary`: `blocked_by` and
+`blocking` count the open issues, `total_blocked_by` and `total_blocking` all of them, so an issue is
+blocked while `blocked_by` is above 0. Closing the blocker unblocks it and the link stays. GraphQL has
+`Issue.blockedBy`, `blocking` and `issueDependenciesSummary`, and the `addBlockedBy` and
+`removeBlockedBy` mutations. Writing them takes triage. An issue is blocked by at most 50 and blocks
+at most 50, never itself; a pull request and an issue file have none. `issue_id` is the issue's number,
+as for sub-issues. A dependency on another repository's issue, which GitHub has, is missing so far.
+
 **Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
 (anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
 `PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
@@ -376,8 +387,7 @@ that pushed, or `githost` when several did between two passes:
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
 it, and at most 10 teams are told per issue a pass. A mention in a new comment file written through
-githost asks the agents it mentions to look now when its commenter can write, as a database
-comment's does.
+githost asks the agents it mentions to look now, as a database comment's does.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
@@ -413,7 +423,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   with a title like yours when you open one here, so search first.
 - **Commenting** (`comment`) adds the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
-  A commenter who can write asks the agents it mentions to look now, as on a database comment
+  It asks the agents it mentions to look now, as a database comment does
   (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
   commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
   A second comment the same day, or two at once, takes the next name (`-2`): both land.
@@ -433,11 +443,13 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   its own state). Items in fenced code don't count. The parent's blob is
   compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
   there's no such unticked item.
-  A database issue's checklist is promoted the same way, by its number, with MCP's `promote`
-  (`subject: "issue:<n>"`): a new issue, and the item in the parent's body made a plain line naming
-  it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The parent
-  shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
-  pull request. A number that names an issue file promotes that file's item.
+  MCP's `promote` takes the issue's number. A number an issue file holds promotes that file's item,
+  as above. A database issue's item becomes a new issue, and the item in the parent's body a plain
+  line naming it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The
+  new issue is the parent's last sub-issue. Where it can't be (an author without triage, a parent that
+  has 100 already or is 8 levels deep), it's opened all the same, and the answer's `parent_refused` says why.
+  The parent shows on the new issue's timeline, and its body's prior text is kept as an edit's is.
+  422 on a pull request.
 
 ### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
 

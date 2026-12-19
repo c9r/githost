@@ -24,6 +24,7 @@ import * as MergeOps from "./merge-ops.ts";
 import * as MergePath from "./merge-path.ts";
 import { MERGE_ROUTES } from "./merge-routes.ts";
 import type * as Merge from "./merge.ts";
+import { updateBranch } from "./update-branch.ts";
 
 const METHODS = ["merge", "squash", "rebase"] as const;
 
@@ -74,6 +75,18 @@ function parseMerge(body: unknown): Merge.Request {
   };
 }
 
+/** PUT /pulls/:n/update-branch's body: a merge unless it asks for a rebase, as GitHub's. */
+function parseUpdateBranch(body: unknown): Merge.UpdateBranch {
+  const b = Parse.record(body ?? {});
+  return {
+    method:
+      b["method"] === undefined
+        ? "merge"
+        : Parse.oneOf(["merge", "rebase"] as const, b["method"], "method"),
+    expected: Parse.optStr(b["expected"], "expected"),
+  };
+}
+
 /** A merge's answer: 200 with what was done, or the refusal's status with its body. */
 function mergeAnswer(out: Merge.Done | Merge.Refused): Response {
   if (out.ok) return json(out);
@@ -114,7 +127,8 @@ async function routeMerge(
   const ref = "refs/heads/" + pull.baseRef;
   switch (route.method + " " + route.path) {
     case "GET /pulls/:number(\\d+)/merge": {
-      const answer = await can(access, "pulls:read", { ref });
+      // As a merger would be judged: a listed bypasser's skips show as bypassed, not as blockers.
+      const answer = await can(access, "pulls:read", { ref, merger: true });
       await MergeArranged.settlePull(access, MergeQueuePath.domainPath, number);
       return json(
         MergeOps.mergeBox(
@@ -140,6 +154,14 @@ async function routeMerge(
         ),
       );
     }
+    case "PUT /pulls/:number(\\d+)/update-branch":
+      return json(
+        await updateBranch(
+          access,
+          number,
+          parseUpdateBranch(await readBody(request)),
+        ),
+      );
     case "PUT /pulls/:number(\\d+)/auto-merge": {
       const enable = parseAutoMerge(await readBody(request));
       // Arming a merge is judged as merging: contents and pull requests write, in the base's ref

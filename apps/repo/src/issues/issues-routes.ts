@@ -47,7 +47,16 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 6,
     summary:
-      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
+      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, numbers (these alone, at most 100), sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/similar",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "Possible duplicates (?title=&except=): {items}, at most 5 of the newest 500 open issues and pull requests, those whose titles share the most telling words with `title`, best match first, leaving out number `except`. The numbered issue files are among them for a caller who may read the contents.",
   },
   {
     aspect: "issues",
@@ -101,7 +110,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 13,
     summary:
-      "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
+      "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, its last sub-issue, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). Where it can't be a sub-issue (Issues.Promoted's parentRefused says why) it's opened all the same. 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
   },
   {
     aspect: "issues",
@@ -257,11 +266,56 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues that block it, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocking",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues it blocks, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{issue_id}: that issue blocks this one (triage), this one after (201). Both are this repository's issues, never a pull request or an issue file, nor one issue twice; at most Issues.MAX_DEPENDENCIES each way. 422 otherwise.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{add?, remove?}, lists of issue numbers: those taken off and those put on as what blocks this one (triage), all or none, this one after. POST and DELETE's rules.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "That issue no longer blocks this one (triage), this one after. 404 if it doesn't block it.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/:number(\\d+)/family",
     accepts: read,
     subrequests: 3,
     summary:
-      "The issue's parent and its sub-issues in their order, each as a link shows it (Issues.Family: number, title, state): GraphQL's parent and subIssues in one read. An issue file has neither here.",
+      "The issue's parent, its sub-issues in their order, and what blocks it and what it blocks (at most Issues.MAX_DEPENDENCIES each, the latest linked first), each as a link shows it (Issues.Family: number, title, state): GraphQL's parent, subIssues, blockedBy and blocking in one read. An issue file has none here.",
   },
   {
     aspect: "issues",
@@ -399,7 +453,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the repository's labels, by name; `q` narrows to names containing it (a picker past its first 100), with the total.",
+      "A page of the repository's labels, by name, or by when each was made (?sort=name|created&direction=asc|desc); `q` narrows to names containing it (a picker past its first 100), with the total.",
   },
   {
     aspect: "issues",
@@ -479,6 +533,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Which of `numbers` (comma-separated, at most 2000) exist here and which are pull requests: Issues.LinkFacts, for rendering a page's bodies with their autolinks.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/texts",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "The text of each of `numbers` (comma-separated, at most 100) that's an issue or pull request here: Issues.Texts, for a Project's items, which keep no copy of it. Judged as reading each is, issues by issues:read (1) and pull requests by pulls:read (1); one the caller may not read is left out.",
   },
   {
     aspect: "issues",

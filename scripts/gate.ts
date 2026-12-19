@@ -3,11 +3,11 @@
 //
 //   node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--list | --preflight]
 //
-// By default it runs only the suites the change can make fail, judged from the files it touches
-// against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
-// and the preflight scans run for every change. --all runs every suite whatever changed (the
-// nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
-// what land.ts runs on every landing, so the two can't drift apart.
+// By default it checks the change, as a landing and a pull request do: the preflight scans, then
+// scripts/check.ts (format, lint and types of what it touches, and the tests that bear on it), with no
+// build. --all runs every suite, whatever changed (the nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
+// what land.ts runs on every landing, so the two can't drift apart. --plan prints what it would run
+// as one command per machine, for running elsewhere (the program's away.ts --gate).
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
@@ -37,6 +37,7 @@ import {
   cpSync,
   createWriteStream,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -51,18 +52,20 @@ import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
-import { EVERY, reached } from "./gate-reach.ts";
+import { changedFiles } from "./changed.ts";
+import { takeTurn, type Turn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
-// test:api in two shards, each on its own host: tests/api/run.ts --shard API_FIRST, and
-// --skip API_FIRST (every other part of its PARTS, including any added later). search waits
-// ~90 s on its queue whatever the load and needs accounts (run.ts's NEEDS); the rest is CPU-bound.
-// Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
-// whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
+// test:api in three shards, each on its own host (and in --plan its own machine): the parts API_FIRST names,
+// those API_WAITS names, and --skip for every other part of tests/api/run.ts's PARTS, including any added later.
+// A part prints how long it took ("INFO part ci: ..."), which is what they're balanced by: ci, settle and wakes
+// take over half of what used to be one shard of 23 minutes, most of it waiting. On one machine, hosts side by
+// side slow each other's CPU-bound parts 3-7x, so there api/3 starts when api/1 ends. `--no-api-shards` runs
 // test:api whole instead.
 // limits (tests/api/limits.ts) and plans (tests/api/plans.ts) serve their own hosts; they run while search's queue wait leaves the CPU idle.
 const API_FIRST = "accounts,search,limits,plans";
+const API_WAITS = "ci,settle,wakes";
 
 /** A suite: its command, and when and how it runs. */
 interface Suite {
@@ -75,12 +78,12 @@ interface Suite {
   /** Runs against the built binaries and web UI (GITHOST_PREBUILT). */
   prebuilt?: boolean | undefined;
   env?: (() => Record<string, string | undefined>) | undefined;
-  /** Why it has nothing to check (it passes as skipped), or undefined. */
-  skip?: (() => string | undefined) | undefined;
   /** Whether this checkout has it. */
   when?: (() => boolean) | undefined;
   /** The suite it starts after. */
   after?: string | undefined;
+  /** true: so light it runs without a turn on the machine (scripts/turns.ts). */
+  light?: boolean | undefined;
 }
 
 /** A suite's outcome, as the summary prints it. */
@@ -101,11 +104,18 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
         prebuilt: true,
       },
     ]
-  : ["--shard", "--skip"].map((flag, i) => ({
+  : (
+      [
+        ["--shard", API_FIRST],
+        ["--skip", `${API_FIRST},${API_WAITS}`],
+        ["--shard", API_WAITS],
+      ] as const
+    ).map(([flag, parts], i) => ({
       name: `api/${i + 1}`,
       group: "api",
-      cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
+      cmd: [node, "tests/api/run.ts", "--serve", flag, parts],
       prebuilt: true,
+      after: i === 2 ? "api/1" : undefined,
     }));
 /**
  * unit, split for CI jobs that each run one part beside the others (`--only unit/1`, … `--only unit/6`), each on a
@@ -124,8 +134,7 @@ const UNIT_SPLIT: readonly { pkg: string; parts: number }[] = [
   { pkg: "./apps/web", parts: 1 },
   { pkg: "./apps/api", parts: 1 },
 ];
-const unitEnv = (): Record<string, string> =>
-  touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" };
+const unitEnv = (): Record<string, string> => ({ UI_TEST_BROWSER: "1" });
 const unitParts: Suite[] = [
   ...UNIT_SPLIT.flatMap(({ pkg, parts }) =>
     Array.from({ length: parts }, (_, i) => ({
@@ -151,6 +160,13 @@ const unitParts: Suite[] = [
     ] as [string, ...string[]],
   },
 ].map(({ cmd }, i) => ({ name: `unit/${String(i + 1)}`, cmd, env: unitEnv }));
+/** The test files each pattern names. node passes a pattern that matches none, so a folder that moved would go untested. */
+const filesOf = (...patterns: string[]): string[] =>
+  patterns.flatMap((pattern) => {
+    const found = globSync(pattern, { cwd: root });
+    if (found.length === 0) throw new Error(`no test file matches ${pattern}`);
+    return found.sort();
+  });
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
   {
@@ -159,10 +175,10 @@ const SUITES: Suite[] = [
       node,
       "--test",
       "--test-reporter=spec",
-      "tests/paths/*.test.ts",
-      "tests/build/*.test.ts",
+      ...filesOf("tests/paths/*.test.ts", "tests/build/*.test.ts"),
     ],
     build: false,
+    light: true,
   },
   // githost's Claude Code plugin (plugins/githost): its message and its delivery against a stand-in for githost's wire.
   {
@@ -171,26 +187,35 @@ const SUITES: Suite[] = [
       node,
       "--test",
       "--test-reporter=spec",
-      "plugins/githost/test/*.test.ts",
+      ...filesOf("plugins/githost/test/*.test.ts"),
     ],
     build: false,
+    light: true,
   },
   // The brand kit (brand/test): each upload file against its platform's rules, the served icons' sizes, and the
   // vector files against the masters that draw them.
   {
     name: "brand",
-    cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
+    cmd: [
+      node,
+      "--test",
+      "--test-reporter=spec",
+      ...filesOf("brand/test/*.test.ts"),
+    ],
     build: false,
+    light: true,
   },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
-  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
+  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false, light: true },
   // oxlint, type-aware: the whole of .oxlintrc.json. After the build, which writes Astro's
   // generated types (apps/web/.astro): run beside it, a fresh checkout linted the content
   // collections as `any` (scripts/astro-types.ts).
   { name: "lint", cmd: ["pnpm", "lint"] },
-  // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
-  // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
+  // The Workers' config: what it reaches, its bindings, and each route's bound against the subrequest limit.
+  { name: "config", cmd: [node, "--test", "config/check.ts"], build: false },
+  // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard), in the platform
+  // browser: opt-in (UI_TEST_BROWSER), so a bare test run starts no Chrome.
   {
     name: "unit",
     cmd: ["pnpm", "-r", "test"],
@@ -205,13 +230,29 @@ const SUITES: Suite[] = [
     build: false,
     env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
   },
+  // After cargo: two at once would wait on one target's lock.
+  {
+    name: "clippy",
+    cmd: [
+      "cargo",
+      "clippy",
+      "--workspace",
+      "--all-targets",
+      "--offline",
+      "--",
+      "-D",
+      "warnings",
+    ],
+    build: false,
+    after: "cargo",
+    env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
+  },
   ...apiSuites,
-  // Its real-browser pass (axe in the platform Chrome) only when the change touches pages.
+  // With its real-browser pass (axe, in the platform Chrome).
   {
     name: "web",
     cmd: [node, "tests/web/run.ts", "--serve"],
     prebuilt: true,
-    env: () => (touches(PAGE_PATHS) ? {} : { PROGRAM_BROWSER: "" }),
   },
   {
     name: "battery",
@@ -221,6 +262,13 @@ const SUITES: Suite[] = [
       BATTERY_SKIP_LARGE: "1",
       ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
     }),
+  },
+  // Rows read and written per use in Durable Object storage (tests/system/rows.test.ts): held to
+  // rows.json, and not to grow with a repository's history. Its own counting serve.
+  {
+    name: "rows",
+    cmd: [node, "--test", "tests/system/rows.test.ts"],
+    prebuilt: true,
   },
   // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
   // seeded instance and onto a second, empty one. Same version only: there is no data migration.
@@ -233,15 +281,11 @@ const SUITES: Suite[] = [
     prebuilt: true,
   },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
-  // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
+  // join policy, the claim and the refusals; real-browser flows too.
   {
     name: "signin",
     cmd: [node, "tests/signin/run.ts", "--serve"],
     prebuilt: true,
-    env: () =>
-      touches(PAGE_PATHS) || touches(["tests/signin/"])
-        ? {}
-        : { PROGRAM_BROWSER: "" },
   },
   // The real GitHub CLI (pinned; tests/gh/fetch-gh.ts fetches it once per machine) against its own serve.
   { name: "gh", cmd: [node, "tests/gh/run.ts", "--serve"], prebuilt: true },
@@ -256,14 +300,11 @@ const SUITES: Suite[] = [
   // day: the checks measure geometry, which the moods share), answers its expected status and passes the layout checks in the DOM (overflow, things
   // on their line, heads on their sheet's inset). No pixels are compared and no images are taken:
   // a visual change costs no retake (pnpm ui:shots is for looking; scripts/ui-same.ts proves a
-  // refactor changes nothing). It runs only when the change touches what it checks (UI_PATHS),
-  // else it passes as skipped.
+  // refactor changes nothing).
   {
     name: "ui",
     cmd: [node, "tests/ui/run.ts", "--serve", "--rule", "all", "--every-page"],
     prebuilt: true,
-    skip: () =>
-      touches(UI_PATHS) ? undefined : "no apps/web or tests/ui changes",
   },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/.cloudflare):
@@ -285,55 +326,7 @@ const SUITES: Suite[] = [
   },
 ];
 
-// What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
-const PAGE_PATHS = ["apps/web/", "tests/web/", "tests/ui/"];
-const UI_PATHS = [
-  "apps/web/",
-  "tests/ui/",
-  "scripts/seed-demo.ts",
-  "scripts/seed-ci.ts",
-];
-/**
- * The files this checkout's change touches: commits since $GATE_BASE (else origin/main), staged,
- * unstaged and untracked. undefined when git can't say, which every caller reads as "everything".
- * A CI job has no origin/main: its workflow passes the merge group's or pull request's base commit
- * as GATE_BASE (.github/workflows/gate.yml).
- */
-let changedCache: { files: string[] | undefined } | undefined;
-function changedFiles(): string[] | undefined {
-  if (changedCache !== undefined) return changedCache.files;
-  const git = (...a: string[]): string =>
-    execFileSync("git", a, {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  try {
-    const files = [
-      git("diff", "--name-only", `${gateBase}...HEAD`),
-      git("diff", "--name-only", "HEAD"),
-      git("ls-files", "--others", "--exclude-standard"),
-    ]
-      .join("\n")
-      .split("\n")
-      .filter((f) => f !== "");
-    changedCache = { files: [...new Set(files)] };
-  } catch {
-    changedCache = { files: undefined };
-  }
-  return changedCache.files;
-}
-
-/** Whether the change touches any of `paths` ("dir/" or a file). Unknown: yes. */
-function touches(paths: string[]): boolean {
-  const files = changedFiles();
-  if (files === undefined) return true;
-  return files.some((f) =>
-    paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
-  );
-}
-
-/** What the changes are measured against (touches, checkPaths). */
+/** What the change is measured against. A CI job has no origin/main: its workflow passes the base as GATE_BASE. */
 const gateBase = env("GATE_BASE") ?? "origin/main";
 
 const args = process.argv.slice(2);
@@ -348,7 +341,7 @@ if (args.includes("--help") || args.includes("-h")) {
     "usage: node scripts/gate.ts [--all | --only a,b] [--except a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
   );
   console.log(
-    "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
+    "  by default, the change alone (scripts/check.ts); --all runs every suite",
   );
   console.log("  --only api runs every api shard; --only api/2 runs one");
   console.log(
@@ -371,7 +364,15 @@ if (args.includes("--list")) {
     console.log(`${s.name}\t${s.cmd.join(" ").replace(node, "node")}`);
   process.exit(0);
 }
-let chosen = available;
+/** The change alone (scripts/check.ts): what this runs unless it's asked for suites. */
+const change: Suite = {
+  name: "change",
+  cmd: [node, "scripts/check.ts"],
+  build: false,
+  light: true,
+};
+const onlyChange = !args.includes("--all") && opt("--only") === undefined;
+let chosen = onlyChange ? [change] : available;
 const only = opt("--only");
 if (only !== undefined) {
   const names = only
@@ -379,7 +380,7 @@ if (only !== undefined) {
     .map((s) => s.trim())
     .filter(Boolean);
   const is = (s: Suite, n: string): boolean => s.name === n || s.group === n;
-  const named = [...SUITES, ...unitParts];
+  const named = [...SUITES, ...unitParts, change];
   const unknown = names.filter((n) => !named.some((s) => is(s, n)));
   if (unknown.length > 0) {
     console.error(
@@ -387,7 +388,7 @@ if (only !== undefined) {
     );
     process.exit(2);
   }
-  const reachable = [...available, ...unitParts];
+  const reachable = [...available, ...unitParts, change];
   const absent = names.filter((n) => !reachable.some((s) => is(s, n)));
   if (absent.length > 0) {
     console.error(`error: ${absent.join(", ")} is not in this checkout`);
@@ -431,36 +432,48 @@ async function slot(): Promise<() => void> {
     else active--;
   };
 }
-// Suites with nothing to check pass as skipped, before anything is built for them: those the
-// change can't reach (unless --all or --only chose them), and those with a reason of their own.
-const all = args.includes("--all");
-const changed = changedFiles();
-const reach = changed === undefined ? undefined : reached(changed);
-const unreached = (s: Suite): string | undefined => {
-  if (all || only !== undefined || reach === undefined) return undefined;
-  // tsc, fmt and lint aren't in EVERY: they read every file, so they always run.
-  const key = EVERY.find((n) => n === (s.group ?? s.name));
-  if (key === undefined || reach.has(key)) return undefined;
-  return "the change doesn't reach it";
-};
-if (!all && only === undefined)
+/**
+ * --plan: what this gate would run, as a JSON list of shell commands, each one machine's work, for
+ * running elsewhere: the program's away.ts runs each on a GitHub machine of its own, so a full gate
+ * costs this machine nothing. The suites are those chosen above (the change's check, --all, --only, --except),
+ * named explicitly (`--only`), so a machine without this checkout's base runs exactly them. Short
+ * suites share a machine; unit goes in its parts, each on its own, as CI runs it (gate.yml).
+ */
+if (args.includes("--plan")) {
+  const names = new Set(chosen.map((s) => s.name));
+  const MACHINES: readonly (readonly string[])[] = [
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost", "config"],
+    ["cargo", "clippy"],
+    ["api/1", "api"],
+    ["api/2"],
+    ["api/3"],
+    ["web", "battery", "gh"],
+    ["billing", "backup", "backup-scheduled", "rows"],
+    ["serve"],
+    ["ui", "signin"],
+  ];
+  const plan: string[][] = [];
+  if (names.delete("unit")) plan.push(...unitParts.map((u) => [u.name]));
+  for (const m of MACHINES) {
+    const here = m.filter((n) => names.delete(n));
+    if (here.length > 0) plan.push(here);
+  }
+  // Anything named nowhere above (a suite added later) gets a machine of its own.
+  for (const n of names) plan.push([n]);
+  // Where the base isn't known to whoever runs it (away.ts's machines hold one commit), the files go along.
+  const changed =
+    onlyChange && process.env.GATE_BASE === undefined
+      ? changedFiles(root, gateBase)
+      : undefined;
+  const files =
+    changed === undefined ? "" : `GATE_FILES='${changed.join(",")}' `;
   console.log(
-    reach === undefined
-      ? "gate: every suite (git couldn't say what changed)"
-      : `gate: ${changed?.length ?? 0} changed file(s) reach ${reach.size > 0 ? [...reach].join(", ") : "no suite beyond tsc, fmt and lint"} (--all for every suite)`,
+    JSON.stringify(
+      plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`),
+    ),
   );
-const skipped: Result[] = [];
-chosen = chosen.filter((s) => {
-  const why = unreached(s) ?? (all ? undefined : s.skip?.());
-  if (why !== undefined)
-    skipped.push({
-      name: s.name,
-      ok: true,
-      secs: "0",
-      log: `skipped (${why})`,
-    });
-  return why === undefined;
-});
+  process.exit(0);
+}
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
@@ -523,6 +536,29 @@ const bin = join(run, "bin");
 /** Each running suite's TMPDIR: removed when it ends, or by the exit handler if the gate stops first. */
 const scratch = new Set<string>();
 
+// In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: a suite's last lines go
+// in the job's log, folded, so a failure can be read where it's reported. As each fails, not at the
+// end: a job that times out never reaches the end. A gate that's stopped says the same of each suite
+// still running, which is how a hang shows.
+const ci = process.env.GITHUB_ACTIONS === "true";
+/** Each running suite's log, by name, for what a stopped gate says. */
+const running = new Map<string, string>();
+function tell(name: string, log: string, why: string): void {
+  if (!ci || !existsSync(log)) return;
+  const lines = readFileSync(log, "utf8").split("\n");
+  // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
+  const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+  console.log(
+    `::group::${name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
+  );
+  if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
+  console.log(lines.slice(-150).join("\n"));
+  console.log("::endgroup::");
+  console.log(
+    `::error title=gate: ${name} ${why}::${name} ${why}; its log's last lines are in the group above`,
+  );
+}
+
 // Every suite runs in its own process group: stopping the gate stops the serves they started.
 const live = new Set<ChildProcess>();
 let stopping = false;
@@ -530,6 +566,12 @@ function stopAll(code: number): void {
   if (stopping) return;
   stopping = true;
   stopBuilds();
+  for (const [name, log] of running)
+    tell(
+      name,
+      log,
+      `was still running when the gate was stopped (${secs(t0)}s in)`,
+    );
   for (const c of live)
     try {
       process.kill(-c.pid!, "SIGTERM");
@@ -567,12 +609,35 @@ process.on("exit", () => {
     });
 });
 
-const results: Result[] = [...skipped];
-for (const r of skipped) say(`${r.name}: ${r.log}`);
+const results: Result[] = [];
 if (chosen.length === 0) finish();
+
+/** A turn on the shared machine (scripts/turns.ts), its wait said in the gate's own lines. */
+const turn = (what: string): Promise<Turn> =>
+  takeTurn({
+    what: `gate-${what}`,
+    say: (l) => say(`${what}: ${l}`),
+  });
 
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
 const early = chosen.filter((s) => s.build === false).map(runSuite);
+// The build and the prebuild after it share one turn: cargo, wasm and Astro, then the split
+// system's Workers. Their processes inherit the turn's share of the cores, through the environment.
+const buildTurn = chosen.some((s) => s.build !== false)
+  ? await turn("build")
+  : undefined;
+const outside: Record<string, string | undefined> = {};
+for (const [k, v] of Object.entries(buildTurn?.env ?? {})) {
+  outside[k] = process.env[k];
+  process.env[k] = v;
+}
+/** The build's turn given back, and the environment as it was before it. */
+function endBuildTurn(): void {
+  for (const [k, v] of Object.entries(outside))
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  buildTurn?.release();
+}
 if (chosen.some((s) => s.build !== false)) {
   const tb = performance.now();
   const log = join(run, "build.log");
@@ -592,7 +657,14 @@ if (chosen.some((s) => s.build !== false)) {
   }
   results.push({ name: "build", ok, secs: secs(tb), log });
   say(`build ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
+  // Where the build's time went (build.ts's own lines: each piece, cached or rebuilt, and how
+  // long), in the job's log too: in CI the build log is gone with the machine.
+  await new Promise((r) => out.end(r));
+  for (const l of readFileSync(log, "utf8").split("\n"))
+    if (l.startsWith("[build] ")) say(`  ${l}`);
   if (!ok) {
+    endBuildTurn();
+    tell("build", log, "failed");
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -625,37 +697,49 @@ if (chosen.some((s) => s.prebuilt === true)) {
     c.on("error", (e) => out.write(`${e.message}\n`));
     c.on("close", (code) => {
       live.delete(c);
-      out.end();
-      resolve(code === 0);
+      out.end(() => resolve(code === 0));
     });
   });
   results.push({ name: "prebuild", ok, secs: secs(tb), log });
   say(`prebuild ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
+    endBuildTurn();
+    tell("prebuild", log, "failed");
     results.push(...(await Promise.all(early)));
     finish();
   }
 }
+endBuildTurn();
 
 // 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).
 function runSuite(s: Suite): Promise<Result> {
-  return slot().then((release) =>
+  return slot().then(async (release) => {
+    // Its turn on the machine first, unless it's light; its time is counted from when it starts.
+    const held =
+      s.light === true ? { env: {}, release: () => {} } : await turn(s.name);
     // A gate being stopped starts nothing more: a suite it started now would miss the SIGTERM
     // stopAll already sent, and its serve (pnpm runs it in a process group of its own) would
     // outlive the SIGKILL that follows.
-    (stopping
-      ? Promise.resolve({
-          name: s.name,
-          ok: false,
-          secs: "0",
-          log: "",
-          why: "the gate was stopped",
-        })
-      : runSuiteNow(s)
-    ).finally(release),
-  );
+    return (
+      stopping
+        ? Promise.resolve({
+            name: s.name,
+            ok: false,
+            secs: "0",
+            log: "",
+            why: "the gate was stopped",
+          })
+        : runSuiteNow(s, held.env)
+    ).finally(() => {
+      held.release();
+      release();
+    });
+  });
 }
-function runSuiteNow(s: Suite): Promise<Result> {
+function runSuiteNow(
+  s: Suite,
+  turnEnv: Record<string, string>,
+): Promise<Result> {
   return new Promise((resolve) => {
     const ts = performance.now();
     const file = s.name.replace("/", "-");
@@ -672,6 +756,7 @@ function runSuiteNow(s: Suite): Promise<Result> {
       ...process.env,
       TMPDIR: tmp,
       npm_config_manage_package_manager_versions: "false",
+      ...turnEnv,
       ...(s.env?.() ?? {}),
     };
     delete env.PORT;
@@ -690,10 +775,10 @@ function runSuiteNow(s: Suite): Promise<Result> {
     live.add(c);
     c.stdout.pipe(out, { end: false });
     c.stderr.pipe(out, { end: false });
+    running.set(s.name, log);
     say(`${s.name} started (log ${log})`);
     const done = (code: number | null, why: string): void => {
       live.delete(c);
-      out.end();
       // The suite's processes are gone or going; its serves removed their own state. Whatever
       // is left in its TMPDIR is scratch.
       try {
@@ -707,8 +792,13 @@ function runSuiteNow(s: Suite): Promise<Result> {
       });
       scratch.delete(tmp);
       const r = { name: s.name, ok: code === 0, secs: secs(ts), log, why };
+      running.delete(s.name);
       say(`${s.name} ${r.ok ? "passed" : `FAILED (${why})`} in ${r.secs}s`);
-      resolve(r);
+      out.end(() => {
+        // A suite a stopped gate ended was told of in stopAll, while it ran.
+        if (!r.ok && !stopping) tell(s.name, log, `failed (${why})`);
+        resolve(r);
+      });
     };
     c.on("error", (e) => done(-1, e.message));
     c.on("close", (code, sig) => done(code, sig ?? `exit ${code}`));
@@ -740,27 +830,6 @@ function finish(): never {
     `\n${failed.length > 0 ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
       (skipped.length > 0 ? ` (not run: ${skipped.join(", ")})` : ""),
   );
-  // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
-  // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
-  if (process.env.GITHUB_ACTIONS === "true") {
-    for (const r of failed) {
-      if (!existsSync(r.log)) continue;
-      const lines = readFileSync(r.log, "utf8").split("\n");
-      // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
-      const fails = lines
-        .filter((l) => /^\s*(FAIL|not ok)\b/.test(l))
-        .slice(0, 50);
-      console.log(
-        `::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
-      );
-      if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
-      console.log(lines.slice(-150).join("\n"));
-      console.log("::endgroup::");
-      console.log(
-        `::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`,
-      );
-    }
-  }
   rmSync(bin, { recursive: true, force: true });
   process.exit(failed.length > 0 ? 1 : 0);
 }

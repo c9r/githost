@@ -513,24 +513,41 @@ describe("the tree below an agent", () => {
     expect(
       [field(below.body, "agents")].flat().map((g) => field(g, "mayStart")),
     ).toEqual([true]);
-    // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
+    // Its maker retired and the worker not yet moved up: the worker keeps its place in the tree, never
+    // in neither place; its move takes it to the top, and those below it follow a page at a time.
     await within(ACCOUNTS.person, (context) =>
       context.sql.exec(
         "UPDATE OwnedAgent SET retiredAt = 1 WHERE accountId = ?",
         maker.id,
       ),
     );
-    const after = await send(
-      ACCOUNTS.person,
-      await principalSeal("person", "session"),
-      "GET",
-      "/agents?tree=1",
-    );
-    expect(
-      shape(after).agents.filter(([n]) =>
+    const top = async () =>
+      shape(
+        await send(
+          ACCOUNTS.person,
+          await principalSeal("person", "session"),
+          "GET",
+          "/agents?tree=1",
+        ),
+      ).agents.filter(([n]) =>
         ["lead", "worker", "helper"].includes(String(n)),
-      ),
-    ).toEqual([
+      );
+    expect(await top()).toEqual([
+      ["worker", 2, 1],
+      ["helper", 3, 0],
+    ]);
+    await within(ACCOUNTS.person, (context) => {
+      const marked = AgentsSql.markListed(context.sql, worker.id, {
+        revoked: false,
+        retired: false,
+        creatorId: ACCOUNTS.person,
+        at: Date.now(),
+      });
+      if (marked === undefined || marked === false || marked.repath === null)
+        throw new Error("expected a move");
+      expect(AgentsSql.repathPage(context.sql, marked.repath)).toBe(false);
+    });
+    expect(await top()).toEqual([
       ["worker", 1, 1],
       ["helper", 2, 0],
     ]);
@@ -624,8 +641,20 @@ describe("narrowing an agent that made agents", () => {
     expect(answer.status).toBe(202);
     for (let i = 0; i < 12; i++) {
       let ran = false;
-      for (const { id } of all)
-        ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      for (const { id } of all) {
+        const due = await within(
+          id,
+          (c) =>
+            c.sql
+              .exec<{ n: number }>(
+                "SELECT count(*) AS n FROM actor_queue WHERE scheduled <= ?",
+                Date.now(),
+              )
+              .one().n,
+        );
+        // A telling of spend waits its minutes: not work to settle.
+        if (due > 0) ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      }
       if (!ran) return;
     }
     throw new Error("never settled");
@@ -1117,12 +1146,24 @@ describe("the budget an agent is made with", () => {
 });
 
 describe("handing an agent on", () => {
-  /** Run every object's queue until none has work. */
+  /** Run every object's queue until none has work due. */
   const settle = async (all: readonly Agent[]): Promise<void> => {
     for (let i = 0; i < 16; i++) {
       let ran = false;
-      for (const { id } of all)
-        ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      for (const { id } of all) {
+        const due = await within(
+          id,
+          (c) =>
+            c.sql
+              .exec<{ n: number }>(
+                "SELECT count(*) AS n FROM actor_queue WHERE scheduled <= ?",
+                Date.now(),
+              )
+              .one().n,
+        );
+        // A telling of spend waits its minutes: not work to settle.
+        if (due > 0) ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      }
       if (!ran) return;
     }
     throw new Error("never settled");

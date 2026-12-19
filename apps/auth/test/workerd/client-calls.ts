@@ -15,6 +15,7 @@ import * as ConnectorClient from "../../src/connector/connector-client.ts";
 import type * as Credential from "../../src/credential/credential.ts";
 import * as DeviceClient from "../../src/device/device-client.ts";
 import * as CredentialClient from "../../src/credential/credential-client.ts";
+import * as PageClient from "../../src/page/page-client.ts";
 import type * as Plan from "../../src/plan/plan.ts";
 import * as PlanClient from "../../src/plan/plan-client.ts";
 import type { PitrTarget } from "@githost/lib/pitr";
@@ -29,12 +30,17 @@ import * as RunnerClient from "../../src/runner/runner-client.ts";
 import type * as Service from "../../src/service/service.ts";
 import * as ServiceClient from "../../src/service/service-client.ts";
 import type * as Session from "../../src/session/session.ts";
+import type * as Goal from "../../src/goal/goal.ts";
+import * as GoalClient from "../../src/goal/goal-client.ts";
 import * as SessionClient from "../../src/session/session-client.ts";
+import type * as Machine from "../../src/machine/machine.ts";
+import * as MachineClient from "../../src/machine/machine-client.ts";
 import {
   account,
   arg,
   num,
   num1,
+  machineAccount,
   paramsOf,
   refOf,
   service,
@@ -576,6 +582,8 @@ const CALLS = {
     f: Fixture<CodespacesOps.ClaimBody, unknown>,
     sent: Sent[],
   ) => CodespacesClient.claim(account(f, sent), refOf(f), f.body),
+  "POST /runner/start-secrets": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.startSecrets(account(f, sent), refOf(f)),
   "PUT /claude-key": (f: Fixture<Claude.KeyBody, unknown>, sent: Sent[]) =>
     ClaudeClient.putKey(account(f, sent), refOf(f), f.body),
   "GET /claude-key": (f: AnyFixture, sent: Sent[]) =>
@@ -584,18 +592,12 @@ const CALLS = {
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
   "GET /claude-login": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.loginHolding(account(f, sent), refOf(f)),
-  "POST /claude-login": (f: Fixture<Claude.LoginAsk, unknown>, sent: Sent[]) =>
-    ClaudeClient.askLogin(account(f, sent), refOf(f), f.body),
-  "PUT /claude-login": (f: Fixture<Claude.LoginPut, unknown>, sent: Sent[]) =>
-    ClaudeClient.putLogin(account(f, sent), refOf(f), f.body),
-  "POST /claude-login/lease": (
-    f: Fixture<Claude.LoginRenew, unknown>,
+  "POST /claude-login/standing": (
+    f: Fixture<Claude.LoginStandingAsk, unknown>,
     sent: Sent[],
-  ) => ClaudeClient.renewLogin(account(f, sent), refOf(f), f.body),
-  "DELETE /claude-login/lease": (
-    f: Fixture<{ readonly boot: string }, unknown>,
-    sent: Sent[],
-  ) => ClaudeClient.releaseLogin(account(f, sent), refOf(f), f.body),
+  ) => ClaudeClient.loginStanding(account(f, sent), refOf(f), f.body),
+  "DELETE /claude-login/old": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.forgetOldLogin(account(f, sent), refOf(f)),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (
@@ -629,6 +631,23 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.stopSession(access, ref);
   },
+  "GET /goal": (f: AnyFixture, sent: Sent[]) =>
+    GoalClient.getGoal(account(f, sent), refOf(f)),
+  "PUT /goal": (f: Fixture<Goal.SetBody, unknown>, sent: Sent[]) =>
+    GoalClient.setGoal(account(f, sent), refOf(f), f.body),
+  "GET /goal/history": (f: AnyFixture, sent: Sent[]) =>
+    GoalClient.goalHistory(account(f, sent), refOf(f), {
+      before: null,
+      limit: null,
+    }),
+  "POST /goal/claim": (f: Fixture<Goal.ClaimBody, unknown>, sent: Sent[]) =>
+    GoalClient.claimGoal(account(f, sent), refOf(f), f.body),
+  "POST /goal/turn": (f: Fixture<Goal.TurnBody, unknown>, sent: Sent[]) =>
+    GoalClient.endTurn(account(f, sent), refOf(f), f.body),
+  "POST /goal/rest": (f: Fixture<Goal.RestBody, unknown>, sent: Sent[]) =>
+    GoalClient.restOnGoal(account(f, sent), refOf(f), f.body),
+  "POST /goal/calls": (f: Fixture<Goal.CallBody, unknown>, sent: Sent[]) =>
+    GoalClient.callGoal(account(f, sent), refOf(f), f.body),
   "PUT /session/goal": (
     f: Fixture<Session.GoalBody, unknown>,
     sent: Sent[],
@@ -637,6 +656,12 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.setSessionGoal(access, ref, f.body);
   },
+  "PUT /session/model": (
+    f: Fixture<Session.ModelBody, unknown>,
+    sent: Sent[],
+  ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (
     f: Fixture<Session.RoleBody, unknown>,
     sent: Sent[],
@@ -645,6 +670,23 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.setSessionRole(access, ref, f.body);
   },
+  // A machine call passes its Request on as it came, and its answer back as it is (a WebSocket's too).
+  "GET /machine/:op": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.machine(
+      machineAccount(f, sent),
+      refOf(f),
+      arg(f, 0),
+      new Request("https://web" + f.path),
+    ),
+  "PUT /machine/file": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.machine(
+      machineAccount(f, sent),
+      refOf(f),
+      "file",
+      new Request("https://web" + f.path, { method: "PUT", body: "x" }),
+    ),
+  "POST /machine/wake": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.wakeMachine(account(f, sent), refOf(f)),
   "POST /session/wake": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -663,6 +705,28 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.getSession(access, ref);
   },
+  "POST /session/machine": (
+    f: Fixture<Machine.BeginBody, unknown>,
+    sent: Sent[],
+  ) => MachineClient.beginOnMachine(account(f, sent), refOf(f), f.body),
+  "POST /session/machine/end": (
+    f: Fixture<Machine.EndBody, unknown>,
+    sent: Sent[],
+  ) => MachineClient.endOnMachine(account(f, sent), refOf(f), f.body),
+  "POST /machines/ask": (f: Fixture<Machine.AskBody, unknown>, sent: Sent[]) =>
+    MachineClient.askMachine(account(f, sent), refOf(f), f.body),
+  "GET /machines": (f: AnyFixture, sent: Sent[]) =>
+    MachineClient.listMachines(account(f, sent), refOf(f)),
+  "PUT /machines/:id": (
+    f: Fixture<Machine.AnswerBody, unknown>,
+    sent: Sent[],
+  ) =>
+    MachineClient.answerMachine(
+      account(f, sent),
+      refOf(f),
+      decodeURIComponent(f.path.slice("/machines/".length)),
+      f.body,
+    ),
   "GET /session/reach": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -696,6 +760,8 @@ const CALLS = {
   },
   "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getEnds(account(f, sent), refOf(f)),
+  "GET /session/start-of": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getStartOf(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],
@@ -732,6 +798,8 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startByMod(access, ref, f.body);
   },
+  "POST /session/covered": (f: Fixture<null, unknown>, sent: Sent[]) =>
+    SessionClient.covered(account(f, sent), refOf(f)),
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
     sent: Sent[],
@@ -747,6 +815,11 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.putSessionListed(access, ref, f.body);
+  },
+  "POST /session/retell": (f: Fixture<null, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.retell(access, ref);
   },
   "POST /session/usage": (
     f: Fixture<Session.UsageBody, unknown>,
@@ -786,16 +859,8 @@ const CALLS = {
   "GET /transcripts/:session/whole": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    const key = paramsOf(f).get("key");
-    return SessionClient.getWholeTranscript(
-      access,
-      ref,
-      arg(f, 0),
-      key === null ? undefined : key,
-    );
+    return SessionClient.getWholeTranscript(access, ref, arg(f, 0));
   },
-  "POST /transcripts/:session/whole/link": (f: AnyFixture, sent: Sent[]) =>
-    SessionClient.linkWholeTranscript(account(f, sent), refOf(f), arg(f, 0)),
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,
     sent: Sent[],
@@ -930,6 +995,16 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return PlanClient.acceptStripeEvent(access, ref, f.body);
+  },
+  "GET /page": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return PageClient.getPage(access, ref, {
+      sessions: num1(params, "sessions"),
+      ledger: num1(params, "ledger"),
+      tokens: params.get("tokens") === "1",
+    });
   },
   "GET /notice": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

@@ -1,12 +1,12 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?, model?, effort?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
-//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping: that session alone
-//   POST  /api/v3/users/:agent/stop                     202, the agent suspended, session or not
-//   DELETE /api/v3/users/:agent/stop                    204, its suspension lifted
+//   POST  /api/v3/users/:agent/sessions/:id/cancel      202, stopping: that session alone (GitHub's run cancel)
+//   PUT   /api/v3/users/:agent/suspended                202, the agent suspended, session or not {reason?}
+//   DELETE /api/v3/users/:agent/suspended               204, unsuspended (GitHub's user suspension)
 //   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
@@ -25,7 +25,7 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
-// stop 2, remove 2, wake 2, transcript 1, usage 1.
+// cancel 2, suspend 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as Ending from "@githost/auth/ending";
@@ -40,6 +40,12 @@ import {
 } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
 import {
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+} from "@githost/lib/agent-model";
+import {
   agentImagesSaid,
   isAgentImage,
   type AgentImage,
@@ -50,7 +56,6 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
-import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -225,6 +230,25 @@ function endingOut(
       };
 }
 
+/**
+ * What set it off when nobody started it by hand, in a workflow run's names (GitHub's `event` and
+ * `triggering_actor`), with the rule that started it as a run names its workflow. Null fields for a
+ * start by hand. docs/api/runners.md, "What started it".
+ */
+function causeOut(c: Session.Cause | null): {
+  event: string | null;
+  triggering_actor: string | null;
+  rule: { repository: string; name: string } | null;
+} {
+  if (c === null) return { event: null, triggering_actor: null, rule: null };
+  // Only a mod starts one by a cause today; an assignment adds its own branch.
+  return {
+    event: c.event,
+    triggering_actor: c.by.login,
+    rule: { repository: c.repo.name, name: c.hook },
+  };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -239,6 +263,7 @@ function sessionOut(
     since: iso(s.since),
     started_at: iso(s.startedAt),
     started_by: login(s.startedBy),
+    ...causeOut(s.cause),
     goal: s.goal,
     message: s.message,
     goal_set_at: iso(s.goalSetAt),
@@ -284,6 +309,11 @@ function sessionOut(
     // Whether it runs under Remote Control; its link only for the person whose login it runs on.
     remote_control: s.remoteControl,
     remote_control_url: s.remoteControlUrl,
+    // What it runs on, in its harness's own words, and where each came from.
+    model: s.model,
+    effort: s.effort,
+    model_from: s.modelFrom,
+    effort_from: s.effortFrom,
     failed: failedOut(s.failed),
     ending: endingOut(s, login),
     role: s.guide?.role ?? null,
@@ -352,11 +382,12 @@ function messageOf(b: Record<string, unknown>): string | null {
 }
 
 /** A stop's `why`: null when left out. */
-function whyOf(b: Record<string, unknown>): string | null {
-  const v = b["why"];
+/** A suspension's `reason`, GitHub's key for it. */
+function reasonOf(b: Record<string, unknown>): string | null {
+  const v = b["reason"];
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && v.length <= MAX_WHY) return v;
-  throw fail(422, `why is text, at most ${String(MAX_WHY)} characters`);
+  throw fail(422, `reason is text, at most ${String(MAX_WHY)} characters`);
 }
 
 function runnerOf(b: Record<string, unknown>): string | null {
@@ -448,6 +479,22 @@ function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
   throw fail(422, "size is one of " + agentSizesSaid());
 }
 
+/** The model and effort from this start on (lib's agent-model.ts); each left out, as it was chosen. */
+function modelOf(b: Record<string, unknown>): {
+  readonly model?: string;
+  readonly effort?: string;
+} {
+  const model = b["model"] ?? undefined;
+  const effort = b["effort"] ?? undefined;
+  if (model !== undefined && !isModelName(model)) throw fail(422, MODEL_SAID);
+  if (effort !== undefined && !isEffortName(effort))
+    throw fail(422, EFFORT_SAID);
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
 /** A session id the path names, else 404 before any call. */
 function sessionIdOf(id: string): string {
   if (!SESSION_ID.test(id)) throw notFound();
@@ -512,6 +559,8 @@ async function list(call: RestCall, login: string): Promise<Response> {
     since: iso(live?.since ?? null),
     session: live?.id ?? null,
     sessions: page.sessions.map((s) => sessionOut(r.agent, s, name)),
+    // What its next session starts on; null where nobody chose.
+    chosen: page.chosen,
     pruned_before: iso(page.prunedBefore),
   };
   const response = json(body);
@@ -546,6 +595,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const size = sizeOf(b);
   const image = imageOf(b);
   const remoteControl = remoteControlOf(b);
+  const model = modelOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -558,6 +608,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
     ...(remoteControl === undefined ? {} : { remoteControl }),
+    ...model,
   });
   return await startedOut(call, r, s);
 }
@@ -594,6 +645,7 @@ async function renew(
   const message = messageOf(b);
   const runner = runnerOf(b);
   const repos = reposOf(b);
+  const model = modelOf(b);
   const r = await resolve(call, login, true);
   const old = await liveSession(call, r, id);
   const role = roleOf(b, goal, old.guide?.program);
@@ -606,6 +658,7 @@ async function renew(
     repos,
     fresh: true,
     resume: false,
+    ...model,
   });
   return await startedOut(call, r, s);
 }
@@ -646,7 +699,8 @@ async function patch(
   );
 }
 
-async function stop(
+/** Cancel its session, as GitHub cancels a run: it ends, and the agent stays reachable. */
+async function cancel(
   call: RestCall,
   login: string,
   id: string,
@@ -658,14 +712,18 @@ async function stop(
 }
 
 /**
- * Stop the agent, with a session or without one, or lift its stop. auth decides who may.
+ * Suspend the agent (pages say "Stop"), with a session or without one, or unsuspend it, as GitHub
+ * suspends a user. auth decides who may: an unsuspend only by whoever outranks the suspender.
  *
- * @route POST /api/v3/users/:agent/stop
- * @route DELETE /api/v3/users/:agent/stop
+ * @route PUT /api/v3/users/:agent/suspended
+ * @route DELETE /api/v3/users/:agent/suspended
  */
-async function stopRoute(call: RestCall, login: string): Promise<Response> {
+async function suspendedRoute(
+  call: RestCall,
+  login: string,
+): Promise<Response> {
   const m = call.request.method;
-  if (m !== "POST" && m !== "DELETE") throw notAllowed();
+  if (m !== "PUT" && m !== "DELETE") throw notAllowed();
   const r = await resolve(call, login, true);
   if (m === "DELETE") {
     await SessionClient.liftStop(access(call, r), ref(r));
@@ -674,20 +732,39 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
   const { stopped, session } = await SessionClient.stopAgent(
     access(call, r),
     ref(r),
-    { why: whyOf(await bodyOf(call.request)) },
+    { why: reasonOf(await bodyOf(call.request)) },
   );
   return json(
     {
-      stopped: {
-        reason: "stopped",
+      suspended: {
         by: stopped.by,
         at: iso(stopped.at),
-        why: stopped.why,
+        reason: stopped.why,
       },
       session,
     },
     202,
   );
+}
+
+/**
+ * Choose the model and effort the agent's next session starts on, `{model?, effort?}`, null choosing
+ * none. Nothing is started, and a live session goes on with what it has. auth decides who may.
+ *
+ * @route PUT /api/v3/users/:agent/model
+ */
+async function modelRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "PUT") throw notAllowed();
+  const b = await bodyOf(call.request);
+  const r = await resolve(call, login, true);
+  const { model, effort } = modelOf(b);
+  const chosen = await SessionClient.setSessionModel(access(call, r), ref(r), {
+    ...(b["model"] === null ? { model: null } : {}),
+    ...(b["effort"] === null ? { effort: null } : {}),
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  });
+  return json({ model: chosen.model, effort: chosen.effort });
 }
 
 /** The longest `path` a remove takes, as auth's POST /remove does. */
@@ -779,18 +856,14 @@ async function wholeTranscript(
   login: string,
   id: string,
 ): Promise<Response> {
-  const key = call.url.searchParams.get("key");
-  const whole =
-    key === null
-      ? await (async () => {
-          const r = await resolve(call, login, false);
-          return await SessionClient.getWholeTranscript(
-            access(call, r),
-            ref(r),
-            id,
-          );
-        })()
-      : await linkedTranscript(call, login, id, key);
+  // Only as the caller, checked as they ask (auth's requireReader): there's no key or link that
+  // opens a transcript to anyone else.
+  const r = await resolve(call, login, false);
+  const whole = await SessionClient.getWholeTranscript(
+    access(call, r),
+    ref(r),
+    id,
+  );
   if (!whole.ready)
     return json(
       {
@@ -819,42 +892,6 @@ async function wholeTranscript(
     if (v !== null) headers.set(name, v);
   }
   return new Response(whole.response.body, { headers });
-}
-
-/**
- * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
- * the authority in place of a caller: the agent by its login (1), then auth's whole read on
- * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
- */
-async function linkedTranscript(
-  call: RestCall,
-  login: string,
-  id: string,
-  key: string,
-): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
-  const caller = await callerOf(call, READ_METER);
-  const found = [
-    ...(
-      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
-    ).values(),
-  ][0];
-  if (found === undefined) throw notFound();
-  const token = await serviceClaim(
-    call.env.SERVICE_KEYS,
-    {
-      callee: "auth",
-      purpose: "transcript-link",
-      acting: { kind: "anonymous" },
-      rid: caller.rid,
-    },
-    caller.now,
-  );
-  return await SessionClient.getWholeTranscript(
-    { AccountDomain: call.env.AccountDomain, token },
-    { accountId: found.id },
-    id,
-    key,
-  );
 }
 
 /** How long a whole transcript's downloader waits before asking again, in seconds. */
@@ -1238,7 +1275,7 @@ const notAllowed = (): HttpError =>
  * @route POST /api/v3/users/:agent/sessions
  * @route PATCH /api/v3/users/:agent/sessions/:session_id
  * @route POST /api/v3/users/:agent/sessions/:session_id/renew
- * @route POST /api/v3/users/:agent/sessions/:session_id/stop
+ * @route POST /api/v3/users/:agent/sessions/:session_id/cancel
  * @route POST /api/v3/users/:agent/sessions/:session_id/wake
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript.jsonl
@@ -1273,7 +1310,7 @@ async function sessionsRoute(
   }
   if (m !== "POST") throw notAllowed();
   if (act === "renew") return await renew(call, agent, id);
-  if (act === "stop") return await stop(call, agent, id);
+  if (act === "cancel") return await cancel(call, agent, id);
   if (act === "wake") return await wake(call, agent, id);
   if (act === "usage") return await usage(call, agent, id);
   throw notFound();
@@ -1364,13 +1401,19 @@ async function personWebSession(call: RestCall): Promise<Response> {
 }
 
 export {
+  access,
+  iso,
+  notAllowed,
+  ref,
+  resolve,
   budgetOut,
   personWebSession,
   budgetRoute,
   ownUsage,
   ownWebSession,
   sessionsRoute,
-  stopRoute,
+  modelRoute,
+  suspendedRoute,
   removeRoute,
   usageRoute,
   usageGoalsRoute,

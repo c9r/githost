@@ -76,6 +76,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "repo",
+    method: "POST",
+    path: "/facts/archived",
+    accepts: [service(["repo"], "archived-facts")],
+    subrequests: 0,
+    summary:
+      "The owner's Tenant's backfill (directory 0011): an archived repository records its facts for the Tenant again, so its review lists learn it's archived; one that isn't records nothing. 204.",
+  },
+  {
+    aspect: "repo",
     method: "GET",
     path: "/agent-work/:agentId(\\d+)",
     accepts: [service(["repo"], "agent-work")],
@@ -106,18 +115,18 @@ const REPO_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/",
     accepts: [principal, COLLAB],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it. A new default branch's .githost/register.ts is registered as a push of it would be (the engine and the hooks leaf): 422 when it doesn't load.",
+      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it. Made private or internal, its wiki is told before the answer: 503 with Retry-After if it couldn't be (the edit holds, and the wiki hears within seconds). A new default branch's .githost/register.ts is registered as a push of it would be (the engine and the hooks leaf): 422 when it doesn't load.",
   },
   {
     aspect: "repo",
     method: "DELETE",
     path: "/",
     accepts: [principal, COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Delete (admin): 204 at once. Restorable for 90 days (POST /restore), then purged; the name stays held meanwhile.",
+      "Delete (admin): 204 at once, its wiki told first (503 with Retry-After if it couldn't be). Restorable for 90 days (POST /restore), then purged; the name stays held meanwhile.",
   },
   {
     aspect: "repo",

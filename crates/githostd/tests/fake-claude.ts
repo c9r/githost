@@ -35,6 +35,8 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 type Flags = {
+  model?: string;
+  effort?: string;
   settings?: string;
   mcpConfig?: string;
   pluginDir?: string;
@@ -97,8 +99,25 @@ type Script = {
   sh?: string[];
   /** Call each MCP server with the helper's headers, as a connection would (an initialize). */
   probeMcp?: boolean;
+  /**
+   * githost tools its first run calls as itself, with the helper's headers, in order. What each
+   * answered is the transcript's (`githost_call`), and `.githost-calls.jsonl`'s in its folder.
+   */
+  calls?: { name: string; args: Record<string, unknown> }[];
   /** A long tool call before the turn ends: working and busy, the transcript quiet, this long. */
   busyMs?: number;
+  /**
+   * Lines the turn writes, one every `busyMs / (n + 1)`, while it's busy: a long turn whose
+   * transcript keeps growing (a build's output, say). Needs `busyMs`.
+   */
+  busyLines?: number;
+  /**
+   * How the turn ends, in place of the plain answer: the record Claude Code writes, merged over
+   * `{type: "assistant"}`. An API error (`isApiErrorMessage`, `apiErrorStatus`, its text in
+   * `message.content[0].text`), or githost's plugin answering in the model's place at the budget.
+   * Each later turn ends the same way until the script changes.
+   */
+  answer?: Record<string, unknown>;
   /**
    * After the turn, keep the process alive, `done` and idle, until stopped, as Claude Code's
    * supervisor does for about an hour with a finished, unattached background session.
@@ -338,6 +357,12 @@ function parse(argv: string[]): Parsed {
     } else if (a === "--plugin-dir") {
       out.flags.pluginDir = v();
       out.configFlags = true;
+    } else if (a === "--model") {
+      out.flags.model = v();
+      out.configFlags = true;
+    } else if (a === "--effort") {
+      out.flags.effort = v();
+      out.configFlags = true;
     } else if (a === "--permission-mode") {
       out.flags.permissionMode = v();
       out.configFlags = true;
@@ -360,6 +385,7 @@ async function callTool(
   headers: Record<string, string>,
   name: string,
   args: Record<string, unknown>,
+  refused?: (why: string) => void,
 ): Promise<Record<string, unknown> | undefined> {
   try {
     const r = await fetch(url, {
@@ -391,9 +417,13 @@ async function callTool(
         isError?: boolean;
       };
     };
-    if (msg.result?.isError === true) return undefined;
-    return msg.result?.structuredContent;
-  } catch {
+    if (msg.result === undefined || msg.result.isError === true) {
+      refused?.(`${String(r.status)} ${body.slice(0, 600)}`);
+      return undefined;
+    }
+    return msg.result.structuredContent;
+  } catch (e) {
+    refused?.(String(e));
     return undefined;
   }
 }
@@ -569,6 +599,22 @@ async function session(id: string): Promise<void> {
       stderr: r.stderr.slice(-400),
     });
   }
+  for (const c of row.runs === 1 ? (script.calls ?? []) : []) {
+    const g = connected.at(0);
+    let refused: string | null = g === undefined ? "not connected" : null;
+    const answer =
+      g === undefined
+        ? undefined
+        : await callTool(g.url, g.headers, c.name, c.args, (why) => {
+            refused = why;
+          });
+    const said = { name: c.name, answer: answer ?? null, refused };
+    line({ type: "githost_call", ...said });
+    appendFileSync(
+      join(row.cwd, ".githost-calls.jsonl"),
+      JSON.stringify(said) + "\n",
+    );
+  }
   const leave = script.leave ?? [];
   const cmd = leave.at(0);
   const cmdArgs = leave.slice(1);
@@ -583,8 +629,25 @@ async function session(id: string): Promise<void> {
     recordGroup(c.pid);
     line({ type: "tool", tool: "Bash", command: leave.join(" "), pid: c.pid });
   }
-  if (script.busyMs !== undefined) sleepMs(script.busyMs);
-  line({ type: "assistant", message: "done for now" });
+  if (script.busyMs !== undefined) {
+    const n = script.busyLines ?? 0;
+    const step = script.busyMs / (n + 1);
+    for (let i = 0; i < n; i++) {
+      sleepMs(step);
+      line({
+        type: "tool",
+        tool: "Bash",
+        command: "make",
+        output: `step ${i + 1}`,
+      });
+    }
+    sleepMs(step);
+  }
+  line(
+    script.answer !== undefined
+      ? { type: "assistant", ...script.answer }
+      : { type: "assistant", message: "done for now" },
+  );
   await plugin();
   if (script.stayAlive === true) {
     withRoster((rows) => {
@@ -669,6 +732,14 @@ function stop(id: string): number {
   return 0;
 }
 
+/** What each launch ran on, in order, for a test to read. */
+function ranOn(row: Row): void {
+  appendFileSync(
+    join(dir, "ran-on"),
+    `${row.flags.model ?? "-"} ${row.flags.effort ?? "-"}\n`,
+  );
+}
+
 function resume(a: Parsed, target: string): number {
   // What each resume was asked for, in order, for a test to read.
   appendFileSync(join(dir, "resumes"), `${target}\n`);
@@ -726,6 +797,7 @@ function resume(a: Parsed, target: string): number {
     r.status = "busy";
     return { ...r };
   });
+  ranOn(row);
   const pid = launch(row);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === row.id);
@@ -768,6 +840,7 @@ function start(a: Parsed): number {
   if (a.flags.remoteControl !== undefined)
     row.link = `session_${randomUUID().slice(0, 12)}`;
   withRoster((rows) => rows.push(row));
+  ranOn(row);
   const pid = launch(row);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === row.id);
@@ -834,6 +907,10 @@ function main(argv: string[]): number {
       () => process.exit(0),
       () => process.exit(1),
     );
+    return 0;
+  }
+  if (cmd === "--version") {
+    process.stdout.write("2.1.348 (Claude Code)\n");
     return 0;
   }
   if (cmd === "agents") return agents(argv);

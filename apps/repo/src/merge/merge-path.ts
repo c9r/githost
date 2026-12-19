@@ -27,7 +27,9 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { grantWith } from "../code/code-ops.ts";
+import * as ForksCopy from "../forks/forks-copy.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
@@ -166,6 +168,12 @@ function prepare(
   };
 }
 
+/** What a merge reads: the head, and the base's tip when it has one. */
+const readsOf = (pre: {
+  readonly head: Repo.Oid;
+  readonly tip: Repo.Oid | null;
+}): readonly Repo.Oid[] => [pre.head, ...(pre.tip === null ? [] : [pre.tip])];
+
 /** The gate's blockers for `as`, or null when it passes. */
 function blocked(
   access: Repo.ContextAccess,
@@ -173,6 +181,18 @@ function blocked(
   number: number,
 ): Merge.Refused | null {
   return judged(access, as, number).refused;
+}
+
+/**
+ * A refused merge's message: "protected branch" and what blocks it, each reason once ("protected
+ * branch: checks failing; approval required"), so a client that shows only the message still says
+ * why. The blockers themselves go beside it (merge_blockers).
+ */
+function blockedMessage(blockers: readonly Merge.Blocker[]): string {
+  const reasons = [...new Set(blockers.map((b) => b.reason))];
+  return reasons.length === 0
+    ? "protected branch"
+    : "protected branch: " + reasons.join("; ");
 }
 
 /** The gate's answer for the merger: refused, or what of the rule they skip (bypass). */
@@ -190,7 +210,7 @@ function judged(
     refused:
       g.blockers.length === 0
         ? null
-        : refused(405, "not-mergeable", "protected branch", {
+        : refused(405, "not-mergeable", blockedMessage(g.blockers), {
             blockers: g.blockers,
           }),
     bypass:
@@ -256,7 +276,7 @@ async function queuePathsRefusal(
   };
   const borrowed =
     pull.headRepoId !== entity.repoId
-      ? await ForksOps.borrowedFor(access.context, number)
+      ? await ForksOps.borrowedFor(access.context, number, readsOf(pre))
       : [];
   return pathsRefusal(access, gate, pre, borrowed);
 }
@@ -332,7 +352,9 @@ async function mergePull(
   let pre = prepare(access, as, number, req);
   if ("ok" in pre) return pre;
   // A fork's head lends its packs once for every call this merge makes (forks/lend, 1).
-  const borrowed = pre.fork ? await ForksOps.borrowedFor(context, number) : [];
+  const borrowed = pre.fork
+    ? await ForksOps.borrowedFor(context, number, readsOf(pre))
+    : [];
   // The gate reads mergeability for this head and tip; when it's stale, compute it now.
   const first = MergeOps.gate(
     access,
@@ -457,13 +479,15 @@ async function engineMerge(
     PushHooksSql.selectRegistration(context.sql)?.registration ?? null,
   );
   const r = await context.ports.engine.code<CodeActions["merge"]["answer"]>(
-    // A fork's head: the grant borrows its packs (forks/lend), and `carry` puts what the head
+    // A fork's head not stored here: the grant borrows its packs (forks/lend), and `carry` puts what the head
     // has and the base lacks into the merge's pack, so the base holds every object it now
     // references (forks.md, "Merge"; past the class's object limit, a 422 before any write).
     await grantWith(context, merger, "push", borrowed),
     "merge",
     {
-      ...(pre.fork ? { carry: true } : {}),
+      ...(pre.fork && !ForksSql.holdsHead(context.sql, number, pre.head)
+        ? { carry: true }
+        : {}),
       key,
       ours: pre.tip ?? ZERO_OID, // never null: mergePull refused it
       theirs: pre.head,
@@ -729,6 +753,8 @@ function apply(
       now,
     );
     MergeOps.merged(access, number);
+    // Whatever the merge carried, the head itself is kept too, as GitHub keeps refs/pull/<n>/head.
+    if (pre.fork) ForksCopy.askCopy(context, number, now);
     // delete_branch_on_merge: this repository's head only; a fork's isn't ours to delete.
     if (!pre.fork) {
       RefsOps.deleteMergedHead(
@@ -764,7 +790,9 @@ async function queueGroup(
   const pull = PullsSql.selectRow(context.sql, ask.number);
   if (pull === undefined) return { ok: false, failed: "the pull is gone" };
   const fork = pull.headRepoId !== context.entity.repoId;
-  const borrowed = fork ? await ForksOps.borrowedFor(context, ask.number) : [];
+  const borrowed = fork
+    ? await ForksOps.borrowedFor(context, ask.number, [ask.head, ask.onto])
+    : [];
   const repo = context.entity;
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -814,7 +842,9 @@ async function queueGroup(
     await grantWith(context, by, "push", borrowed),
     "merge",
     {
-      ...(fork ? { carry: true } : {}),
+      ...(fork && !ForksSql.holdsHead(context.sql, ask.number, ask.head)
+        ? { carry: true }
+        : {}),
       key,
       ours: ask.onto,
       theirs: ask.head,
@@ -1098,6 +1128,7 @@ function queueApplyLand(
       { ref: pull.headRef, oid: ask.head },
       now,
     );
+  else ForksCopy.askCopy(access.context, ask.number, now);
   return "ok";
 }
 
@@ -1146,5 +1177,6 @@ export {
   mergePull as merge,
   noreplyHost,
   PATHS_CHECKED,
+  pathsRefusal,
   queuePathsRefusal,
 };

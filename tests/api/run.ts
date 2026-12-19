@@ -226,6 +226,7 @@ const PARTS = [
   "archive",
   "conversation",
   "retire",
+  "goal",
   "record",
   "conversations",
   "files",
@@ -233,6 +234,7 @@ const PARTS = [
   "scoped",
   "mcp",
   "plugin",
+  "wakes",
   "roles",
   "messages",
   "oauth",
@@ -441,7 +443,13 @@ async function main() {
     tmp,
     port: PORT,
     token: ACCEPTANCE_TOKEN,
-    env: { GITHOST_TEST_RECEIVERS: "1", RUNNER_SECRET: runner.secret },
+    env: {
+      GITHOST_TEST_RECEIVERS: "1",
+      RUNNER_SECRET: runner.secret,
+      // The inbox settles at a tenth of production's waits (repo's NOTIFY_SETTLE): what waits on a
+      // settle (watches, mcp, retire) waits seconds, not minutes. The settle part serves its own.
+      GITHOST_NOTIFY_SETTLE: process.env.GITHOST_NOTIFY_SETTLE ?? "0.1",
+    },
   });
   const server = system;
   const R = `api${Date.now().toString(36)}`;
@@ -457,6 +465,8 @@ async function main() {
   ({ call, ok, until, basic, bearer, remote, mkRepo } = h);
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.ts): the
   // parts write in bulk through these few accounts. The defaults are tests/api/limits.ts's.
+  // Lifting them is the administrator's own write, one for each, so they come first.
+  await unthrottle(call, server.admin.login);
   const mk = h.mk;
   const alice = await mk("alice"); // writer, unscoped
   const bob = await mk("bob"); // writer scoped to refs/heads/bob/**
@@ -887,7 +897,7 @@ async function main() {
       "human approves and merges (fast-forward), attributed to them",
       async () => {
         const as = { auth: bearer(hana) };
-        // main is protected (one approval of the head, the merger an approver), so an unapproved
+        // main is protected (one approval of the head), so an unapproved
         // merge is blocked, even for an admin, and the pull request says why.
         const early = await call<V3Merge>("PUT", `${V}/pulls/${rid}/merge`, {
           ...as,
@@ -1068,7 +1078,7 @@ async function main() {
     // Diverge: main gets a change on line 1 (via a pull request), a second edits line 3: a clean merge.
     const other = join(tmp, "o");
     await git(tmp, "clone", "-q", remote(R, alice), other);
-    // hana approves and merges: on the protected main the merger must be an approver.
+    // hana approves and merges: the protected main asks for an approval by someone other than the author.
     const approveAndMerge = (n: number, body: object) =>
       ok("POST", `${V}/pulls/${n}/reviews`, {
         auth: bearer(hana),
@@ -2251,6 +2261,40 @@ async function main() {
           200,
           "anonymous API read",
         );
+        // Its pull requests read signed out too, as on GitHub, listed and one by one.
+        await git(anon, "switch", "-q", "-c", "topic");
+        await git(anon, "commit", "-q", "--allow-empty", "-m", "topic");
+        await git(anon, "push", "-q", remote(pub, pat), "topic");
+        const opened = await ok<{ number: number }>(
+          "POST",
+          `/api/v3/repos/${pub}/pulls`,
+          {
+            auth: bearer(pat),
+            body: { title: "Topic", head: "topic", base: "main" },
+          },
+        );
+        interface Seen {
+          number: number;
+          head?: { repo: { private: boolean } | null };
+        }
+        const one = await call<Seen>(
+          "GET",
+          `/api/v3/repos/${pub}/pulls/${opened.number}`,
+          { auth: null },
+        );
+        const all = await call<Seen[]>("GET", `/api/v3/repos/${pub}/pulls`, {
+          auth: null,
+        });
+        eq(
+          [one.status, one.json.head?.repo?.private, all.status],
+          [200, false, 200],
+          `anonymous pull request reads: ${one.text.slice(0, 300)}`,
+        );
+        eq(
+          all.json.map((p) => p.number),
+          [opened.number],
+          "anonymous list",
+        );
         // A private repository refuses a stranger: 401 asks for credentials, 404 hides it; both read nothing.
         const priv = (
           await call("GET", `/api/v3/repos/acceptance/${R}`, { auth: null })
@@ -2332,9 +2376,6 @@ async function main() {
       "cross-repository views stay within the subrequest budget at 60 repositories",
       async () => {
         const N = 60;
-        // The administrator writes the 60 grants below in a burst, past the 80 writes a minute
-        // every account gets: lifted as the parts' bulk writers are (tests/api/unthrottle.ts).
-        await unthrottle(call, server.admin.login);
         const others: Principal[] = [];
         for (let i = 0; i < 20; i++) others.push(await mk(`scale-agent-${i}`));
         const w = join(tmp, "scale");
@@ -2590,6 +2631,8 @@ async function main() {
     await (await import("./conversation.ts")).run(helpers);
   // Retiring an agent: the four-level tree hands a worker's open work to its project lead (tests/api/retire.ts).
   if (part("retire")) await (await import("./retire.ts")).run(helpers);
+  // An agent's goal: set, claimed, called and overruled (tests/api/goal.ts).
+  if (part("goal")) await (await import("./goal.ts")).run(helpers);
   // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.ts).
   if (part("record")) await (await import("./record.ts")).run(helpers);
   // Conversations: issue files and database issues through one read layer, written as the caller.
@@ -2609,6 +2652,8 @@ async function main() {
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   // githost's Claude Code plugin against the real take_delivery (tests/api/plugin.ts).
   if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
+  // Who starts an agent's turns, with a budget and without (tests/api/wakes.ts).
+  if (part("wakes")) await (await import("./wakes.ts")).run(helpers);
   // A session's role and guide, read from its program (tests/api/roles.ts).
   if (part("roles")) await (await import("./roles.ts")).run(helpers);
   // Messages between accounts under one root (tests/api/messages.ts).

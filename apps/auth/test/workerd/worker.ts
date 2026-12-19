@@ -14,6 +14,8 @@ interface Sent {
   readonly path: string;
   readonly authorization: string | null;
   readonly body: unknown;
+  /** Who a machine call says it's by (x-githost-by), when it says. */
+  readonly by?: string;
 }
 
 class FakeRepoDomainBase extends DurableObject<Env> {
@@ -25,6 +27,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       path: url.pathname + url.search,
       authorization: request.headers.get("Authorization"),
       body: text === "" ? null : JSON.parse(text),
+      ...(request.headers.has("x-githost-by")
+        ? { by: request.headers.get("x-githost-by") ?? "" }
+        : {}),
     };
     const before = (await this.ctx.storage.get<Sent[]>("sent")) ?? [];
     await this.ctx.storage.put("sent", [...before, sent]);
@@ -84,6 +89,16 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       const last = seqs.at(-1) ?? acked;
       await this.ctx.storage.put(key, last);
       return Response.json({ acked: last, refused: [] });
+    }
+    // The listing rows auth's lists read each agent's state from, as the home Tenant answers them: of
+    // the ids asked, those a test stored (`listing`, by id), in the order asked; none stored, none.
+    if (request.method === "GET" && url.pathname === "/agents/listing/rows") {
+      const stored =
+        (await this.ctx.storage.get<Record<string, unknown>>("listing")) ?? {};
+      const ids = (url.searchParams.get("ids") ?? "").split(",");
+      return Response.json({
+        agents: ids.flatMap((id) => (id in stored ? [stored[id]] : [])),
+      });
     }
     // whichMembers, as the Tenant answers it: of the ids asked, its members and its owners. An
     // organization's are its first owner and those a test adds (`owners`, `members`).
@@ -258,6 +273,7 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         cut: false,
         text,
         kit: (await this.ctx.storage.get<unknown>("kit")) ?? null,
+        runsOn: await this.ctx.storage.get<unknown>("runsOn"),
       });
     }
     // An Inbox's open work, from what a test stored (`openWork`: {repoId, key}), paged by ?limit=,
@@ -294,7 +310,12 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       await this.ctx.storage.put("work", Math.max(left - 1, 0));
       return Response.json({
         handed: left > 0 ? 1 : 0,
-        unreached: 0,
+        // What its creator may not have there, when a test says so (`unreached`).
+        unreached:
+          left > 0 &&
+          (await this.ctx.storage.get<boolean>("unreached")) === true
+            ? 1
+            : 0,
         more: left > 1,
       });
     }

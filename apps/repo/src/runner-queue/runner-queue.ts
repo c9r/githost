@@ -51,7 +51,14 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly size: AgentSize | null;
   /** A container's image, as the last start that chose one asked; null for the engine's default. */
   readonly image: AgentImage | null;
+  /** A self-hosted runner's: when its socket last closed with none left, ms; null if it never has. */
+  readonly leftAt: number | null;
+  /** How it left then: githostd said it was shutting down, or the socket dropped or went silent. */
+  readonly leftHow: LeftHow | null;
 }
+
+/** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
+type LeftHow = "shutdown" | "failed";
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
   return "r" + ref.runnerId;
@@ -65,6 +72,11 @@ const JOB_KINDS = [
   "retire",
   "resume",
   "remove",
+  /**
+   * A person's visit to an asleep agent's machine (program#394, "Wake its machine"): the container up, its
+   * folder restored and githostd's machine door served, with no Claude started. The session stays asleep.
+   */
+  "open",
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 
@@ -93,6 +105,9 @@ interface JobAgent {
    * owner can talk to them from the Claude app, on the owner's Claude login. Absent: they don't.
    */
   readonly remote_control?: true | undefined;
+  /** The model its session runs on and its effort, in its harness's own words. Absent: the runner's own setting. */
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
@@ -336,15 +351,18 @@ interface ReportAnswer {
   readonly unknown: readonly string[];
 }
 
+/** An agent's folder on the runner, as it last reported it: its size, and when it said so (ms). */
+interface Folder {
+  readonly agent: string;
+  readonly bytes: number;
+  readonly at: number;
+}
+
 /** `GET /`: the runner, its live sessions, its folders and its newest jobs. */
 interface ViewAnswer {
   readonly runner: RunnerQueueVal;
   readonly sessions: readonly QueueSession[];
-  readonly folders: readonly {
-    readonly agent: string;
-    readonly bytes: number;
-    readonly at: number;
-  }[];
+  readonly folders: readonly Folder[];
   readonly jobs: readonly StoredJob[];
   /** Jobs queued or leased, not done: with none, and no session up, the runner has nothing to do. */
   readonly openJobs: number;
@@ -352,6 +370,8 @@ interface ViewAnswer {
   readonly jobsPrunedBefore: number | null;
   /** When the runner last asked for work (ms); null if it never has. */
   readonly askedAt: number | null;
+  /** A self-hosted runner's: whether its socket is open now (link-ops.ts). A container's is false. */
+  readonly online: boolean;
 }
 
 interface CapacityBody {
@@ -359,7 +379,13 @@ interface CapacityBody {
 }
 
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
-type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
+/**
+ * What the queue says down a socket. `ready`: api's take channel, which then takes over HTTP. `job`: a
+ * self-hosted runner's own socket (`GET /socket`), the job itself, leased to it while it's connected.
+ */
+type ChannelFrame =
+  | { readonly kind: "ready"; readonly queued: number }
+  | { readonly kind: "job"; readonly job: Job };
 
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
@@ -395,11 +421,13 @@ export type {
   SessionAgentAnswer,
   EndedBody,
   Ran,
+  Folder,
   Report,
   ReportAnswer,
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
+  LeftHow,
 };
 export {
   JOB_KINDS,

@@ -48,10 +48,14 @@ export interface IssueQuery {
   readonly subIssues: boolean | undefined;
   /** repo: `owner/name`; null for none. */
   readonly repo: string | null;
+  /** user: or org: the login of the account owning its repository; null for any. */
+  readonly owner: string | null;
   /** is:merged (true) or is:unmerged (false); undefined for either. */
   readonly merged: boolean | undefined;
   /** is:draft or draft:true (true), draft:false (false); undefined for either. */
   readonly draft: boolean | undefined;
+  /** archived:true or archived:false; undefined for either, as GitHub's search has it. */
+  readonly archived: boolean | undefined;
   readonly comments: Range | undefined;
   /** updated:, created:, closed: and merged: in ms since the epoch. */
   readonly updated: Range | undefined;
@@ -74,11 +78,19 @@ export const MAX_LABELS = 10;
 const TOKEN = /"[^"]*"(?=\s|$)|[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
 
 /**
+ * A query's tokens, without a parenthesis standing alone: gh sends `( what was typed ) repo:…`, and
+ * every token has to match anyway, so the group adds nothing. As a word it would match nothing.
+ */
+const tokensOf = (q: string): string[] =>
+  (q.match(TOKEN) ?? []).filter((t) => t !== "(" && t !== ")");
+
+/**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
  * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), type:
  * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), has: and no: parent-issue, type and sub-issues, author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
- * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
+ * spaces, or names joined by commas for any of them) and no:label, repo:, user: and org: (an
+ * owner's login), draft:, archived:,
  * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
  * a..b with * for open, or n; a bare
  * date is its whole day, in UTC) narrow the read; any other qualifier, one whose value doesn't
@@ -105,8 +117,10 @@ export function issueQuery(
   let typed: boolean | undefined;
   let subIssues: boolean | undefined;
   let repo: string | null = null;
+  let owner: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
+  let archived: boolean | undefined;
   let comments: Range | undefined;
   let updated: Range | undefined;
   let created: Range | undefined;
@@ -115,7 +129,7 @@ export function issueQuery(
   const words: string[] = [];
   const ignored: string[] = [];
   const once = onceEach();
-  for (const t of q.match(TOKEN) ?? []) {
+  for (const t of tokensOf(q)) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
       words.push(t);
@@ -138,6 +152,8 @@ export function issueQuery(
     else if (k === "is" && v === "draft") draft = true;
     else if (k === "draft" && (v === "true" || v === "false"))
       draft = v === "true";
+    else if (k === "archived" && (v === "true" || v === "false"))
+      archived = v === "true";
     else if (k === "author" && v === "@me") filter = "authored";
     else if (k === "author" && LOGIN.test(raw)) author = raw;
     else if (k === "assignee" && (v === "@me" || LOGIN.test(raw)))
@@ -169,6 +185,8 @@ export function issueQuery(
     )
       labels.push(labelsOf(quoted) ?? []);
     else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
+    else if ((k === "user" || k === "org") && (v === "@me" || OWNER.test(raw)))
+      owner = raw;
     else if (k === "parent-issue" && PARENT.test(raw)) {
       const [, of = "", n = ""] = PARENT.exec(raw) ?? [];
       parent = { repo: of, number: Number(n) };
@@ -210,8 +228,10 @@ export function issueQuery(
     typed,
     subIssues,
     repo,
+    owner,
     merged,
     draft,
+    archived,
     comments,
     updated,
     created,
@@ -371,7 +391,7 @@ export function repoQuery(q: string): RepoQuery {
   const words: string[] = [];
   const ignored: string[] = [];
   const once = onceEach();
-  for (const t of q.match(TOKEN) ?? []) {
+  for (const t of tokensOf(q)) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
       words.push(t);

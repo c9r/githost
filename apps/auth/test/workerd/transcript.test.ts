@@ -24,6 +24,7 @@ import * as Session from "../../src/session/session.ts";
 import * as Transcript from "../../src/transcript/transcript.ts";
 import * as TranscriptActor from "../../src/transcript/transcript-actor.ts";
 import * as TranscriptDomain from "../../src/transcript/transcript-domain.ts";
+import * as MachineSql from "../../src/machine/machine-sql.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -33,7 +34,6 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
-  serviceSeal,
   setChain,
   setMembers,
   storeRunner,
@@ -127,9 +127,10 @@ async function append(
 async function read(
   from: number,
   as: "person" | "agent" | "stranger" | "admin" = "person",
+  credential: "session" | "fine-grained" = "session",
 ) {
   return await call(
-    await principalSeal(as, "session"),
+    await principalSeal(as, credential),
     "GET",
     "/transcripts/s1?from=" + String(from),
     null,
@@ -188,13 +189,17 @@ describe("appending", () => {
     expect(
       await append(0, LINE1, false, await runnerSeal("r1", "stranger")),
     ).toEqual({ refused: "no-session" });
-    const person = await call(
-      await principalSeal("person", "session"),
-      "POST",
-      "/transcripts/s1?start=0",
-      LINE1,
-    );
-    expect(person.status).toBe(403);
+    // A person, or the agent itself: a runner's session is its runner's alone (the agent appends
+    // only to its own session on a machine, machine.test.ts).
+    for (const as of ["person", "agent"] as const) {
+      const other = await call(
+        await principalSeal(as, as === "agent" ? "full" : "session"),
+        "POST",
+        "/transcripts/s1?start=0",
+        LINE1,
+      );
+      expect(other.body).toEqual({ refused: "no-session" });
+    }
     const big = await call(
       await r1(),
       "POST",
@@ -304,7 +309,7 @@ describe("an append's body", () => {
 });
 
 describe("reading", () => {
-  it("pages a part at a time, from where it's asked; the agent and an administrator read, a stranger nothing", async () => {
+  it("pages a part at a time, from where it's asked; the agent reads, and no one outside the chain: not an administrator, a fine-grained token or a stranger", async () => {
     await world();
     await append(0, LINE1);
     await append(LINE1.length, LINE2, true);
@@ -334,8 +339,7 @@ describe("reading", () => {
       final: true,
     });
     expect((await read(0, "agent")).status).toBe(200);
-    expect((await read(0, "admin")).status).toBe(200);
-    expect((await read(0, "stranger")).status).toBe(404);
+    // Refused as a session that isn't there is: the same status and body.
     const none = await call(
       await principalSeal("person", "session"),
       "GET",
@@ -343,6 +347,15 @@ describe("reading", () => {
       null,
     );
     expect(none.status).toBe(404);
+    for (const [as, credential] of [
+      ["admin", "session"],
+      ["stranger", "session"],
+      ["person", "fine-grained"],
+    ] as const) {
+      const refused = await read(0, as, credential);
+      expect(refused.status, as + " " + credential).toBe(404);
+      expect(refused.body, as + " " + credential).toEqual(none.body);
+    }
   });
 
   it("returns at most `limit` bytes, and never more than PAGE_BYTES, cut before a character", async () => {
@@ -652,13 +665,13 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("PUT none; POST one put; GET the chain's membership, the administrator check and one get", async () => {
+  it("PUT none for a runner, the person's answer for a machine's session; POST one put; GET the chain's membership and one get", async () => {
     await world();
     const runner = await r1();
-    // The worst GET asks: a reader in the chain, no longer a member of the owner's (1), whether
-    // it's a site administrator (1), then the part (1).
+    // The worst GET asks: a reader in the chain, a person still a member of the owner's (1), then
+    // the part (1).
     await setChain("agent", ["admin", "person"]);
-    await setMembers("person", [], []);
+    await setMembers("person", [], ["admin"]);
     const bytes = new TextEncoder().encode(LINE1).buffer;
     const runs: readonly [
       string,
@@ -695,7 +708,7 @@ describe("each route's calls, within its row", () => {
         "GET /transcripts/:session",
         await principalSeal("admin", "session"),
         (a) => TranscriptOps.readTranscript(a, "s1", new URLSearchParams()),
-        ["t" + String(ACCOUNTS.person), "a" + String(ACCOUNTS.admin), "get"],
+        ["t" + String(ACCOUNTS.person), "get"],
       ],
     ];
     for (const [key, bearer, run, expected] of runs) {
@@ -703,10 +716,32 @@ describe("each route's calls, within its row", () => {
       expect(calls, key).toEqual(expected);
       // An append's ceiling counts the ends of credentials found in it (transcript-leaks.ts), which
       // this one holds none of.
-      if (key === "POST /transcripts/:session")
+      // A check's counts its person's answer, which only a machine's session asks for (below).
+      if (!key.startsWith("GET"))
         expect(calls.length, key).toBeLessThanOrEqual(ceiling(key));
       else expect(calls.length, key).toBe(ceiling(key));
     }
+    // The same session on a person's own machine, checked by its agent: its person's object is asked.
+    await inAgent((context) => {
+      context.sql.exec("UPDATE Session SET runner = 'machine:0b5e2a4c'");
+      MachineSql.upsertSessionMachine(context.sql, ACCOUNTS.agent, {
+        session: "s1",
+        machineId: "0b5e2a4c",
+        name: "Studio",
+        transcripts: "githost",
+      });
+    });
+    const check = "PUT /transcripts/:session";
+    const asked = await counted(await principalSeal("agent", "full"), (a) =>
+      TranscriptOps.checkTranscript(
+        a,
+        "s1",
+        { start: 0, length: LINE1.length },
+        Date.now(),
+      ),
+    );
+    expect(asked).toEqual(["a" + String(ACCOUNTS.person)]);
+    expect(asked.length).toBe(ceiling(check));
   });
 });
 
@@ -1133,37 +1168,5 @@ describe("the whole transcript (program#390)", () => {
     const after = await whole();
     expect(new TextDecoder().decode(after.bytes)).toBe(LINE1 + LINE2);
     expect(after.headers.get("x-githost-transcript-complete")).toBe("true");
-  });
-
-  it("opens to a download link's key for ten minutes, through api, and to nothing else", async () => {
-    await world();
-    await emptyBucket();
-    await append(0, LINE1, true);
-    const made = await call(
-      await principalSeal("person", "session"),
-      "POST",
-      "/transcripts/s1/whole/link",
-      null,
-    );
-    expect(made.status).toBe(201);
-    const { key, until } = made.body as { key: string; until: number };
-    expect(until - Date.now()).toBeLessThanOrEqual(Transcript.WHOLE_LINK_MS);
-    await drainWholes();
-    const linked = async (k: string) =>
-      await env.AccountDomain.getByName(
-        Account.objectName({ accountId: AGENT }),
-      ).fetch("https://auth/transcripts/s1/whole?key=" + k, {
-        headers: {
-          Authorization:
-            "Bearer " +
-            (await serviceSeal("api", "transcript-link", { anonymous: true })),
-        },
-      });
-    const got = await linked(key);
-    expect(got.status).toBe(200);
-    expect(await got.text()).toBe(LINE1);
-    // Another key, or none, opens nothing.
-    expect((await linked("x" + key)).status).toBe(404);
-    expect((await linked("")).status).toBe(404);
   });
 });

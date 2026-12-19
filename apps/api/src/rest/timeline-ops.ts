@@ -68,6 +68,7 @@ function askOf(url: URL): Omit<Timeline.Query, "of" | "with"> {
   const per = Number(url.searchParams.get("per_page") ?? PAGE);
   return {
     kinds: known,
+    what: [],
     steering: told === "steering",
     before: url.searchParams.get("before"),
     limit: Number.isInteger(per) && per > 0 ? Math.min(per, 100) : PAGE,
@@ -128,7 +129,7 @@ async function page(
       ? [e.agentId, e.fromId, e.toId]
       : e.kind === "status" && e.status.removed !== null
         ? [e.agentId, e.status.removed.by]
-        : e.kind === "act" && e.by !== null
+        : (e.kind === "act" || e.kind === "visit") && e.by !== null
           ? [e.agentId, e.by.id]
           : e.kind === "session" && e.by !== null
             ? [e.agentId, e.by]
@@ -227,6 +228,26 @@ async function page(
             why: e.why,
             before: e.before,
             after: e.after,
+          },
+        ];
+      case "visit":
+        return [
+          {
+            ...base,
+            kind: "visit",
+            by:
+              e.by === null
+                ? null
+                : {
+                    login: login(e.by.id),
+                    type: e.by.kind === "agent" ? "Bot" : "User",
+                  },
+            from: iso(e.from),
+            to: iso(e.to),
+            session: e.session,
+            shell: e.shell,
+            took: e.took,
+            put: e.put,
           },
         ];
     }

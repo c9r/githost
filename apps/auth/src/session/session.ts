@@ -3,6 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type { AgentImage } from "@githost/lib/agent-image";
+import type { ModelChoice, RunsOnFrom } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
@@ -63,6 +64,24 @@ type SessionGoal =
       readonly text?: string | undefined;
     }
   | { readonly text: string };
+
+/** The most kinds of thing a rest says it's waiting on (review, check, merge, mention, call, wake…). */
+const MAX_REST_ON = 16;
+
+/**
+ * A session's rest with its goal unmet: `waiting` on `on`; `idle`, nothing pending; or `stalled`,
+ * nothing pending and a nudge got nothing done.
+ */
+interface SessionRest {
+  readonly as: "waiting" | "idle" | "stalled";
+  readonly on: readonly string[];
+  /** People are all it waits for. */
+  readonly personOnly: boolean;
+  readonly at: number;
+  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  readonly wakeAt: number | null;
+  readonly wakeMessage: number | null;
+}
 
 /**
  * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
@@ -162,6 +181,14 @@ interface SessionView {
    * runs on, the one person it opens for (session-ops.ts withLink). Null for anyone else, or without one.
    */
   readonly remoteControlUrl: string | null;
+  /**
+   * The model it runs on and its effort, as it was started, and where each came from. Null until its
+   * start is prepared, and for one from before githost recorded them.
+   */
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelFrom: RunsOnFrom | null;
+  readonly effortFrom: RunsOnFrom | null;
   /**
    * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
    * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
@@ -285,6 +312,19 @@ interface SessionStartBody {
    * it's stopped.
    */
   readonly remoteControl?: boolean | undefined;
+  /**
+   * The model it runs on and how hard it thinks, from this start on, in its harness's own words (lib's
+   * agent-model.ts). Left out, each keeps what was chosen for it; with nothing chosen, its role's
+   * file's, else its maker's, else githost's default.
+   */
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
+}
+
+/** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
+interface SessionModelBody {
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
 }
 
 /** What a start or recast still has to do from the agent's queue: its role's guide to read, its runner's job to queue. */
@@ -328,15 +368,21 @@ interface SessionReach {
     readonly refs: readonly string[] | null;
     readonly paths: readonly string[] | null;
   } | null;
-  /** Its live session's state and goal; null when none is live. */
+  /** Its live session's state and goal, and whether it's on a person's own machine; null when none is live. */
   readonly session: {
     readonly state: SessionState;
     readonly goal: SessionGoal | null;
+    readonly machine: boolean;
   } | null;
   /** Its budget is spent: nothing reaches it until it's funded. */
   readonly exhausted: boolean;
   /** The viewer is its person owner or in its chain: they may start and fund it. */
   readonly manage: boolean;
+  /**
+   * The viewer may read its sessions, so how it stands is theirs to know from any repository. Where
+   * false, a front shows it only on a repository the agent works in.
+   */
+  readonly sees: boolean;
 }
 
 /**
@@ -403,6 +449,8 @@ interface SessionDetail extends SessionView {
 
 interface SessionList {
   readonly sessions: readonly SessionDetail[];
+  /** The model and effort chosen for it, which its next session starts on; null where nobody chose. */
+  readonly chosen: ModelChoice;
   readonly next: number | null;
   /** Retention let sessions started at or before this go (KEEP_SESSIONS); null while none has. */
   readonly prunedBefore: number | null;
@@ -412,6 +460,21 @@ interface SessionList {
 type SessionToken =
   | { readonly token: string; readonly expiresAt: number }
   | { readonly refused: "no-session" | "ended" };
+
+/**
+ * GET /session/start-of, at the agent, for its owner's POST /runner/start-secrets: what decides which
+ * codespace secrets its container's start gets (program projects/keys/notebooks/codespace-secrets.md).
+ */
+interface SessionStartOf {
+  /** The person it answers to: the top of its chain, else its owner (ending-ops' personOf). */
+  readonly personId: number;
+  /** Who caps its role, nearest first, as its seals carry them (AgentsSql's tree). */
+  readonly chain: readonly number[];
+  /** The repository its open session's goal names, `owner/name`; null for words alone. */
+  readonly repo: string | null;
+  readonly remoteControl: boolean;
+  readonly remoteControlBy: number | null;
+}
 
 /** GET /session/ends's answer, to its owner's runner: since when the agent shouldn't be running, each null if it may. */
 interface SessionEnds {
@@ -428,30 +491,21 @@ interface SessionEnds {
   readonly remoteControlBy: number | null;
   /** Whether its Remote Control is on: `remoteControlBy !== null`. */
   readonly remoteControl: boolean;
+  /**
+   * The person it answers to: the top of its chain, else its owner. Its Remote Control login is that person's
+   * user secret (REMOTE_CONTROL_CREDENTIALS_JSON), given only when `remoteControlBy` is this person too.
+   */
+  readonly personId: number;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */
 type SessionMovedBody = Inbound.SessionMovedMessage;
 
-/** An author the wake consumer asked about, as its own Account answered (GET /tree). */
-interface SessionWakeAsked {
-  readonly id: number;
-  /** Its chain, creator first, up to the root; empty for a person (no tree). */
-  readonly chain: readonly number[];
-  /** Its owner (a person or an organization); null for a person, or an account with no tree. */
-  readonly ownerId: number | null;
-}
-
 /** POST /session/wake-check. */
 interface SessionWakeCheckBody {
+  /** Who caused what waits, oldest first; empty when no one did. */
   readonly authors: readonly number[];
   readonly at: number;
-  /** The wake's reasons: with "message", anyone may wake it (#105). */
-  readonly reasons: readonly string[];
-  /** A teammate the producer judged (the wake's writers): it wakes the agent as its tree does. */
-  readonly writer: number | null;
-  /** The author the last answer asked about, with its chain; null on the first check. */
-  readonly asked: SessionWakeAsked | null;
 }
 
 /** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, whether it has a budget, and whether it runs under Remote Control. */
@@ -462,6 +516,9 @@ interface SessionJobAgent {
   readonly budget: boolean;
   /** Its sessions run under Remote Control (SessionStartBody.remoteControl); absent: they don't. */
   readonly remote_control?: true | undefined;
+  /** What its session runs on, in its harness's own words; absent: the runner's own setting. */
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
 }
 
 /** POST /session/wake-check's answer. */
@@ -470,11 +527,6 @@ type SessionWakeCheck =
       readonly wake: true;
       readonly runner: string;
       readonly session: string;
-      /**
-       * The author whose standing the consumer still has to ask (its chain, GET /tree at its own
-       * object), and then check again with it as `asked`; null: wake it now.
-       */
-      readonly ask: number | null;
       /** The agent's owner, whom its runner's queue checks the job against. */
       readonly ownerId: number;
       /** The agent as its runner's job names it: its login and git identity. */
@@ -486,13 +538,13 @@ type SessionWakeCheck =
        * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
        * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
        */
-      readonly why:
-        | "no-session"
-        | "not-trusted"
-        | "budget"
-        | "running"
-        | "waiting";
+      readonly why: "no-session" | "budget" | "running" | "waiting";
     };
+
+/** POST /session/covered's answer: whether a budget with something left covers the agent. */
+interface SessionCovered {
+  readonly covered: boolean;
+}
 
 /** POST /session/heard. */
 interface SessionHeardBody {
@@ -500,8 +552,10 @@ interface SessionHeardBody {
 }
 
 /**
- * PUT /session/listed, at the owner: an agent's compact state, from its own object's queue
- * (session/listed), with the runner its live session is on, and the generation it was read at.
+ * PUT /session/listed, at the owner: an agent's compact state and the runner its live session is on,
+ * from its own object's queue (session/listed), with the generation it was read at: for the owner's
+ * RunnerPlacement alone. It retires with step 5/6, when placement moves onto run transitions; the
+ * owner's lists read each agent's state from its home Tenant's listing, so no field goes back here.
  */
 interface SessionListedBody {
   readonly agentId: number;
@@ -509,20 +563,13 @@ interface SessionListedBody {
   readonly compact: SessionCompact;
   /** The runner its live session (starting, running, asleep) is on; null when none is live. */
   readonly runner: string | null;
-  /** Its reported usage and what its live session is doing; null until it has reported. */
-  readonly usage: UsageListed | null;
-  /** Its budget, spend and allotments; null until it has a budget or spends. */
-  readonly budget: Budget.State | null;
-  /** What its live session is on (goalKey); null with no goal or no live session. */
-  readonly goal: string | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
-interface SessionOwnerListed {
-  readonly session: SessionCompact;
-  readonly usage: UsageListed | null;
-  readonly budget: Budget.State | null;
-  readonly goal: string | null;
+/** A stop as the owner's list shows it (its home Tenant's listing): when, whose login, why in their words. */
+interface SessionListedStop {
+  readonly at: number;
+  readonly by: string;
+  readonly why: string;
 }
 
 type UsageActivity = "working" | "idle";
@@ -622,7 +669,11 @@ interface TranscriptCheckBody {
   readonly length: number;
 }
 
-type TranscriptRefusal = "closed" | "too-big" | "no-session";
+/**
+ * Why a part isn't taken. `not-chosen`: the agent's own session on a person's machine, whose person
+ * hasn't said its transcripts go to githost (requirements §7); it stays on the machine.
+ */
+type TranscriptRefusal = "closed" | "too-big" | "no-session" | "not-chosen";
 
 /** PUT's answer: go ahead, or the bytes already held. */
 type TranscriptCheck =
@@ -665,13 +716,6 @@ type TranscriptWholeState =
       readonly failed: string | null;
     };
 
-/** A download link's key for a session's whole transcript, open until `until` (program#390). */
-interface TranscriptWholeLink {
-  readonly key: string;
-  readonly until: number;
-  readonly state: TranscriptWholeState;
-}
-
 /** A session's address: its agent and its id. */
 interface SessionRef {
   readonly accountId: number;
@@ -691,6 +735,8 @@ interface SessionDef extends SessionRef {
   readonly cause?: SessionCause | null | undefined;
   /** githost's own door counts its calls to Claude. */
   readonly metered: boolean;
+  /** What was chosen for it; what wasn't is filled in as its start is prepared (fillRunsOn). */
+  readonly chosen?: ModelChoice | undefined;
 }
 
 /** The SQL row (migrations/session/0001-initial.sql), its guide's columns joined, `g`-prefixed. */
@@ -731,6 +777,10 @@ type SessionRow = {
   readonly activitySince: number | null;
   readonly activityAt: number | null;
   readonly metered: number;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelFrom: string | null;
+  readonly effortFrom: string | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -952,6 +1002,11 @@ function fromSessionRow(row: SessionRow): SessionVal {
     remoteControl: row.remoteControlUrl !== null,
     remoteControlUrl: null,
     link: row.remoteControlUrl,
+    model: row.model,
+    effort: row.effort,
+    // The table's CHECK keeps these to RunsOnFrom.
+    modelFrom: row.modelFrom as RunsOnFrom | null,
+    effortFrom: row.effortFrom as RunsOnFrom | null,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -1003,6 +1058,10 @@ function viewOfSession(session: SessionVal): SessionView {
     waitsUntil: session.waitsUntil,
     remoteControl: session.remoteControl,
     remoteControlUrl: session.remoteControlUrl,
+    model: session.model,
+    effort: session.effort,
+    modelFrom: session.modelFrom,
+    effortFrom: session.effortFrom,
     failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
@@ -1040,6 +1099,10 @@ type SessionStateRow = {
   readonly prunedBefore: number | null;
   readonly listedGeneration: number;
   readonly listedDirty: number;
+  /** What its home was last told stopped it, as JSON. */
+  readonly stopped: string | null;
+  /** Since when a spent budget keeps it from waking for what waits for it. */
+  readonly heldAt: number | null;
 };
 
 /** A compact state's columns, as SessionState and SessionListed keep them. */
@@ -1150,6 +1213,7 @@ export type {
   SessionStarted as Started,
   SessionPending as Pending,
   SessionGoalBody as GoalBody,
+  SessionModelBody as ModelBody,
   SessionRoleBody as RoleBody,
   SessionLine as Line,
   SessionUndoBody as UndoBody,
@@ -1161,14 +1225,15 @@ export type {
   SessionDoing as Doing,
   SessionToken as Token,
   SessionEnds as Ends,
+  SessionStartOf as StartOf,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
+  SessionCovered as Covered,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
-  SessionOwnerListed as OwnerListed,
+  SessionListedStop as ListedStop,
   SessionJobAgent as JobAgent,
-  SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
@@ -1186,13 +1251,17 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
-  TranscriptWholeLink,
   TranscriptWholeState,
 };
 
-export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
+export type {
+  SessionRest as Rest,
+  SessionFailed as Failed,
+  SessionFailedWhy as FailedWhy,
+};
 export { MAX_FAILED_DETAIL, failedOf, refusalOf, waitsOnBudget, wordsOf };
 export {
+  MAX_REST_ON,
   NO_SESSION,
   compactOfRow,
   fromSessionRow as fromRow,

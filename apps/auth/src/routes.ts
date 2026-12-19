@@ -521,13 +521,21 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     summary: "A creator drops a child (a saga's step).",
   },
   {
+    aspect: "page",
+    method: "GET",
+    path: "/page",
+    accepts: [principal],
+    subrequests: 15,
+    summary:
+      "What an agent's page reads here, in one answer (?sessions=&ledger=&tokens=1): its profile, its place in its tree, its grant, its goal, its newest sessions, its budget with the newest of its ledger, and its tokens when asked. Each part is what its own route answers, judged as that route judges it, as {value} or {refused: 403|404} by itself. Who the caller is to the agent is asked once for all of them: the organization's Tenant (1), a deputy's grant (1) or whether they administer the site (1); whether who made it left the organization (1); and what it used from budgets it doesn't hold itself, by session and in all (12 at most). 404 for an account that isn't an agent.",
+  },
+  {
     aspect: "agents",
     method: "GET",
     path: "/tree",
     accepts: [
       principal,
       service(FRONTS, "tree"),
-      service(["auth"], "inbox/wake"),
       // A mod's start: whether the agent that picked the one it starts is below it.
       service(["auth"], "mod-start"),
     ],
@@ -580,10 +588,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "POST",
     path: "/agents/placeholders",
-    accepts: [principal, service(FRONTS, "agents")],
+    accepts: [principal, service(FRONTS, "agents"), service(["api"], "admin")],
     subrequests: 7,
     summary:
-      "At an organization, {name, createdAt}: a placeholder agent for an identity from before githost (an import's author), made already retired, with the empty grant and no credential, session or budget; every path that revives or empowers an agent refuses it. By an owner (its Tenant, 1) on a full credential or a token that manages its agents, or one of its agents with agents: write whose person is an owner (its Tenant, 1; its grant, 1). A reserved name is 422; a real agent's name, live or retired, 409 naming it; a placeholder there already 200. Then a name no team has (1), takeIdBlock (≤1), its POST / (1), and the directory's index and its retirement there (2): 201.",
+      "At an organization, {name, createdAt}: a placeholder agent for an identity from before githost (an import's author), made already retired, with the empty grant and no credential, session or budget; every path that revives or empowers an agent refuses it. By an owner (its Tenant, 1) on a full credential or a token that manages its agents, or one of its agents with agents: write whose person is an owner (its Tenant, 1; its grant, 1), or a site administrator's restore (api asked auth first), for a retired agent a backup's history names. A reserved name is 422; a real agent's name, live or retired, 409 naming it; a placeholder there already 200. Then a name no team has (1), takeIdBlock (≤1), its POST / (1), and the directory's index and its retirement there (2): 201.",
   },
   {
     aspect: "agents",
@@ -601,7 +609,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers (1) marks the agents whose chain starts from someone who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents, by name or as a tree (?tree=1), to the owner and an organization's members (whichMembers, 1). Each one's run, spend, stop and readiness, and whether its chain starts from someone who left the org, are its home Tenant's listing row (GET /agents/listing/rows, 1 for the page). ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
@@ -700,6 +708,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "{write, name?}: may the caller read or change this account's Codespaces secrets: the person itself or an org owner, on a full credential (whichMembers, 1); CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator (their Account, 1), the second only at a person's account. {token, by}: auth's `codespaces` claim for this account, for its keys object.",
   },
   {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/start-secrets",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "What the container's start gets codespace secrets by, for api on the engine's claim for that container alone: the agent, its owner, and at the agent (GET /session/start-of, 1) the person it answers to, its goal's repository and Remote Control. 404 unless it's this account's own live agent with a container runner, live and not stopped.",
+  },
+  {
     aspect: "claude",
     method: "PUT",
     path: "/claude-key",
@@ -747,38 +764,20 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "claude",
     method: "POST",
-    path: "/claude-login",
+    path: "/claude-login/standing",
     accepts: [service(["engine"], "container")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
-  },
-  {
-    aspect: "claude",
-    method: "PUT",
-    path: "/claude-login",
-    accepts: [service(["engine"], "container")],
-    subrequests: 1,
-    summary:
-      "A refreshed pair from the container start holding `generation`'s lease ({seed, boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
-  },
-  {
-    aspect: "claude",
-    method: "POST",
-    path: "/claude-login/lease",
-    accepts: [service(["engine"], "container")],
-    subrequests: 1,
-    summary:
-      "The container start holding `generation`'s lease, still there ({seed, boot, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+      "May the agent the engine's claim names hold its person's Remote Control login now ({carry, boot}): its own account's, live, a container runner, not stopped or retired, and its Remote Control turned on by the person it answers to (GET /session/ends, 1). {may: true, agentId, personId, old, carry} or {may: false, agent: {agentId, personId} | null}. With `carry` and this account's old store holding a login: that login, sealed under the Claude ring, its generation, and its lease when the caller's start holds it, only while its person is a site administrator (isSiteAdminId, 1).",
   },
   {
     aspect: "claude",
     method: "DELETE",
-    path: "/claude-login/lease",
+    path: "/claude-login/old",
     accepts: [service(["engine"], "container")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The container start in the body ({boot}) of the agent the engine's claim names lets go of the sign-in's lease, if it holds it; 204 either way.",
+      "The old store's login, once carried into its person's codespace secret, is forgotten: for the container agent that may hold it (GET /session/ends, 1); 403 otherwise. 204.",
   },
   {
     aspect: "runner",
@@ -835,6 +834,69 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "Lift the agent's suspension, starting no session: whoever suspended it, or someone level with them or above (403 stopped), as StopOps.requireMayLift judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
+    aspect: "goal",
+    method: "GET",
+    path: "/goal",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "Its goal, the last call on one, and whether the caller may call it now (whoever may read its sessions, 2). `goal` is null when it has none: never set, cleared or called done.",
+  },
+  {
+    aspect: "goal",
+    method: "PUT",
+    path: "/goal",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "{goal: {sentence, body?, issue?} | null}: set its goal anew or clear it, with a session or without one (mayRun, 2). A live session's goal follows: the agent hears it from its queue (session/line), and an asleep session gets RunnerQueue's wake (1).",
+  },
+  {
+    aspect: "goal",
+    method: "GET",
+    path: "/goal/history",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "Who set, claimed and called its goals, newest first, ?before=&limit= (whoever may read its sessions, 2).",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/claim",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{evidence?, version?}: the agent itself says its goal is done. Whoever set it hears so from the agent's queue (goal/message). 409 with no goal, or when it has changed since `version`.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/turn",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{nudged?: {usedTool}}: the agent itself, as a turn of its ended: its goal as it stands, or null with none. A nudge is counted on its live session, and a goal it was idle on is worked on again.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/rest",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{version, as: waiting | idle | stalled, on?, personOnly?, wakeAt?}: the agent itself, resting with its goal unmet. Kept on its live session; at wakeAt an asleep one is woken from the agent's queue (session/rested). Idle or stalled, whoever set the goal hears so once (goal/message). 204, also for a goal changed since.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/calls",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "{verdict: done | not_yet, reason, version?}: whoever set the goal, or someone above them, calls it (mayRun, 2; 403 for anyone under). Done, the agent has no goal; not yet, it keeps it, and an asleep session gets RunnerQueue's wake (1). Over a call that stands it overrules it. 201.",
+  },
+  {
     aspect: "session",
     method: "PUT",
     path: "/session/goal",
@@ -846,11 +908,56 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "PUT",
+    path: "/session/model",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "Choose the model and effort its next session starts on, in its harness's own words, for whoever may start it (StopOps.standingOf, an administrator's check included, 2); null chooses none, so its role's file, else its maker, else githost's default decides. Starts and wakes nothing: a live session goes on with what it has.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/runs-on",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary:
+      "What the agent runs on, for an agent it made whose start chose no model or effort (session/prepare); null where githost doesn't know.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
     summary:
       "Set or clear its role (mayRun, an administrator's check 1). Set, whether the caller may have its guide is asked of its program (2), and it answers 202 `pending: [\"guide\"]`: the agent's queue reads the guide as they may (session/prepare), then says it to the agent (session/line) and wakes an asleep session. Cleared, it's done here, 200, and an asleep session gets RunnerQueue's wake (1).",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A person in the agent's machine (program#394): whoever may steer it (mayRun, an administrator's check 1), a person only, and only the login's person where it runs on a Claude login; its running session's runner's queue carries it to the container (1). A shell is a WebSocket passed through as it comes.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/machine/wake",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 3,
+    summary:
+      "Wake an asleep agent's machine for a visit, not the agent (program#394): by GET /machine's rule (an administrator's check never: chain membership 1), its runner's queue gets an `open` job (1), which boots its container and serves githostd's door without starting a session. 202.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A file put into the agent's machine, by the same rule: its body streamed through its runner's queue (1).",
   },
   {
     aspect: "session",
@@ -883,9 +990,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/reach",
     accepts: [service(FRONTS, "reach")],
-    subrequests: 6,
+    subrequests: 8,
     summary:
-      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, and manage (the viewer is its person or in its chain). The front judges the repository. 404 retired, revoked or no viewer.",
+      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, manage (the viewer is its person or in its chain), and sees (they may read its sessions, as GET /session/list judges it: 2). The budgets above it are 6. The front judges the repository. 404 retired, revoked or no viewer.",
   },
   {
     aspect: "session",
@@ -912,6 +1019,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "The live session's token, for the runner that holds it.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/start-of",
+    accepts: [service(["auth"], "start-secrets")],
+    subrequests: 0,
+    summary:
+      "For its owner's POST /runner/start-secrets alone: the person the agent answers to, its open session's goal repository and Remote Control (Session.StartOf). 404 when revoked, retired, stopped or with no session open.",
   },
   {
     aspect: "session",
@@ -969,7 +1085,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
     summary:
-      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain and owner it must ask for first (GET /tree there), and asks again with them. A message wakes it from an author under its root or an agent of its owner.",
+      "The wake consumer asks whether the agent wakes for what waits, whoever caused it, and where its session runs: an asleep session does, unless its budget is spent or it's asleep on its owner's Claude limit.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/covered",
+    accepts: [service(["auth"], "inbox/wake")],
+    subrequests: 6,
+    summary:
+      "The wake consumer asks whether a budget with something left covers the agent, so people and agents outside may start its turns.",
   },
   {
     aspect: "session",
@@ -981,12 +1106,67 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "POST",
+    path: "/session/retell",
+    accepts: [service(["auth"], "retell")],
+    subrequests: 0,
+    summary:
+      "At an agent: its owner's Account asks it, once (agents/retell), to tell its home Tenant its run, its spend and any stop as they stand, which it otherwise sends only as they change. Recorded on its stream and delivered on its queue. 204; 403 for anyone but its owner.",
+  },
+  {
+    aspect: "session",
     method: "PUT",
     path: "/session/listed",
     accepts: [service(["auth"], "session")],
     subrequests: 0,
     summary:
       "At the owner: an agent's compact state, its reported usage and its budget, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/machine",
+    accepts: [principal, service(FRONTS, "session")],
+    // The owner's POST /machines/ask (1).
+    subrequests: 1,
+    summary:
+      "The agent itself, from githost's plugin, as a Claude Code session starts on a person's own machine with no runner: its run, started by its person on that machine, idempotent on `nativeId` (a resumed conversation is the same run, woken if asleep); another conversation ends the one before, renewed. 409 busy while a runner's session is live. Answers whether its transcript may go up (`transcripts`: the owner's answer for the machine, asked each time, 1). 23 W at an agent's first start (measured, its queued messages included), none for a repeat that moves nothing.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/machine/end",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "The agent itself, as its session on a machine ends (`ended`) or its plugin goes away without an end (`away`: asleep, resumable). ≤4 W.",
+  },
+  {
+    aspect: "machine",
+    method: "POST",
+    path: "/machines/ask",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 0,
+    summary:
+      "At a person's object, from one of their agents' (auth `machine`): that agent connected from a machine. Its answer for the machine's transcripts; the first time, kept as unasked, which makes it ready for them (1 W). An organization's object answers unasked: no one person to ask.",
+  },
+  {
+    aspect: "machine",
+    method: "GET",
+    path: "/machines",
+    accepts: [principal, service(FRONTS, "machines")],
+    subrequests: 0,
+    summary:
+      "The person's machines that their agents connected from through githost's plugin, those waiting for their answer first: the person themselves only (404 to anyone else).",
+  },
+  {
+    aspect: "machine",
+    method: "PUT",
+    path: "/machines/:id",
+    accepts: [principal, service(FRONTS, "machines")],
+    subrequests: 0,
+    summary:
+      "{answer: githost|machine}: the person's answer for a machine's transcripts, which later agents on it follow (1 W when it changed). The person themselves only (404 to anyone else).",
   },
   {
     aspect: "usage",
@@ -1031,50 +1211,40 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/transcripts/:session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 2,
     summary:
-      "A page of a session's transcript (R2): the agent itself, its person owner, its chain (still a member, 1), or a site administrator (its own Account says so, 1).",
+      "A page of a session's transcript (R2): the agent itself, its person owner, or its chain (still a member, 1), and no one else, a site administrator included; anyone else is answered 404 as for no such session.",
   },
   {
     aspect: "transcript",
     method: "GET",
     path: "/transcripts/:session/whole",
-    accepts: [
-      principal,
-      service(FRONTS, "session"),
-      service(["api"], "transcript-link"),
-    ],
-    subrequests: 3,
-    summary:
-      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1 or 2), or to the holder of a download link's `key` (none); 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
-  },
-  {
-    aspect: "transcript",
-    method: "POST",
-    path: "/transcripts/:session/whole/link",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
-      "A download link's key for a session's whole transcript, open WHOLE_LINK_MS, to whoever may read its pages (1 or 2); its assembly asked for too. 201.",
+      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1), checked as they ask: there's no link or key that opens it to anyone else; 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
   },
   {
     aspect: "transcript",
     method: "PUT",
     path: "/transcripts/:session",
-    accepts: [runner],
-    subrequests: 0,
-    summary: "Check where a transcript part starts: the session's runner only.",
+    accepts: [runner, principal, service(FRONTS, "session")],
+    // A machine's session: its person's answer.
+    subrequests: 1,
+    summary:
+      "Check where a transcript part starts: the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`).",
   },
   {
     aspect: "transcript",
     method: "POST",
     path: "/transcripts/:session",
-    accepts: [runner],
+    accepts: [runner, principal, service(FRONTS, "session")],
     // The put, then for githost credentials found in it (transcript-leaks.ts): the agent's grant
     // delivered once (1) when one of its own ended, and MAX_REVOKE_NOW other accounts' ends (4).
-    subrequests: 6,
+    // A machine's session: its person's answer first (1).
+    subrequests: 7,
     summary:
-      "Append a transcript part (R2 put): the session's runner only. githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
+      "Append a transcript part (R2 put): the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`, nothing put). githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
   },
   {
     aspect: "budget",

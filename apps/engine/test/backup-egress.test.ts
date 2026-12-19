@@ -2,11 +2,20 @@
 // Container's calls to githost.internal become (githost's API under a seal, or the bucket's binding), and
 // what it's started with, or why it isn't.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import type { BackupReportBody } from "@githost/lib/backup-run";
+import {
+  CONTENT_DIGEST,
+  contentDigest,
+  sha256OfDigest,
+} from "@githost/lib/content-digest";
 import { PART_BYTES, backupEgress } from "../src/backup-egress.ts";
 import { memoryBucket } from "./backup-bucket.ts";
 import { backupStart, notDue } from "../src/backup-start.ts";
+
+const sha256 = (b: string | Uint8Array): string =>
+  createHash("sha256").update(b).digest("hex");
 
 const GATEWAY = "https://githost.example";
 
@@ -207,6 +216,7 @@ void describe("backupEgress's bucket", () => {
                     ? Buffer.byteLength(body)
                     : body.length,
                 ),
+                [CONTENT_DIGEST]: contentDigest(sha256(body)),
               },
             }
           : {}),
@@ -214,7 +224,7 @@ void describe("backupEgress's bucket", () => {
       h.to,
     );
 
-  void it("puts, heads and gets an object under the instance's host, never calling githost, and a write is heard", async () => {
+  void it("puts, heads and gets an object under the instance's host, never calling githost, and a write or a read is heard", async () => {
     const h = harness();
     const put = await call(h, "PUT", "githost.example/index.json", "{}");
     assert.equal(put.status, 200);
@@ -222,8 +232,18 @@ void describe("backupEgress's bucket", () => {
     const head = await call(h, "HEAD", "githost.example/index.json");
     // The size in its own header, not content-length, which workerd decides from a null body.
     assert.equal(head.headers.get("x-object-size"), "2");
+    // And the sha256 R2 kept of it, with no read of its bytes.
+    assert.equal(
+      sha256OfDigest(head.headers.get(CONTENT_DIGEST)),
+      sha256("{}"),
+    );
+    assert.ok(!h.bucket.seen.some((s) => s.startsWith("digest ")));
+    // A HEAD keeps nothing alive (its three subrequests are its all).
+    assert.equal(h.heard(), 1);
     const got = await call(h, "GET", "githost.example/index.json");
     assert.equal(await got.text(), "{}");
+    // A read does: the read-back is nothing but reads, for longer than IDLE_MS.
+    assert.equal(h.heard(), 2);
     assert.equal(
       (await call(h, "HEAD", "githost.example/none.json")).status,
       404,
@@ -232,12 +252,108 @@ void describe("backupEgress's bucket", () => {
       (await call(h, "GET", "githost.example/none.json")).status,
       404,
     );
-    // Reads keep nothing alive: only a write says the backup is working.
-    assert.equal(h.heard(), 1);
+    // A read that found nothing says nothing.
+    assert.equal(h.heard(), 2);
     assert.equal(h.sent.length, 0);
     // An encoded key is the key it names.
     await call(h, "PUT", "githost.example/packs/a%20b.pack", "x");
     assert.ok(h.bucket.objects.has("githost.example/packs/a b.pack"));
+  });
+
+  void it("stores nothing that doesn't match the sha256 sent with it: a write without one is 400, one that arrived changed 502", async () => {
+    const h = harness();
+    const key = "githost.example/packs/w/o/r/p.pack";
+    const bare = await backupEgress(
+      new Request(B + key, {
+        method: "PUT",
+        body: "abc",
+        headers: { "content-length": "3" },
+      }),
+      h.to,
+    );
+    assert.equal(bare.status, 400);
+    // A hop that changes it on the way: R2 refuses it, and it's sent again.
+    h.bucket.changeNext(1);
+    const changed = await call(h, "PUT", key, "abc");
+    assert.equal(changed.status, 502);
+    assert.ok(!h.bucket.objects.has(key));
+    assert.equal((await call(h, "PUT", key, "abc")).status, 200);
+    // A part that arrived changed is 502, and sent again under its number, which replaces it.
+    const begun = await call(h, "POST", key + "2?uploads");
+    const { uploadId } = (await begun.json()) as { uploadId: string };
+    const part = `${key}2?uploadId=${uploadId}&partNumber=1`;
+    h.bucket.changeNext(1);
+    assert.equal((await call(h, "PUT", part, "xyz")).status, 502);
+    assert.equal((await call(h, "PUT", part, "xyz")).status, 200);
+  });
+
+  void it("answers a marker's sha256 as it is, whatever was asked, and reads back an object whose marker isn't 64 hex", async () => {
+    const h = harness();
+    const key = "githost.example/packs/w/o/r/m.pack";
+    const bytes = Buffer.from("the pack");
+    // Stored in parts: no checksum kept.
+    h.bucket.objects.set(key, bytes);
+    // A marker that names something else is answered as it is: the Container sees a mismatch.
+    h.bucket.objects.set(key + ".sha256", Buffer.from("ab".repeat(32)));
+    const other = await call(h, "HEAD", key);
+    assert.equal(
+      sha256OfDigest(other.headers.get(CONTENT_DIGEST)),
+      "ab".repeat(32),
+    );
+    assert.equal(other.headers.get("x-object-proved"), "marker");
+    // One that doesn't parse vouches for nothing: the object is read back.
+    h.bucket.objects.set(key + ".sha256", Buffer.from("not a sum"));
+    const read = await call(h, "HEAD", key);
+    assert.equal(
+      sha256OfDigest(read.headers.get(CONTENT_DIGEST)),
+      sha256(bytes),
+    );
+    assert.equal(read.headers.get("x-object-proved"), "read");
+  });
+
+  void it("reads a range of an object: 206 with where it lies, one bucket call, the range at most PART_BYTES", async () => {
+    const h = harness();
+    await call(h, "PUT", "githost.example/packs/p.pack", "0123456789");
+    const ranged = (range: string) =>
+      backupEgress(
+        new Request(B + "githost.example/packs/p.pack", {
+          headers: { range },
+        }),
+        h.to,
+      );
+    const mid = await ranged("bytes=2-5");
+    assert.equal(mid.status, 206);
+    assert.equal(mid.headers.get("content-range"), "bytes 2-5/10");
+    assert.equal(mid.headers.get("content-length"), "4");
+    assert.equal(mid.headers.get("x-object-size"), "10");
+    assert.equal(await mid.text(), "2345");
+    assert.ok(h.bucket.seen.includes("get githost.example/packs/p.pack 2+4"));
+    // Past the end: what there is, as R2 gives it; wholly past it, none, and 416.
+    const tail = await ranged("bytes=8-20");
+    assert.equal(tail.headers.get("content-range"), "bytes 8-9/10");
+    assert.equal(await tail.text(), "89");
+    const past = await ranged("bytes=10-12");
+    assert.equal(past.status, 416);
+    assert.equal(past.headers.get("content-range"), "bytes */10");
+    // Anything but one closed range of at most PART_BYTES is refused before the bucket is asked.
+    const before = h.bucket.seen.length;
+    for (const range of [
+      "bytes=2-",
+      "bytes=-3",
+      "bytes=5-2",
+      "bytes=0-1,3-4",
+      "items=0-1",
+      "bytes= 0-1",
+      "bytes=0x0-1",
+      `bytes=0-${String(PART_BYTES)}`,
+      "bytes=0-9999999999999999",
+    ])
+      assert.equal((await ranged(range)).status, 416, range);
+    assert.equal(h.bucket.seen.length, before);
+    // A whole read says its size too.
+    const whole = await call(h, "GET", "githost.example/packs/p.pack");
+    assert.equal(whole.headers.get("x-object-size"), "10");
+    assert.equal(await whole.text(), "0123456789");
   });
 
   void it("streams a body to the bucket as it came, at its stated length", async () => {
@@ -245,7 +361,10 @@ void describe("backupEgress's bucket", () => {
     const req = new Request(B + "githost.example/backups/1/a", {
       method: "PUT",
       body: "abc",
-      headers: { "content-length": "3" },
+      headers: {
+        "content-length": "3",
+        [CONTENT_DIGEST]: contentDigest(sha256("abc")),
+      },
     });
     const stream = req.body;
     await backupEgress(req, h.to);
@@ -284,6 +403,22 @@ void describe("backupEgress's bucket", () => {
     assert.deepEqual(
       [...(h.bucket.objects.get(key) ?? [])],
       [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3],
+    );
+    // R2 keeps no sha256 of a write in parts: with no marker, a HEAD reads it back and hashes it.
+    const whole = sha256(Buffer.from([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3]));
+    const head = await call(h, "HEAD", key);
+    assert.equal(sha256OfDigest(head.headers.get(CONTENT_DIGEST)), whole);
+    assert.equal(head.headers.get("x-object-proved"), "read");
+    assert.ok(h.bucket.seen.includes(`digest ${key}`));
+    // Once its marker is written, a HEAD answers it, and reads the object no more.
+    assert.equal((await call(h, "PUT", key + ".sha256", whole)).status, 200);
+    const reads = h.bucket.seen.filter((x) => x === `digest ${key}`).length;
+    const marked = await call(h, "HEAD", key);
+    assert.equal(sha256OfDigest(marked.headers.get(CONTENT_DIGEST)), whole);
+    assert.equal(marked.headers.get("x-object-proved"), "marker");
+    assert.equal(
+      h.bucket.seen.filter((x) => x === `digest ${key}`).length,
+      reads,
     );
     const big = await backupEgress(
       new Request(`${B}${key}2`, {
@@ -353,6 +488,7 @@ void describe("backupEgress's report", () => {
     failed: [{ what: "acme/big", error: "x".repeat(5000) }],
     uploaded: "backups/20261217T031700Z-0123456789ab",
     stopped: null,
+    readback: { verified: 1, repositories: 1, problems: [] },
   };
   const post = (body: string, headers: Record<string, string> = {}) =>
     new Request("http://githost.internal/report", {
@@ -388,6 +524,7 @@ void describe("backupEgress's report", () => {
       post(JSON.stringify({ ...REPORT, done: [""] })),
       post(JSON.stringify({ ...REPORT, failed: [{ what: "a" }] })),
       post(JSON.stringify({ ...REPORT, accounts: -1 })),
+      post(JSON.stringify({ ...REPORT, readback: { verified: 1 } })),
     ];
     for (const r of bad)
       assert.equal((await backupEgress(r, h.to)).status, 400);
@@ -487,7 +624,7 @@ void describe("notDue", () => {
   const H = 3_600_000;
   const now = 1_000 * H;
   const S = "0123456789ab";
-  void it("is due at once after a failure on another commit, a deploy being how it's fixed; a success holds a day whatever the commit", () => {
+  void it("is due at once after a failure on another commit, a deploy being how it's fixed; a success holds 6 h whatever the commit", () => {
     assert.equal(
       notDue(
         { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa", ended: { ok: false } },
@@ -514,36 +651,46 @@ void describe("notDue", () => {
     );
   });
 
-  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
+  void it("is due at once with none, at the sixth hourly tick after a success, and 2 h after a failure or an unseen end", () => {
     assert.equal(notDue(null, now, S), null);
+    // A run starts a few seconds past its tick: the sixth tick after is still due, the fifth isn't.
+    const started = now - 6 * H + 3_000;
     assert.equal(
-      notDue({ startedAt: now - 23 * H, sha: S, ended: { ok: true } }, now, S),
+      notDue({ startedAt: started, sha: S, ended: { ok: true } }, now, S),
+      null,
+    );
+    assert.match(
+      notDue({ startedAt: started, sha: S, ended: { ok: true } }, now - H, S) ??
+        "",
+      /succeeded less than 6 hours ago/,
+    );
+    assert.equal(
+      notDue({ startedAt: now - 2 * H, sha: S, ended: { ok: false } }, now, S),
       null,
     );
     assert.match(
       notDue(
-        { startedAt: now - 22 * H, sha: S, ended: { ok: true } },
-        now,
-        S,
-      ) ?? "",
-      /succeeded/,
-    );
-    assert.equal(
-      notDue({ startedAt: now - 3 * H, sha: S, ended: { ok: false } }, now, S),
-      null,
-    );
-    assert.match(
-      notDue(
-        { startedAt: now - 2 * H, sha: S, ended: { ok: false } },
+        { startedAt: now - 1 * H, sha: S, ended: { ok: false } },
         now,
         S,
       ) ?? "",
       /failed/,
     );
     assert.match(
-      notDue({ startedAt: now - 2 * H, sha: S }, now, S) ?? "",
+      notDue({ startedAt: now - 1 * H, sha: S }, now, S) ?? "",
       /unseen/,
     );
-    assert.equal(notDue({ startedAt: now - 3 * H, sha: S }, now, S), null);
+    assert.equal(notDue({ startedAt: now - 2 * H, sha: S }, now, S), null);
+  });
+
+  void it("is due at once after a start whose Container never came up", () => {
+    assert.equal(
+      notDue(
+        { startedAt: now, sha: S, ended: { ok: false, unstarted: {} } },
+        now,
+        S,
+      ),
+      null,
+    );
   });
 });

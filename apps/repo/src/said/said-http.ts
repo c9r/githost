@@ -26,7 +26,6 @@ function parseDef(body: unknown): Said.Def {
       issue["path"] === undefined
         ? { number: Parse.id(issue["number"], "issue.number") }
         : { path: Parse.str(issue["path"], "issue.path") },
-    assuming: Parse.strs(b["assuming"], "assuming"),
   };
 }
 
@@ -87,7 +86,7 @@ async function routeSaid(
     case "POST": {
       const def = parseDef(await readBody(request));
       return json(
-        SaidOps.keep(access, await can(access, "issues:write"), def),
+        await SaidOps.keep(access, await can(access, "issues:write"), def),
         201,
       );
     }
@@ -99,12 +98,11 @@ async function routeSaid(
         if (paths.length > 0) await allows(access, "contents:read");
         return json({ issues: SaidOps.issues(access, numbers, paths) });
       }
-      await allows(access, "issues:read");
       if (params["statusId"] !== undefined)
-        return json(SaidOps.get(access, refOf(params)));
+        return json(await SaidOps.get(access, refOf(params)));
       const before = url.searchParams.get("before");
       return json(
-        SaidSql.list(access.context.sql, {
+        await SaidOps.list(access, {
           of: parseOf(url),
           before: before === null ? null : Parse.id(Number(before), "before"),
           limit: Math.min(Parse.queryLimit(url, DEFAULT_LIMIT), Said.MAX_PAGE),

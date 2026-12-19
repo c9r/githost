@@ -97,6 +97,23 @@ export async function run(t: Helpers) {
     R,
     until,
   } = t;
+  /**
+   * Checks of what went with the decisions (back-word's removal, a9dd7a90b7, 2026-12-16), said and
+   * not run until step 9 of the rebuild puts delegation on review requests. Owner: platform-head.
+   * Run, they fail: they'd judge every landing against noise until then. `parked` keeps them whole
+   * for whoever brings them back.
+   */
+  const parked: (() => Promise<void>)[] = [];
+  const untilStep9 = (
+    name: string,
+    check: () => Promise<void>,
+  ): Promise<void> => {
+    parked.push(check);
+    console.log(
+      `SKIP ${name}: decisions were removed (a9dd7a90b7); delegation returns on review requests in step 9 of the rebuild (platform-head)`,
+    );
+    return Promise.resolve();
+  };
   const lee = await mk("dl-lee", "user"); // writer, a person
   const kim = await mk("dl-kim", "user"); // writer, a person
   const bot1 = await mk("dl-bot1"); // writer, the PRs' author
@@ -224,7 +241,7 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
+  await untilStep9(
     'delegation: the documented spellings: to "@asker" hands it back, and a merge decision\'s ref is refs/heads/main',
     async () => {
       // bot2 asks about bot1's pull: the asker isn't the author, so handing it back is allowed.
@@ -352,7 +369,7 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
+  await untilStep9(
     "delegation: no role is raised: a reader delegate can't approve a merge; a writer delegate's approval counts and turns on auto-merge as them",
     async () => {
       const pr = await branch(bot1, "main");
@@ -492,7 +509,7 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
+  await untilStep9(
     "delegation: the delegate is notified with reason 'delegated'; the timeline shows the delegation",
     async () => {
       const pr = await branch(bot1, "main");
@@ -569,7 +586,7 @@ export async function run(t: Helpers) {
       `${holder.name}'s review decision`,
     );
 
-  await check(
+  await untilStep9(
     "delegation: a review request is a decision; delegating it requests the delegate instead; their approval is a review delegated_by the requester's pick",
     async () => {
       const pr = await branch(bot1, "main");
@@ -804,7 +821,7 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
+  await untilStep9(
     "delegation: an approved merge decision is for its head: a push turns auto-merge off and reopens the decision; nothing merges",
     async () => {
       // main is protected (1 review): the approved merge waits on the gate, so the push lands first.
@@ -861,7 +878,7 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
+  await untilStep9(
     "delegation: closing a pull request withdraws its open decisions (taken_back); the delegate's list is empty",
     async () => {
       const pr = await branch(bot1, "main");
@@ -922,7 +939,7 @@ export async function run(t: Helpers) {
   );
 
   // ---- lead's decisions before landing step 2 ----
-  await check(
+  await untilStep9(
     "delegation: the gate cites the chain of a delegated approval, and the owner who gave it merges",
     async () => {
       await ok(

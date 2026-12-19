@@ -92,6 +92,37 @@ void describe("ContainerDomain", () => {
     }
   });
 
+  void it("carries a machine call only under repo's seal for its own agent, and only while it runs", async () => {
+    const ns = await mf.getDurableObjectNamespace(
+      "ContainerDomain",
+      "githost-engine",
+    );
+    const call = async (
+      bearer: string | null,
+      path = "machine/ls?path=",
+      method = "GET",
+      runnerId = "runner-m",
+    ): Promise<number> => {
+      const res = await ns
+        .getByName(runnerId)
+        .fetch("https://container/" + path, {
+          method,
+          headers: bearer === null ? {} : { authorization: "Bearer " + bearer },
+        });
+      await res.text();
+      return res.status;
+    };
+    const good = await seal("repo", "container.machine", 7);
+    assert.equal(await call(null), 401);
+    assert.equal(await call(await seal("api", "container.machine", 7)), 403);
+    assert.equal(await call(await seal("repo", "container.boot", 7)), 403);
+    // No agent has been booted here: nobody's machine to open.
+    assert.equal(await call(good), 403);
+    assert.equal(await call(good, "machine/rm?path=x"), 404);
+    assert.equal(await call(good, "machine/ls", "PUT"), 405);
+    // Running ones are machine-door.test.ts's: Miniflare binds no Container.
+  });
+
   void it("says when this githost runs no containers", async () => {
     const r = await boot(BODY, await seal("repo", "container.boot", 7));
     assert.equal(r.status, 501);
@@ -162,6 +193,7 @@ void describe("ContainerDomain", () => {
         GITHOST_LOGIN_DOOR: "http://login.internal",
         GITHOST_CLAUDE: "key",
         GITHOSTD_TOKEN: "added-outside",
+        GITHOST_SIZE: "standard-1",
       },
     );
   });

@@ -1,6 +1,13 @@
 /* The app shell: global header, navigation drawer, menus, repository header, page frame,
    breadcrumbs, page header, footer. */
 
+/* A public page's ways in and the way back to Home: the docs' header island shows the second
+   to someone signed in (components/docs/DocsHeader.astro). */
+.when-signed-in,
+.btn.when-signed-in {
+  display: none;
+}
+
 /* ---- Global header */
 .app-header {
   background: var(--bg-chrome);
@@ -81,7 +88,7 @@
     display: block;
   }
 }
-/* Phones, signed in: no brand in the bar (the owner, via lead). The bar is the menu, the section's
+/* Phones, signed in: no brand in the bar, which has room for little else. The bar is the menu, the section's
    name, then the controls; home and the brand are the drawer's first item. Signed out there is no
    drawer, so the brand stays. No rule between the menu and the name. */
 .app-header-inner > .section-title {
@@ -405,7 +412,8 @@ summary.avatar-btn {
   background: var(--bg-selected);
 }
 /* A primary button stays primary while its panel is open: shown pressed, never grayed as if disabled. */
-.popover:has(> .pop-panel:is(:popover-open, :not([popover]))) > .pop-btn:is(.btn-primary, .primary) {
+.popover:has(> .pop-panel:is(:popover-open, :not([popover])))
+  > .pop-btn:is(.btn-primary, .primary) {
   background: var(--bg-primary-active);
 }
 /* The sheet every floating panel is: an overlay with its border, radius and shadow. Its padding
@@ -445,7 +453,11 @@ summary.avatar-btn {
   overflow-y: auto;
   overscroll-behavior: contain;
   position-anchor: auto;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --pop-fit;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --pop-fit;
 }
 @position-try --pop-fit {
   max-block-size: calc(100% - var(--space-2));
@@ -667,6 +679,19 @@ html:has(.drawer[open]) {
     display: block;
   }
 }
+/* The drawer's widths (a tablet, a narrow window): the sections are in the drawer, so the field
+   takes the room they left, and a repository's chip leaves the words readable. */
+@media (min-width: 48rem) and (max-width: 63.24rem) {
+  .app-header-inner > .app-header-tools {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .search {
+    width: auto;
+    flex: 0 1 24rem;
+    min-width: 15rem;
+  }
+}
 @media (max-width: 47.99rem) {
   .search {
     display: none;
@@ -713,8 +738,8 @@ html:has(.drawer[open]) {
   margin: 0 0 var(--space-3);
   color: var(--fg-attention);
 }
-/* Rows of text beside labels and counts sit on one baseline (the owner's rule, checked by
-   tests/ui/rule.ts); controls center on the row. */
+/* Rows of text beside labels and counts sit on one baseline, so the row reads as one line
+   (checked by tests/ui/rule.ts); controls center on the row. */
 .repo-title-row > .repo-actions {
   align-self: center;
 }
@@ -803,6 +828,9 @@ main {
 main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
+}
+.page > .archived-banner {
+  margin-bottom: var(--space-4);
 }
 /* The Code tab's views (Files, Branches, Tags…) are tabs too: they move between pages. A second,
    quieter strip under the repository's tabs, flush on its own divider: shorter tabs in muted words,
@@ -931,3 +959,14 @@ main:focus {
     color: inherit;
   }
 }
+
+/* On a phone the Code views are a menu (Layout's .code-pick), and the repository's tabs drop their
+   icons and close up, so Overview to Actions read in one strip with little or nothing to scroll. */
+.page > .code-pick { display: none; }
+@media (max-width: 47.99rem) {
+  .page > .code-nav { display: none; }
+  .page > .code-pick { display: inline-block; margin-bottom: var(--space-4); }
+  .repo-tabs .underline-nav a > :where(svg) { display: none; }
+  .repo-tabs .underline-nav ul { gap: 0; }
+}
+.code-pick .menu-list a[aria-current="page"] { font-weight: var(--fw-semibold); }

@@ -304,6 +304,25 @@ describe("a placeholder agent", () => {
     expect((await placeholder(await sealOf(deputy), "a6")).status).toBe(403);
   });
 
+  it("is made by a site administrator's restore on api's admin claim, and by no other service claim", async () => {
+    const restoring = await placeholder(
+      await serviceSeal("api", "admin", { for: ACCOUNTS.admin }),
+      "left-long-ago",
+    );
+    expect(restoring.status).toBe(201);
+    expect(await entityOf(idOf(restoring))).toMatchObject({
+      placeholder: true,
+    });
+    for (const seal of [
+      await serviceSeal("web", "admin", { for: ACCOUNTS.admin }),
+      await serviceSeal("api", "instance-export", { for: ACCOUNTS.admin }),
+      await principalSeal("admin", "session"),
+    ]) {
+      const refused = await placeholder(seal, "a7");
+      expect([401, 403]).toContain(refused.status);
+    }
+  });
+
   it("is refused every path that could revive or empower it", async () => {
     const id = idOf(await placeholder(await owner(), "old-bot"));
     const seal = await owner();

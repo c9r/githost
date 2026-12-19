@@ -91,7 +91,10 @@ async function postAcceptanceAgents(
   );
 }
 
-/** GET /agents: a page of the owner's agents, or with ?tree, of a tree of them. */
+/**
+ * GET /agents: a page of the owner's agents by name; with ?tree, of a tree of them; with
+ * ?sort=tree|changed, of their listing rows.
+ */
 async function getAgents(
   access: Account.ContextAccess,
   url: URL,

@@ -21,6 +21,7 @@ import {
   sweepVersions,
 } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -68,14 +69,6 @@ function atLeast(acting: Issues.Acting, role: Role): boolean {
 
 function isAuthor(acting: Issues.Acting, author: Repo.AccountId): boolean {
   return acting.actor.accountId === author;
-}
-
-/**
- * Whether a text's reach "now" stands from `acting`: someone who could push here, the write role
- * and contents:write on whatever token or grant they came with (main's rule).
- */
-function mayReachNow(acting: Issues.Acting): boolean {
-  return atLeast(acting, "write") && Acts.mayWrite(acting.act, "contents");
 }
 
 function checkTitle(title: string): string {
@@ -521,8 +514,16 @@ function setState(
     updatedAt: now,
   });
   // A pull request closed or merged is no longer active work: its rows leave the overlap index.
-  if (closing && row.isPull !== 0)
+  // Its overlaps row goes, and the pull requests its check named are checked again.
+  if (closing && row.isPull !== 0) {
     OverlapOps.pullClosed(access, row.number, now);
+    OverlapsOps.pullClosed(
+      access,
+      row.number,
+      change.mergedAs !== undefined,
+      now,
+    );
+  }
   happened(
     access,
     acting,
@@ -788,14 +789,14 @@ interface IssuePromote {
  * and the item a plain line naming it (`- Ship it (#12)`), in one transaction. The body is read
  * here, so nothing changes under it, and its prior text is kept as any edit's is. It edits the
  * issue, so it's for the author or triage. The new issue's timeline says which issue named it, as
- * another repository's mention would: it has no other way back to its parent.
+ * another repository's mention would. Making it that issue's sub-issue is issues-subs.ts promoteItem's.
  */
 function promoteItem(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   promote: IssuePromote,
   now: number,
-): Issues.Promoted {
+): number {
   const { context } = access;
   const { promotion } = promote;
   const item = promotion.item.trim();
@@ -852,7 +853,7 @@ function promoteItem(
       now,
       { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },
     );
-    return { number: child.number, path: null, commit: null };
+    return child.number;
   });
 }
 
@@ -1179,7 +1180,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(post.mentions, mayReachNow(acting));
+    const reach = IssuesReach.judgeReach(post.mentions);
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -1196,11 +1197,20 @@ function commentOn(
     IssuesXref.outgoing(
       context,
       acting,
-      { number: row.number, title: row.title, isPull: row.isPull !== 0 },
+      {
+        number: row.number,
+        title: row.title,
+        isPull: row.isPull !== 0,
+        commentId: comment.commentId,
+      },
       body,
       now,
     );
-    IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: post.number,
+      commentsDelta: 1,
+      updatedAt: now,
+    });
     const told = IssuesReach.payloadReach(reach);
     emit(
       access,
@@ -1282,6 +1292,7 @@ function editComment(
             number: issue.number,
             title: issue.title,
             isPull: issue.isPull !== 0,
+            commentId: row.commentId,
           },
           body,
           now,
@@ -1336,7 +1347,11 @@ function deleteComment(
       now,
       acting.actor.accountId,
     );
-    IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: row.number,
+      commentsDelta: -1,
+      updatedAt: now,
+    });
     emit(
       access,
       acting,
@@ -1910,7 +1925,11 @@ function restoreVersion(
       if (row.deletedAt !== null)
         IssuesSql.markCommentDeleted(sql, id, null, null);
       IssuesSql.updateCommentBody(sql, id, body, now);
-      IssuesSql.update(sql, { number: row.number, updatedAt: now });
+      IssuesSql.update(sql, {
+        number: row.number,
+        ...(row.deletedAt !== null ? { commentsDelta: 1 } : {}),
+        updatedAt: now,
+      });
       emit(
         access,
         acting,
@@ -2258,6 +2277,7 @@ function readIssuePage(
       PICKER_LIMIT,
     ),
     types: IssuesSql.selectHeldTypes(sql),
+    dependencies: IssuesSql.selectDependencies(sql, repoId, number),
   };
 }
 
@@ -2303,7 +2323,6 @@ export {
   setAssignees,
   placeOnBoard,
   checkOpen,
-  mayReachNow,
   openIssue,
   editIssue,
   promoteItem,

@@ -49,7 +49,6 @@ export async function listPushHooks(
               githost_tree: reg.tree,
               register_sha: reg.bundle,
               hooks: reg.hooks,
-              builtins: reg.builtins,
               // Who its hooks act for: whoever landed register.ts.
               landed:
                 got.landed === null
@@ -58,6 +57,7 @@ export async function listPushHooks(
                       by: named(got.landed.by),
                       pull_request: got.landed.pull,
                       problem: got.landed.problem,
+                      start_problem: got.landed.startProblem,
                     },
             },
       // New register.ts files registered today (UTC), of the day's limit.

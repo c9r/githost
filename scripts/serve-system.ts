@@ -17,7 +17,8 @@
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
 // scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…),
-// GITHOST_ENGINE_CLASS_OBJECTS and _BYTES (the engine's classes' first limits, apps/engine/src/engine-size.ts).
+// GITHOST_ENGINE_CLASS_OBJECTS and _BYTES (the engine's classes' first limits, apps/engine/src/engine-size.ts),
+// GITHOST_NOTIFY_SETTLE (the inbox's settle waits as a factor of production's, e.g. 0.1).
 //
 // The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
@@ -58,9 +59,10 @@ import {
   systemRoles,
 } from "./system.ts";
 import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
-import { missingFrom } from "./prebuild.ts";
+import { copyOutputs, missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { listenFree } from "../tests/port.ts";
+import { takeTurn } from "./turns.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -102,7 +104,20 @@ const groupAlive = (c: ChildProcess): boolean => {
   }
 };
 const anyAlive = (): boolean => children.some(groupAlive);
+// The Workers' Build Outputs this serve runs, copied out of the checkout when it built them there,
+// so a later build in the checkout (another serve's, a ui test's astro build) can't swap a page or
+// the server islands' key out from under this one. Always this run's own: removed when it stops.
+let ownBuild: string | undefined;
+const removeOwnBuild = (): void => {
+  if (ownBuild === undefined) return;
+  try {
+    rmSync(ownBuild, { recursive: true, force: true });
+  } catch (e) {
+    log(`could not remove ${ownBuild}: ${String(e)}`);
+  }
+};
 const removeState = (): void => {
+  removeOwnBuild();
   if (givenState !== undefined) return;
   try {
     rmSync(state, {
@@ -147,11 +162,25 @@ function forward(stream: Readable, prefix: string): void {
   });
 }
 
-// ---- ports: $PORT must be free (else a stranger would answer the probe), and two of our own ----
+// ---- ports: $PORT must be free (else a stranger would answer the probe), and three of our own ----
 
-/** `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range (tests/port.ts says why). */
-async function freePort(at = 0): Promise<number> {
-  const s = createServer();
+/** A port this serve holds, listening, until whatever serves on it is about to bind it. */
+interface HeldPort {
+  port: number;
+  /** Stop listening, so the Workers, the engine or the runner can bind it next. */
+  free: () => Promise<void>;
+}
+/**
+ * `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range
+ * (tests/port.ts says why). Held, not let go: a port checked and closed is anyone's again, and the
+ * build, the turn and the Workers' and engine's start-up come between this and its binding, minutes
+ * on a busy machine, in which any other serve's pick can take it (as a fixed $PORT was taken from a
+ * serve during its 200 s build, 2026-12-17: "Address already in use" from Miniflare). Held, the gap
+ * is the moment between `free` and bind.
+ */
+async function holdPort(at = 0): Promise<HeldPort> {
+  // Connections to a held port are closed at once: nothing is served from it.
+  const s = createServer((c) => c.destroy());
   const p =
     at === 0
       ? await listenFree(s)
@@ -161,31 +190,61 @@ async function freePort(at = 0): Promise<number> {
             resolve(at);
           });
         });
-  await new Promise<void>((resolve) => s.close(() => resolve()));
-  return p;
+  let freed: Promise<void> | undefined;
+  return {
+    port: p,
+    free: () => (freed ??= new Promise<void>((r) => s.close(() => r()))),
+  };
 }
+// $PORT is checked, not held: whatever listens on it is taken for the host (tests/battery's "a request
+// sent as soon as the port opens, before ready, succeeds"), and a holder would answer first, with a
+// reset. The ports below are the serve's own, which nothing reaches before their binder starts.
 try {
-  await freePort(port);
+  await (await holdPort(port)).free();
 } catch (e) {
   console.error(
     `error: 127.0.0.1:${String(port)} is not available (${String(e)})`,
   );
   process.exit(1);
 }
-const enginePort = await freePort();
+const engineHeld = await holdPort();
+const enginePort = engineHeld.port;
 const ownRunner = (process.env.RUNNER_URL ?? "") === "";
-const runnerPort = await freePort();
+const runnerHeld = await holdPort();
+const runnerPort = runnerHeld.port;
 const runnerUrl = ownRunner
   ? `http://127.0.0.1:${String(runnerPort)}`
   : (process.env.RUNNER_URL ?? "");
 const runnerSecret = ownRunner
   ? randomBytes(32).toString("hex")
   : (process.env.RUNNER_SECRET ?? "");
-const egressPort = await freePort();
+const egressHeld = await holdPort();
+const egressPort = egressHeld.port;
+
+// ---- a turn on the machine (scripts/turns.ts), before anything heavy ----
+
+// A test's serve holds its turn while it lives: the load is the test's requests. A serve someone
+// keeps open (`pnpm serve:system`, `pnpm acceptance:serve`, a demo) holds one only until it's ready:
+// idle, it costs nothing, and holding a turn for hours would take a share of the machine from
+// everyone. Serves one process starts share its turn (tests/api's limits and plans hosts). Inside a
+// gate's suite the suite holds the turn, and this takes none.
+const lifecycle = process.env.npm_lifecycle_event ?? "";
+const kept =
+  lifecycle === "serve:system" ||
+  lifecycle === "acceptance:serve" ||
+  lifecycle.startsWith("demo:");
+const machineTurn = await takeTurn({
+  what: "serve",
+  group: `serve-of-${String(process.ppid)}`,
+  say: log,
+});
+for (const [k, v] of Object.entries(machineTurn.env)) process.env[k] = v;
 
 // ---- build: wire.wasm, every Worker, and the native engine ----
 
 const prebuilt = env("GITHOST_PREBUILT");
+/** Where the Workers' Build Outputs are served from: the prebuilt directory, or this run's copy. */
+let from = prebuilt;
 let engineBin: string | undefined;
 let runnerBin: string | undefined;
 if (prebuilt !== undefined) {
@@ -218,6 +277,10 @@ async function buildHere(): Promise<void> {
         buildSystem();
       }),
     ]);
+    // Copied while the lock is held: one build's whole output, which nothing else writes to.
+    ownBuild = mkdtempSync(join(tmpdir(), "githost-build-"));
+    copyOutputs(ownBuild);
+    from = ownBuild;
   } catch (e) {
     log(`build failed: ${String(e)}`);
     unlock();
@@ -308,6 +371,11 @@ const vapidKeys =
 const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
   .publicKey;
 vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+// The inbox's settle waits as a factor of production's (repo's NOTIFY_SETTLE), for suites that wait
+// on what settles: tests/api runs at a tenth.
+const notifySettle = env("GITHOST_NOTIFY_SETTLE");
+if (notifySettle !== undefined && notifySettle !== "")
+  vars.repo = { ...vars.repo, NOTIFY_SETTLE: notifySettle };
 // A stand-in push service's origin (tests/push/service.ts), beside the browser vendors'.
 const pushOrigins = env("GITHOST_PUSH_ORIGINS");
 if (pushOrigins !== undefined)
@@ -318,7 +386,7 @@ const projects = systemProjects({
   acceptanceToken: token,
   keys,
   vars,
-  from: prebuilt,
+  from,
 }).map((p) =>
   p.dir.endsWith("/apps/engine")
     ? {
@@ -338,6 +406,7 @@ const projects = systemProjects({
       : p,
 );
 try {
+  await egressHeld.free();
   miniflare = await startWorkers({
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
@@ -412,6 +481,7 @@ function startEngine(bin: string): ChildProcess {
   });
   return child;
 }
+await engineHeld.free();
 let engine = startEngine(engineBin);
 let restarting = false;
 /**
@@ -470,17 +540,22 @@ await until(
   async () => (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).ok,
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
+if (kept) machineTurn.release();
 
 // ---- the native runner, standing in for each job's Container, after "ready" ----
 
+// The runner's port, held for it, goes back unless the runner starts below (it then binds it).
+if (!ownRunner) await runnerHeld.free();
 if (ownRunner) {
   const why =
     runnerBin === undefined
       ? "cargo built no githost-runner"
       : staleBinary("githost-runner", runnerBin);
-  if (why !== null || runnerBin === undefined)
+  if (why !== null || runnerBin === undefined) {
+    await runnerHeld.free();
     log(`runner not started: ${why ?? "no binary"}; serving on without it`);
-  else {
+  } else {
+    await runnerHeld.free();
     const runner = spawn(
       runnerBin,
       [

@@ -19,7 +19,7 @@ import Comment from "../../../../../components/collab/Comment.astro";
 import Composer from "../../../../../components/collab/Composer.astro";
 import EventRow from "../../../../../components/collab/EventRow.astro";
 import MergeBox from "../../../../../components/collab/MergeBox.astro";
-import { viewerCan } from "../../../../../lib/can";
+import { viewerCan, viewerCanPushRef } from "../../../../../lib/can";
 import ChecksSummary from "../../../../../components/ChecksSummary.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
@@ -31,7 +31,7 @@ import SideSubscribe from "../../../../../components/collab/SideSubscribe.astro"
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
+import { abilities, branchProtected, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -42,11 +42,9 @@ import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, o
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
-import { elsewhereNamed } from "../../../../../lib/standing/assumed";
-import { assumedBy } from "../../../../../lib/standing/agents";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
-import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
+import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, plural, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { laterReplies, threads, withMore } from "../../../../../lib/threads";
 
@@ -111,7 +109,6 @@ const data = await load(Astro, async () => {
   const sessions = whole.sessions ?? [];
   const lineComments = page.threads.items.flatMap((t) => t.comments);
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
-  const elsewhere = elsewhereNamed(`${page.pull.issue.title}\n${page.pull.issue.body ?? ""}`, repo.full_name ?? name);
   const [who, html, readable] = await Promise.all([
     nameAll(s, [
       ...pullIds(page.pull),
@@ -126,7 +123,7 @@ const data = await load(Astro, async () => {
       ...(whole.queueEntry === null ? [] : queueIds([whole.queueEntry])),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
-    readableNames(s, sourceRepoIds(page.timeline, found.repoId), me === null || elsewhere === null ? [] : [elsewhere]),
+    readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
   return {
     page,
@@ -140,7 +137,6 @@ const data = await load(Astro, async () => {
     whole,
     who,
     readable,
-    elsewhere: [...readable].find(([, full]) => full.toLowerCase() === elsewhere?.toLowerCase()) ?? null,
     labels: byLabel?.labels ?? page.labels,
     milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
     html: {
@@ -201,22 +197,6 @@ const can = abilities(me, repo, pull, reviews.items);
 // first 100 by login, or those starting with what was typed in its filter.
 const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
 if (assignees instanceof Response) return assignees;
-// What its author was assuming (1, only an agent's), for the
-// merge box. Left out while a filter is typed in a menu, whose own reads take the room.
-const assumed =
-  me === null || (pull.state !== "open" && !pull.merged) || menuQ.labels !== "" || menuQ.milestones !== ""
-    ? []
-    : await assumedBy(s, me.name, pull.user, {
-        authorId: page.pull.issue.author.accountId,
-        repoId: found.repoId,
-        number: num,
-        repo: repo.full_name ?? name,
-        text: `${pull.title}\n${pull.body ?? ""}`,
-        openedAt: page.pull.issue.createdAt,
-        mergedAt: pull.merged_at === null ? null : Date.parse(pull.merged_at),
-        owner: { id: found.view.repo.tenantId, login: name.split("/")[0] ?? "" },
-        elsewhere: data.elsewhere === null ? null : { id: data.elsewhere[0], name: data.elsewhere[1] },
-      });
 const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 // A comment's ⋯ menu (Edit, Delete): its author's, or anyone's who may triage, as on the issue page.
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
@@ -272,8 +252,10 @@ const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUEST
 // aren't timeline entries: each goes into the run whose time it falls in (the first run reaches
 // back to the start, the last to now); one in what's between shows once that slice is loaded.
 const withThreads = new Set(byReview.keys());
-// The page read carries the first threads only: past them, the conversation says so.
+// The page read carries the newest threads only: past them, the conversation says so, and how many
+// of those left out are unresolved, for whoever is deciding on the merge.
 const threadsCut = page.threads.next !== null;
+const unresolvedCut = page.unresolved - page.threads.items.filter((t) => t.resolved === null).length;
 const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_AFTER, f, TIMELINE_CHUNK)), (run, i, count) => {
   const times = run.map((e) => ms(isReviewed(e) ? e.submitted_at : e.created_at));
   const lo = i === 0 ? -Infinity : Math.min(...times);
@@ -295,7 +277,10 @@ const qe = pull.merge_queue_entry;
 const queueReady = !!pull.merge_queue_required && !pull.draft && pull.mergeable !== false && !(pull.merge_blockers ?? []).some((b) => b.scope === "pull" && b.rule !== "strict");
 const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : pull.draft ? "draft" : counting.some((r) => r.state === "CHANGES_REQUESTED") || pull.mergeable === false || checksFailing(pull) || qe?.checks?.state === "failure" ? "danger" : can.can_merge.ok || (qe ? qe.state === "MERGEABLE" || qe.state === "LOCKED" : queueReady && !pull.auto_merge) ? "success" : "attention";
 // The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
-const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
+// Someone who only reads can be asked for a review, but repo refuses their verdict (pulls:review), so
+// the decision they hold offers none here: they comment.
+const deciding = viewerCan(repo, "pulls:review") ? held : null;
+const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (deciding?.viewer ? deciding.viewer.approve.allowed || deciding.viewer.feedback.allowed : can.can_review.ok);
 // Everyone who has spoken here, agents and people, in order of first appearance.
 // Locked to the viewer: the Locked line says why, and there's nothing to compose.
 const composes = !(pull.locked && !can.can_comment.ok);
@@ -307,7 +292,15 @@ const blocks = [...Array(addBlocks).fill("add"), ...Array(delBlocks).fill("del")
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 // Draft or ready: whoever may edit it (the author, or triage), while it's open.
 const mayDraft = can.can_edit.ok && pull.state === "open" && !pull.merged;
+// Update branch pushes to the head branch: whoever may push here, unless a rule protects that branch.
+const mayUpdate = me !== null && viewerCanPushRef(repo, { protected: branchProtected(repo, pull.head.ref) });
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
+// Review requests (GitHub's requested_reviewers): the author, or whoever may triage, asks, withdraws
+// and asks again, from the sidebar, while it's open. Anyone it can go to: the people and agents who could be
+// assigned, and whoever is asked now; never the author.
+const asked = new Set(pull.requested_reviewers.map((u) => u.login));
+const mayRequest = (can.can_label.ok || me?.name === pull.user.login) && pull.state === "open" && !pull.merged;
+const reviewerChoices = [...new Map([...people.items, ...pull.requested_reviewers].filter((u) => u.login !== pull.user.login).map((u) => [u.login, u])).values()];
 // Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
 const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
 ---
@@ -341,25 +334,25 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
                   reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
               ) : it.k === "review" ? (
                 <li {...chunkAttrs(chunk)}>
-                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
-                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} moreHref={moreOf(t)} />)}
+                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} reach={it.r.reach} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
+                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} moreHref={moreOf(t)}  here={{ kind: "pull", repo: name, number: pull.number }} />)}
                   </Comment>
                 </li>
               ) : it.k === "thread" ? (
                 <li {...chunkAttrs(chunk)}>
-                  <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
-                    <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} />
+                  <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" reach={it.t.root.reach} body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
+                    <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} here={{ kind: "pull", repo: name, number: pull.number }} />
                   </Comment>
                 </li>
               ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} owners={owners} />
             )(x.it, x.chunk))}
           </ol>
         </section>
-        {threadsCut && <div class="gutter-item threads-cut"><span aria-hidden="true"></span><p class="small muted" role="note">The first {page.threads.items.length} line-comment threads are shown here. <a href={`${here}/files`}>See every line comment on Files changed</a>.</p></div>}
+        {threadsCut && <div class="gutter-item threads-cut"><span aria-hidden="true"></span><p class="small muted" role="note">The newest {page.threads.items.length} line-comment threads are shown here.{unresolvedCut > 0 && <> <strong>{plural(unresolvedCut, "older thread is", "older threads are")} unresolved.</strong></>} <a href={`${here}/files`}>See every line comment on Files changed</a>.</p></div>}
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} assumed={assumed} correctAt={me && composes && can.can_comment.ok ? "#comment-body" : undefined} code={data.box.gate.code}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct && held?.viewer?.approve.counts !== false} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} canUpdate={mayUpdate} code={data.box.gate.code}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
@@ -368,7 +361,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
+            <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: name, number: pull.number }} decision={deciding} reviewers={reviewerChoices.map((u) => u.login)} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
             <Locked locked={pull.locked} gutter={false} />
             {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ kind: "pull", repo: name, number: pull.number }} />}
           </div>
@@ -399,12 +392,35 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
             <ul class="side-list">
               {[...latest.values()].map((r) => (
                 <li class="side-pair"><Who name={r.user.login} kind={kindOf(r.user)} showKind />
-                  {r.state === "APPROVED" ? (r.revision === pull.revision ? <StateLabel state="approved" size="sm" /> : <StateLabel state="pending" label="approved earlier head" size="sm" />) : <StateLabel state="rejected" label="changes requested" size="sm" />}
+                  <span class="rv-state">
+                    {asked.has(r.user.login) ? <StateLabel state="pending" label="review requested again" size="sm" /> : r.state === "APPROVED" ? (r.revision === pull.revision ? <StateLabel state="approved" size="sm" /> : <StateLabel state="pending" label="approved earlier head" size="sm" />) : <StateLabel state="rejected" label="changes requested" size="sm" />}
+                    {mayRequest && <form method="post" class="rv-act"><input type="hidden" name="action" value="request_review" /><input type="hidden" name="reviewer" value={r.user.login} />{asked.has(r.user.login) ? <><input type="hidden" name="mode" value="withdraw" /><button type="submit" class="rv-btn" title={`Withdraw the request from ${r.user.login}`} aria-label={`Withdraw the request from ${r.user.login}`}><Icon name="x" /></button></> : <button type="submit" class="rv-btn" title={`Request a review from ${r.user.login} again`} aria-label={`Request a review from ${r.user.login} again`}><Icon name="sync" /></button>}</form>}
+                  </span>
                 </li>
               ))}
               {commenters.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel kind="review" state="commented" size="sm" /></li>)}
-              {requested.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
+              {requested.map((u) => (
+                <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind />
+                  <span class="rv-state">
+                    <StateLabel state="pending" label="review requested" size="sm" />
+                    {mayRequest && <form method="post" class="rv-act"><input type="hidden" name="action" value="request_review" /><input type="hidden" name="reviewer" value={u.login} /><input type="hidden" name="mode" value="withdraw" /><button type="submit" class="rv-btn" title={`Withdraw the request from ${u.login}`} aria-label={`Withdraw the request from ${u.login}`}><Icon name="x" /></button></form>}
+                  </span>
+                </li>
+              ))}
             </ul>
+          )}
+          {mayRequest && reviewerChoices.length > 0 && (
+            <details class="side-edit">
+              <summary>Request<span class="sr-only"> reviews</span></summary>
+              <form method="post" class="stack-sm">
+                <input type="hidden" name="action" value="reviewers" />
+                {pull.requested_reviewers.map((u) => <input type="hidden" name="requested" value={u.login} />)}
+                <fieldset><legend class="sr-only">Request reviews from</legend>
+                  {reviewerChoices.map((u) => <label class="choice"><input type="checkbox" name="reviewer" value={u.login} checked={asked.has(u.login)} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
+                </fieldset>
+                <button type="submit" class="btn btn-sm">Apply reviewers</button>
+              </form>
+            </details>
           )}
           {verdictsCut && <p class="small muted" role="note">The {page.verdicts.items.length} most recent of {page.verdicts.total} reviewers are shown.</p>}
           {pull.code_owners?.error && <p class="small" role="note"><span class="mono">{pull.code_owners.file ?? "CODEOWNERS"}</span> can't be read ({pull.code_owners.error}), so no code owners were asked to review.</p>}
@@ -424,6 +440,12 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
 </Layout>
 <style>
   .threads-cut p { margin: 0; }
+  /* A reviewer's state, then its one act (withdraw, or ask again) as a quiet icon button. */
+  .rv-state { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .rv-act { display: inline-flex; margin: 0; }
+  .rv-btn { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; }
+  .rv-btn:hover { color: var(--fg-default); background: var(--bg-hover); }
+  .rv-btn:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: 1px; }
   /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
      state on the rail, the panel beside it. */
   .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-control); color: var(--fg-on-emphasis); background: var(--bg-neutral); box-shadow: 0 0 0 4px var(--bg-page); } /* ringed in the page, as every node on the rail, so the rail stops at its edge */

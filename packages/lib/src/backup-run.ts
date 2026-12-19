@@ -24,7 +24,15 @@ interface BackupRun {
   /** The commit the engine ran when it started the run, which a restore deploys first. */
   readonly sha: string;
   readonly ended?:
-    | { readonly at: number; readonly ok: boolean; readonly why: string }
+    | {
+        readonly at: number;
+        readonly ok: boolean;
+        readonly why: string;
+        /** Its Container never came up, so nothing ran: the tries in a row that didn't, and why the first didn't. */
+        readonly unstarted?:
+          | { readonly tries: number; readonly first: string }
+          | undefined;
+      }
     | undefined;
 }
 
@@ -32,6 +40,16 @@ interface BackupRun {
 interface BackupFailure {
   readonly what: string;
   readonly error: string;
+}
+
+/**
+ * The copy read back out of the bucket once it was uploaded (backup-upload.ts readBack): how many
+ * repositories verified against their own checksums, of how many, and what didn't, by name.
+ */
+interface BackupReadBack {
+  readonly verified: number;
+  readonly repositories: number;
+  readonly problems: readonly BackupFailure[];
 }
 
 /** What the run's Container says it did, as it sends it. */
@@ -49,10 +67,24 @@ interface BackupReportBody {
    * older than this, read as none.
    */
   readonly gone: readonly string[];
+  /**
+   * Stored pack copies the upload found weren't what their key names (their sha256 differs), by key,
+   * passed over for the pack's next key: each is a copy stored damaged, wanting a look. Absent from a
+   * Container older than this, read as none.
+   */
+  readonly damaged: readonly string[];
+  /**
+   * Git packs this githost itself holds damaged: they fail git's own checksum as it serves them, so
+   * the repository is at risk, not only its copy. Each by its repository, with the packs. `damaged`
+   * above is about the bucket's copies. Absent from a Container older than this, read as none.
+   */
+  readonly storeDamaged: readonly BackupFailure[];
   /** Its folder in the bucket (`backups/<stamp>-<sha12>`), or null when nothing was uploaded. */
   readonly uploaded: string | null;
   /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
   readonly stopped: string | null;
+  /** The copy read back from the bucket, or null when nothing was uploaded or the read failed whole. */
+  readonly readback: BackupReadBack | null;
 }
 
 /** A report as kept: the body, and when it came. */
@@ -67,7 +99,7 @@ interface BackupStatus {
   readonly report: BackupReport | null;
 }
 
-/** The newest run whose upload verified: what the instance could be restored from now. Times in epoch ms. */
+/** The newest run whose copy read back whole from the bucket: what the instance could be restored from now. Times in epoch ms. */
 interface InstanceBackup {
   /** When its report came, at the end of its upload. */
   readonly at: number;
@@ -82,18 +114,52 @@ interface InstanceBackup {
 /** How a deploy ended, as the deploying tool tells the instance (POST /api/admin/instance/deploy). */
 type DeployOutcome = "held" | "rolled_back";
 
+/** Whether a report's copy was uploaded, read back out of the bucket and found whole, with nothing that stopped it after. */
+function readBackWhole(report: BackupReportBody): boolean {
+  return (
+    report.uploaded !== null &&
+    report.stopped === null &&
+    report.readback !== null &&
+    report.readback.problems.length === 0
+  );
+}
+
 /**
- * The newest verified run after a report comes `at`: the report's run when its upload verified
- * (`uploaded` is named only then, scripts/backup-upload.ts writing the index entry last), else the
- * one kept before, unchanged, so a run that fails never hides the last good one. Pure, so it's
- * tested without a Container (BackupDomain.report keeps what this answers).
+ * The run as its report tells it, for one whose end nobody saw: a deploy restarts the object that was
+ * watching, and a run that ended meanwhile would else count as failed, and be made again 2 hours on.
+ * The report is the last thing a run sends before it exits, so it says what its exit would have: that
+ * it succeeded only when every repository exported and the copy read back whole. A run whose end was
+ * seen, or with no report of its own, is answered as it is.
+ */
+function endedByReport(run: BackupRun, report: BackupReport | null): BackupRun {
+  if (run.ended !== undefined || report === null || report.at < run.startedAt)
+    return run;
+  const ok = readBackWhole(report) && report.failed.length === 0;
+  return {
+    ...run,
+    ended: {
+      at: report.at,
+      ok,
+      why: `its end went unseen; by its report it ${ok ? "succeeded" : "failed"}`,
+    },
+  };
+}
+
+/**
+ * The newest verified run after a report comes `at`: the report's run when its copy was uploaded,
+ * read back out of the bucket and found whole (`readback` with no problems, and nothing that
+ * stopped it after: scripts/backup-scheduled.ts writes the index entry as verified only then), else
+ * the one kept before, unchanged, so a run that fails never hides the last good one. A report with
+ * no read-back (a Container on an image older than this) never counts: an upload alone isn't proof
+ * the copy reads back. Pure, so it's tested without a Container (BackupDomain.report keeps what this
+ * answers).
  */
 function verifiedAfter(
   kept: InstanceBackup | null,
   report: BackupReportBody,
   at: number,
 ): InstanceBackup | null {
-  if (report.uploaded === null) return kept;
+  if (!readBackWhole(report)) return kept;
   return {
     at,
     repositories: report.done.length,
@@ -172,10 +238,22 @@ const isName = (v: unknown): v is string =>
  * a query parameter named as a secret, an Authorization header's value and a Bearer or Basic one,
  * githost's tokens (credential.ts: `gh<kind>_…`, and GitHub's `github_pat_`), a seal or other JWS, and
  * an export's id, which names a snapshot only an administrator's seal reads but has no use in a report.
+ *
+ * Each runs in time linear in what it's given. A URL's scheme is at most 32 characters: unbounded, a
+ * run of scheme characters with no `://` (`a.a.a…`) is rescanned from each of its positions. And a URL
+ * with no query matches whole and is kept, rather than failing at its end: required, the `?` sent
+ * every `://` without one back over everything after it (`a://a://…`).
  */
-const SCRUBS: readonly (readonly [RegExp, string])[] = [
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1…@"],
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"']+)\?[^\s#"']*/gi, "$1?…"],
+const SCHEME = "[a-z][a-z0-9+.-]{0,31}:\\/\\/";
+const SCRUBS: readonly (readonly [
+  RegExp,
+  string | ((match: string, ...groups: (string | undefined)[]) => string),
+])[] = [
+  [new RegExp(`\\b(${SCHEME})[^/\\s@]+@`, "gi"), "$1…@"],
+  [
+    new RegExp(`\\b(${SCHEME}[^\\s?#"']+)(\\?[^\\s#"']*)?`, "gi"),
+    (url, base, query) => (query === undefined ? url : `${base}?…`),
+  ],
   [
     /\b((?:access_)?token|sig|signature|x-amz-[a-z-]+|secret|password|key|code)=[^&\s#"']+/gi,
     "$1=…",
@@ -198,7 +276,8 @@ const SCRUBS: readonly (readonly [RegExp, string])[] = [
  */
 function cut(s: string): string {
   const scrubbed = SCRUBS.reduce(
-    (t, [re, to]) => t.replace(re, to),
+    (t, [re, to]) =>
+      typeof to === "string" ? t.replace(re, to) : t.replace(re, to),
     s.slice(0, 2 * ERROR_MAX_CHARS),
   );
   return scrubbed.length <= ERROR_MAX_CHARS
@@ -209,7 +288,18 @@ function cut(s: string): string {
 /** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
 function parseReport(v: unknown): BackupReportBody | undefined {
   if (!isRecord(v)) return undefined;
-  const { sha, accounts, done, failed, gone, uploaded, stopped } = v;
+  const {
+    sha,
+    accounts,
+    done,
+    failed,
+    gone,
+    damaged,
+    storeDamaged,
+    uploaded,
+    stopped,
+    readback,
+  } = v;
   if (typeof sha !== "string" || !/^[0-9a-f]{12,40}$/.test(sha))
     return undefined;
   if (
@@ -220,31 +310,63 @@ function parseReport(v: unknown): BackupReportBody | undefined {
   )
     return undefined;
   if (!Array.isArray(done) || !done.every(isName)) return undefined;
-  if (!Array.isArray(failed)) return undefined;
-  const failures: BackupFailure[] = [];
-  for (const f of failed) {
-    if (!isRecord(f)) return undefined;
-    const { what, error } = f;
-    if (!isName(what) || typeof error !== "string") return undefined;
-    failures.push({ what, error: cut(error) });
-  }
+  const failures = parseFailures(failed);
+  if (failures === undefined) return undefined;
   if (gone !== undefined && (!Array.isArray(gone) || !gone.every(isName)))
     return undefined;
+  if (
+    damaged !== undefined &&
+    (!Array.isArray(damaged) || !damaged.every(isName))
+  )
+    return undefined;
+  const inStore = storeDamaged === undefined ? [] : parseFailures(storeDamaged);
+  if (inStore === undefined) return undefined;
   if (uploaded !== null && !isName(uploaded)) return undefined;
   if (stopped !== null && typeof stopped !== "string") return undefined;
+  // Absent from a Container on an image older than the Worker's (a Workers-only deploy): null, so its
+  // report is still kept.
+  let back: BackupReadBack | null = null;
+  if (readback !== null && readback !== undefined) {
+    if (!isRecord(readback)) return undefined;
+    const { verified, repositories, problems } = readback;
+    if (!isCount(verified) || !isCount(repositories)) return undefined;
+    const kept = parseFailures(problems);
+    if (kept === undefined) return undefined;
+    back = { verified, repositories, problems: kept };
+  }
   return {
     sha,
     accounts,
     done: [...done],
     failed: failures,
     gone: gone === undefined ? [] : [...gone],
+    damaged: damaged === undefined ? [] : [...damaged],
+    storeDamaged: inStore,
     uploaded,
     stopped: stopped === null ? null : cut(stopped),
+    readback: back,
   };
+}
+
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** A list of failures, each a name and its error, scrubbed and cut; undefined for anything else. */
+function parseFailures(v: unknown): BackupFailure[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const failures: BackupFailure[] = [];
+  for (const f of v) {
+    if (!isRecord(f)) return undefined;
+    const { what, error } = f;
+    if (!isName(what) || typeof error !== "string") return undefined;
+    failures.push({ what, error: cut(error) });
+  }
+  return failures;
 }
 
 export type {
   BackupFailure,
+  BackupReadBack,
   BackupReport,
   BackupReportBody,
   BackupRun,
@@ -257,6 +379,7 @@ export type {
   InstanceStatus,
 };
 export {
+  endedByReport,
   BACKUP_PURPOSE,
   REPORT_MAX_BYTES,
   parseDeploy,

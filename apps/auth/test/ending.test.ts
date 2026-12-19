@@ -11,6 +11,7 @@ import {
   endingOf,
   folds,
   momentEnding,
+  toldOf,
 } from "../src/session/ending.ts";
 
 const ended = (endedWhy: string, by: string | null = null): EndingFacts => ({
@@ -111,7 +112,7 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
   ],
   [
     "failed: claude: not logged in on this machine",
-    "claude-login",
+    "credential",
     "its machine isn't signed in to Claude",
     "restart",
   ],
@@ -191,7 +192,7 @@ void describe("ending: a session that isn't running", () => {
     const e = endingOf(asleep({ waitsUntil: 1_000 }));
     assert.ok(e !== null);
     assert.deepEqual(e, {
-      cause: "claude-limit",
+      cause: "limit",
       why: "out of Claude usage",
       until: 1_000,
       detail: null,
@@ -296,11 +297,52 @@ void describe("ending: who ended it", () => {
   });
 });
 
+void describe("ending: a failure in a notice, in plain words", () => {
+  const failed = (detail: string) =>
+    toldOf({ moment: "failed", why: "start", until: null, detail, by: null });
+  void it("says the person's causes with their act, and githost's own in its words", () => {
+    assert.deepEqual(failed("claude: not logged in on this machine"), {
+      asked: false,
+      words: "can't use your Claude login",
+      act: "login",
+    });
+    assert.equal(
+      failed("its last turn failed: You've hit your weekly limit").words,
+      "is out of Claude usage",
+    );
+    assert.deepEqual(failed("never started: no runner took it"), {
+      asked: false,
+      words: null,
+      act: "start",
+    });
+    assert.equal(failed("The queue is down").words, null);
+    assert.equal(
+      toldOf({
+        moment: "ended",
+        why: "budget",
+        until: null,
+        detail: null,
+        by: null,
+      }).act,
+      "fund",
+    );
+  });
+  void it("never says lease, container or machine", () => {
+    for (const text of [
+      "every container is in use",
+      "has used 3,000 minutes",
+      "disk is full",
+      "lost: stopped reporting",
+    ])
+      assert.doesNotMatch(failed(text).words ?? "", /lease|container|machine/i);
+  });
+});
+
 void describe("ending: a turn the proxy refused for a spent budget", () => {
   void it("waits on funds, whatever the runner called it (githost#126)", () => {
     const why =
       "failed: its last turn failed: API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
-    for (const cause of [null, "turn-failed"]) {
+    for (const cause of [null, "turn-refused"]) {
       const e = endingOf(asleep({ wakeRefused: why, cause }));
       assert.ok(e !== null);
       assert.equal(e.cause, "budget");

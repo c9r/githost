@@ -53,7 +53,6 @@ describe("a registered hook's every field", () => {
           tree: "a".repeat(40),
           bundle: "b".repeat(40),
           hooks: HOOKS,
-          builtins: { "keep-comments": null },
         },
         code: null,
       },

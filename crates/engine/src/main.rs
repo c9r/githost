@@ -45,6 +45,7 @@ mod cut;
 mod filter;
 mod highlight;
 mod merge;
+mod merge3;
 mod protect;
 mod review;
 mod search;
@@ -5506,6 +5507,24 @@ mod drop_merged_tests {
         std::fs::remove_dir_all(data).ok();
     }
 
+    /// A pack listed after a call's packs were is in the check's list and not in the call's view: the
+    /// call is judged by the packs it has, and what only the later one holds isn't vouched for.
+    #[test]
+    fn a_pack_listed_after_the_view_fails_no_read() {
+        let data = std::env::temp_dir().join(format!("later-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
+        let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
+        put_real(&cfg, "r", "r/first.pack", "as read\n");
+        let view = View::of(&cfg, "r", &["r/first.pack".into()]).unwrap();
+        put_real(&cfg, "r", "r/later.pack", "pushed since\n");
+        let readable = readable::Readable { reach: None, fresh: vec!["r/first.pack".into(), "r/later.pack".into()], ids: Vec::new() };
+        let judge = readable::Judge::of(&cfg, "r", &view, &readable).unwrap();
+        assert!(judge.holds(&id("as read\n")));
+        assert!(!judge.holds(&id("pushed since\n")));
+        drop(view);
+        std::fs::remove_dir_all(data).ok();
+    }
+
     /// A fork pull's head fetched from its base, with the fork's packs lent for the call: what the
     /// lent packs hold is served only by what vouches for it. The head is the pull's, so it's served;
     /// another of the fork's objects is judged by the base's own readable set, which no lent pack is
@@ -6928,6 +6947,75 @@ mod fill_tests {
         let view = View::of(&cfg, "r", &keys).unwrap();
         let Ok(api::Out::Json(200, filled)) = api::log(&api::open(view.dir()).unwrap(), &o) else { panic!("the filled log failed") };
         assert_eq!(cold, filled);
+        drop(view);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A commit's page on a cold cache is read by range, nothing filled, word for word as the filled
+    /// cache answers it: edits, a new directory, a deletion, a rename, a mode change, a symlink, a
+    /// directory become a file, a root commit. One not here, and one past COMMIT_FILES, fill.
+    #[test]
+    fn a_commit_on_a_cold_cache_reads_by_range() {
+        let root = std::env::temp_dir().join(format!("commit-by-range-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (remote, src) = (root.join("remote"), root.join("src"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        git(&src, &["init", "-q"]);
+        let text = |n: usize| (0..n).map(|i| format!("line {i} of some text that is long enough to diff\n")).collect::<String>();
+        let commit = |m: &str| {
+            git(&src, &["add", "-A"]);
+            git(&src, &["commit", "-qm", m]);
+            git(&src, &["rev-parse", "HEAD"])
+        };
+        std::fs::write(src.join("a/b/one.txt"), text(40)).unwrap();
+        std::fs::write(src.join("a/two.txt"), text(30)).unwrap();
+        std::fs::write(src.join("top.txt"), "top\n").unwrap();
+        std::fs::create_dir_all(src.join("gone")).unwrap();
+        std::fs::write(src.join("gone/x.txt"), "x\n").unwrap();
+        let first = commit("root");
+        std::fs::write(src.join("a/b/one.txt"), text(41)).unwrap();
+        std::fs::create_dir_all(src.join("new/deep")).unwrap();
+        std::fs::write(src.join("new/deep/f.rs"), "fn main() {}\n").unwrap();
+        std::fs::remove_file(src.join("top.txt")).unwrap();
+        let edits = commit("edit, add a directory, delete");
+        git(&src, &["mv", "a/two.txt", "a/b/moved.txt"]);
+        let renamed = commit("rename");
+        git(&src, &["update-index", "--chmod=+x", "a/b/one.txt"]);
+        git(&src, &["commit", "-qm", "mode"]);
+        let mode = git(&src, &["rev-parse", "HEAD"]);
+        std::os::unix::fs::symlink("a/b/one.txt", src.join("link")).unwrap();
+        std::fs::remove_dir_all(src.join("gone")).unwrap();
+        std::fs::write(src.join("gone"), "now a file\n").unwrap();
+        let swapped = commit("a symlink, and a directory become a file");
+        for i in 0..120 {
+            std::fs::write(src.join(format!("new/many{i}.txt")), format!("{i}\n")).unwrap();
+        }
+        let many = commit("past COMMIT_FILES");
+        git(&src, &["repack", "-adq"]);
+        let pack = std::fs::read_dir(src.join(".git/objects/pack")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "pack")).unwrap();
+        std::fs::copy(&pack, remote.join("r_p0.pack")).unwrap();
+        std::fs::copy(pack.with_extension("idx"), remote.join("r_p0.idx")).unwrap();
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = vec!["r/p0.pack".to_owned()];
+        let mut cold = Vec::new();
+        for (id, hl) in [(&first, false), (&edits, true), (&renamed, false), (&mode, false), (&swapped, true)] {
+            let o = serde_json::json!({"oid": id, "hl": hl});
+            let Some(api::Out::Json(200, v)) = by_range::read(&cfg, "r", "commit", &o, &keys).unwrap() else { panic!("{id} not answered by range") };
+            cold.push((o, v));
+        }
+        assert!(!cached(&cfg, "r", "r/p0.pack"), "a commit filled the cache");
+        assert!(by_range::read(&cfg, "r", "commit", &serde_json::json!({"oid": many}), &keys).unwrap().is_none(), "a commit past COMMIT_FILES fills");
+        assert!(by_range::read(&cfg, "r", "commit", &serde_json::json!({"oid": "1".repeat(40)}), &keys).unwrap().is_none(), "one not here fills, to be answered there");
+        let view = View::of(&cfg, "r", &keys).unwrap();
+        let g = api::open(view.dir()).unwrap();
+        for (o, v) in &cold {
+            let Ok(api::Out::Json(200, filled)) = code::commit(&cfg, &g, o) else { panic!("the filled commit failed") };
+            assert_eq!(v, &filled, "{o}");
+        }
+        // A rename needs both blobs read: the case a tree walk alone would miss.
+        assert_eq!(cold[2].1["files"][0]["status"], "renamed", "{}", cold[2].1);
         drop(view);
         std::fs::remove_dir_all(&root).ok();
     }

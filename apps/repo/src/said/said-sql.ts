@@ -5,7 +5,12 @@ import migration0001 from "../../migrations/said/0001-said.sql";
 import migration0002 from "../../migrations/said/0002-assuming.sql";
 import migration0003 from "../../migrations/said/0003-answered.sql";
 import migration0004 from "../../migrations/said/0004-no-answered.sql";
+import migration0005 from "../../migrations/said/0005-assuming-in-words.sql";
+import namesMigration0001 from "../../migrations/said-names/0001-names.sql";
+import visibilityMigration0001 from "../../migrations/said-visibility/0001-visibility.sql";
+import type * as Repo from "../repo/repo.ts";
 import type { Removed } from "../tenant/status/status.ts";
+import type { Names } from "./said-names-ops.ts";
 import type * as Said from "./said.ts";
 
 const migrations: readonly Migration[] = [
@@ -13,6 +18,14 @@ const migrations: readonly Migration[] = [
   { aspect: "said", version: 2, name: "assuming", sql: migration0002 },
   { aspect: "said", version: 3, name: "answered", sql: migration0003 },
   { aspect: "said", version: 4, name: "no-answered", sql: migration0004 },
+  { aspect: "said", version: 5, name: "assuming-in-words", sql: migration0005 },
+  { aspect: "said-names", version: 1, name: "names", sql: namesMigration0001 },
+  {
+    aspect: "said-visibility",
+    version: 1,
+    name: "visibility",
+    sql: visibilityMigration0001,
+  },
 ];
 
 type SaidRow = {
@@ -24,17 +37,31 @@ type SaidRow = {
   readonly text: string;
   readonly number: number | null;
   readonly path: string | null;
-  readonly assuming: string;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
+  readonly names: string | null;
+  readonly visibility: string | null;
 };
+
+/** A copy with what its words name, and who could read the repository then: undefined for one kept before either was. */
+interface Kept {
+  readonly seq: number;
+  readonly said: Said.Val;
+  readonly names: Names | undefined;
+  readonly visibility: Repo.Visibility | undefined;
+}
+
+const VISIBILITIES: readonly Repo.Visibility[] = [
+  "public",
+  "internal",
+  "private",
+];
 
 const COLUMNS =
   "seq, home_id AS homeId, status_id AS statusId, agent_id AS agentId, at, text, " +
-  "issue_number AS number, issue_path AS path, assuming, removed_by AS removedBy, removed_at AS removedAt";
+  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt, names, visibility";
 
 function fromRow(row: SaidRow): Said.Val {
-  const assuming: unknown = JSON.parse(row.assuming);
   return {
     homeId: row.homeId,
     statusId: row.statusId,
@@ -47,15 +74,25 @@ function fromRow(row: SaidRow): Said.Val {
         : row.path !== null
           ? { path: row.path }
           : null,
-    assuming: Array.isArray(assuming)
-      ? assuming.filter((a): a is string => typeof a === "string")
-      : [],
     removed:
       row.removedBy === null || row.removedAt === null
         ? null
         : { by: row.removedBy, at: row.removedAt },
   };
 }
+
+const keptOf = (row: SaidRow): Kept => ({
+  seq: row.seq,
+  said: fromRow(row),
+  names:
+    row.names === null
+      ? undefined
+      : row.names === ""
+        ? "hidden"
+        : // This column's own writer, insert() below.
+          (JSON.parse(row.names) as number[]),
+  visibility: VISIBILITIES.find((v) => v === row.visibility),
+});
 
 /** What an issue is in the table. */
 const issueColumns = (issue: Said.Issue | null) =>
@@ -65,26 +102,35 @@ const issueColumns = (issue: Said.Issue | null) =>
   ] as const;
 
 /** Keep the copy, as the newest its agent said here; nothing where it's here already, or removed. */
-function insert(sql: SqlStorage, agentId: number, def: Said.Def): void {
+function insert(
+  sql: SqlStorage,
+  agentId: number,
+  def: Said.Def,
+  {
+    names,
+    visibility,
+  }: { readonly names: Names; readonly visibility: Repo.Visibility },
+): void {
   if (select(sql, def) !== undefined) return;
   sql.exec(
     "UPDATE said SET newest = 0 WHERE agent_id = ? AND newest = 1",
     agentId,
   );
   sql.exec(
-    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, assuming) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, names, visibility) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     def.homeId,
     def.statusId,
     agentId,
     def.at,
     def.text,
     ...issueColumns(def.issue),
-    JSON.stringify(def.assuming),
+    names === "hidden" ? "" : JSON.stringify(names),
+    visibility,
   );
 }
 
-function select(sql: SqlStorage, ref: Said.Ref): Said.Val | undefined {
+function select(sql: SqlStorage, ref: Said.Ref): Kept | undefined {
   const row = sql
     .exec<SaidRow>(
       "SELECT " + COLUMNS + " FROM said WHERE home_id = ? AND status_id = ?",
@@ -92,7 +138,7 @@ function select(sql: SqlStorage, ref: Said.Ref): Said.Val | undefined {
       ref.statusId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromRow(row);
+  return row === undefined ? undefined : keptOf(row);
 }
 
 /**
@@ -106,9 +152,9 @@ function remove(
   removed: Removed,
 ): void {
   sql.exec(
-    "INSERT INTO said (home_id, status_id, agent_id, at, text, assuming, newest, removed_by, removed_at) " +
-      "VALUES (?, ?, ?, ?, '', '[]', 0, ?, ?) ON CONFLICT (home_id, status_id) DO UPDATE SET " +
-      "text = '', assuming = '[]', removed_by = excluded.removed_by, removed_at = excluded.removed_at " +
+    "INSERT INTO said (home_id, status_id, agent_id, at, text, newest, removed_by, removed_at) " +
+      "VALUES (?, ?, ?, ?, '', 0, ?, ?) ON CONFLICT (home_id, status_id) DO UPDATE SET " +
+      "text = '', removed_by = excluded.removed_by, removed_at = excluded.removed_at " +
       "WHERE removed_at IS NULL",
     ref.homeId,
     ref.statusId,
@@ -142,34 +188,9 @@ function rangesOf(
   }
 }
 
-/** The last status before `s.seq` of the same agent, on the same issue, that was assuming something. */
-const EARLIER =
-  "SELECT MAX(e.seq) FROM said e INDEXED BY said_assuming WHERE e.agent_id = s.agent_id " +
-  "AND e.issue_number IS s.issue_number AND e.issue_path IS s.issue_path " +
-  "AND e.seq < s.seq AND e.assuming <> '[]'";
-
-/** Each agent's newest, with what it was last assuming there when it no longer says: one seek each. */
-function withEarlier(sql: SqlStorage, page: readonly SaidRow[]): Said.Val[] {
-  const rows = sql
-    .exec<SaidRow>(
-      "SELECT " +
-        COLUMNS +
-        " FROM said WHERE seq IN (SELECT (" +
-        EARLIER +
-        ") FROM json_each(?) j JOIN said s ON s.seq = j.value " +
-        "WHERE s.assuming = '[]' AND s.removed_at IS NULL)",
-      JSON.stringify(page.map((r) => r.seq)),
-    )
-    .toArray();
-  const earlier = new Map(rows.map((r) => [r.agentId, fromRow(r)]));
-  return page.map((r) => {
-    return { ...fromRow(r), earlier: earlier.get(r.agentId) ?? null };
-  });
-}
-
-/** Newest first, with one more than `limit` read of each range to know whether there's another page. */
-function list(sql: SqlStorage, q: Said.Query): Said.List {
-  const rows = rangesOf(q.of)
+/** Newest first, at most `limit`, each with its place. */
+function list(sql: SqlStorage, q: Said.Query): readonly Kept[] {
+  return rangesOf(q.of)
     .flatMap(([where, binds]) =>
       sql
         .exec<SaidRow>(
@@ -180,17 +201,14 @@ function list(sql: SqlStorage, q: Said.Query): Said.List {
             " AND seq < ? ORDER BY seq DESC LIMIT ?",
           ...binds,
           q.before ?? Number.MAX_SAFE_INTEGER,
-          q.limit + 1,
+          q.limit,
         )
         .toArray(),
     )
-    .toSorted((a, b) => b.seq - a.seq);
-  const page = rows.slice(0, q.limit);
-  return {
-    statuses:
-      q.of.kind === "newest" ? withEarlier(sql, page) : page.map(fromRow),
-    next: rows.length > q.limit ? (page.at(-1)?.seq ?? null) : null,
-  };
+    .toSorted((a, b) => b.seq - a.seq)
+    .slice(0, q.limit)
+    .map(keptOf);
 }
 
-export { EARLIER, insert, list, migrations, remove, select };
+export type { Kept };
+export { insert, list, migrations, remove, select };

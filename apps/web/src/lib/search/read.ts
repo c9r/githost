@@ -161,6 +161,7 @@ export async function searchIssues(
       mentionedId: named.ids.mentions,
       commenterId: named.ids.commenter,
       involvesId: named.ids.involves,
+      ownerId: named.ids.owner,
       labels: q.labels.length > 0 ? q.labels : undefined,
       noLabel: q.noLabel ? true : undefined,
       parent: q.parent?.number,
@@ -170,6 +171,8 @@ export async function searchIssues(
       subIssues: q.subIssues,
       merged: q.merged,
       draft: q.draft,
+      // GitHub's search includes archived repositories unless archived: says otherwise.
+      archived: q.archived ?? "any",
       comments: q.comments,
       updated: q.updated,
       created: q.created,
@@ -233,6 +236,8 @@ const PEOPLE = [
   ["mentions", "mentions"],
   ["commenter", "commenter"],
   ["involves", "involves"],
+  // user: or org: (one key: the second is ignored), the account owning the repository.
+  ["owner", "user"],
 ] as const;
 
 type PersonKey = (typeof PEOPLE)[number][0];
@@ -275,6 +280,7 @@ async function namesOf(
     mentions: idOf(q.mentions),
     commenter: idOf(q.commenter),
     involves: idOf(q.involves),
+    owner: idOf(q.owner),
   };
   const unknown = [
     ...PEOPLE.flatMap(([k, typed]) => {

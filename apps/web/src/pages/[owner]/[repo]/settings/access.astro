@@ -5,7 +5,7 @@
 // and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
 // (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
 // a maintainer sees the rest.
-import { accountPath, repoParam, repoSettingsPath } from "../../../../lib/format";
+import { accountPath, orgSettingsPath, peoplePath, repoParam, repoSettingsPath, teamPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import Label from "../../../../components/Label.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
@@ -17,7 +17,7 @@ import PageHeader from "../../../../components/PageHeader.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
-import { flash } from "../../../../lib/page";
+import { flash, unsent } from "../../../../lib/page";
 import { PERMISSIONS, parsePaths, parsePatterns, permissionLabel, refLimitWords, toPermission, type Permission } from "../../../../lib/access";
 import { accessView, cancelInvitation, grantAccess, grantTeam, removeAccess, removeTeam } from "../../../../lib/repo/access";
 import { repoPage } from "../../../../lib/repo/page";
@@ -53,6 +53,9 @@ if (Astro.request.method === "POST" && manage) {
   const paths = String(form.get("paths") ?? "");
   typed = { login, permission, patterns, paths };
   failed = action;
+  // Its limits too: read as empty, a form without them would let an agent push anywhere.
+  const gone = action === "add" || action === "change" ? unsent(form, { permission: "role", patterns: "branches", paths: "folders" }) : action === "add-team" ? unsent(form, { permission: "role" }) : null;
+  if (gone !== null) return Astro.redirect(withQ({ failed: gone }), 303);
   try {
     if (action === "add" || action === "change") {
       if (!login) formError = "Name the user or agent.";
@@ -68,7 +71,7 @@ if (Astro.request.method === "POST" && manage) {
     } else if (action === "remove") {
       await removeAccess(services, found, login);
       const shut = form.get("maker") !== null;
-      return Astro.redirect(withQ({ done: shut ? `${login} is shut out of this repository.` : `${login} no longer has direct access.` }), 303);
+      return Astro.redirect(withQ({ done: shut ? `${login} no longer has access here.` : `${login} no longer has direct access.` }), 303);
     } else if (action === "add-team") {
       const team = String(form.get("team") ?? "");
       await grantTeam(services, found, team, permission);
@@ -88,7 +91,14 @@ if (Astro.request.method === "POST" && manage) {
 const order: Record<Permission, number> = { admin: 0, maintain: 1, push: 2, triage: 3, pull: 4 };
 const view = await accessView(services, found, at.after);
 // By login, as the Tenant pages them: a page sorted by role would reorder across pages.
-const collaborators = view.collaborators;
+// People first, then agents: a person reading "who can do what" looks for people, and an agent row reads
+// with the person it works for above it. Stable within each, in the order the Tenant gives.
+const collaborators = [...view.collaborators].sort((a, b) => Number(a.type === "Bot") - Number(b.type === "Bot"));
+// An org's repository is reached by more than its direct grants: its owners administer it, and every
+// member has the base role. The page says so in a line, so "who can do what" isn't only half told.
+const org = view.orgTeams !== null ? name.split("/")[0]! : null;
+// GitHub's names for this page: "Collaborators and teams" where an org owns the repository.
+const heading = org !== null ? "Collaborators and teams" : "Collaborators";
 const invites = view.invites;
 const teams = view.teams;
 // The add-a-team menu: the org's first 100 teams as suggestions; past them, any team's name typed.
@@ -115,8 +125,8 @@ const values = editing && !formError ? { login: editing.login, permission: editi
 const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
-<SettingsLayout title="Access" repo={{ name, detail: repo, openPulls: found.openPulls }} current="access">
-  <PageHeader title="Access" description="Who can access this repository and what each can do. A writer can be limited to some branches, which keeps an agent on its own.">
+<SettingsLayout title={heading} repo={{ name, detail: repo, openPulls: found.openPulls }} current="access">
+  <PageHeader title={heading} description="Who can access this repository and what each can do. A writer can be limited to some branches, which keeps an agent on its own.">
     {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add users or agents</Button>}
   </PageHeader>
   <div class="stack-lg">
@@ -168,12 +178,13 @@ const writes = (p: Permission) => order[p] <= order.push;
 
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
-        <h2 id="direct-h">Users and agents</h2>
-        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access{collaborators.some((c) => c.maker !== null) && " or through the agent that made them"}</p>
+        <h2 id="direct-h">People and agents</h2>
+        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> given access here</p>
       </div>
+      {org !== null && <p class="set-sub ink-links">Besides these, {org}’s owners administer it, every member of {org} has {ownsOrg ? <a href={`${orgSettingsPath(org)}/member-privileges`}>its base permissions</a> : "its base permissions"} on it, and {org}’s agents what their grants give. <a href={peoplePath(name)}>Everyone who can reach it</a> is on People.</p>}
       <div class="set-sheet">
         {collaborators.length === 0 ? (
-          <p class="set-empty">Only administrators. No user or agent has been given access to this repository directly.</p>
+          <p class="set-empty">Nobody has been given access here{org !== null ? `: it’s reached through ${org}` : ": only its administrators reach it"}.</p>
         ) : (
           <ul class="set-rows" aria-labelledby="direct-h">
             {collaborators.map((c) => (
@@ -182,7 +193,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                   <div class="set-who">
                     <IdentityMark name={c.login} kind={c.type} size={32} />
                     <div class="set-row-main">
-                      <p class="set-row-h"><a href={accountPath(c.login, c.type)} class="set-name">{c.login}</a> <span class="set-kind">{c.type === "Bot" ? "agent" : "user"}</span></p>
+                      <p class="set-row-h"><a href={accountPath(c.login, c.type)} class="set-name">{c.login}</a>{c.type === "Bot" && <> <Label size="sm">Agent</Label></>}</p>
                       {/* A cap that leaves nothing leads: the grant below it doesn't hold. */}
                       {c.limitedBy?.permission === null && (
                         <p class="set-row-d"><Label variant="attention" size="sm">no access</Label> <a href={accountPath(c.limitedBy.login, c.limitedBy.type)}>{c.limitedBy.login}</a> has none here, and an agent can do no more than whoever it works for.</p>
@@ -208,12 +219,12 @@ const writes = (p: Permission) => order[p] <= order.push;
                   {manage && removing !== c && (
                     <div class="set-row-side">
                       <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
-                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={c.maker === null ? `Remove ${c.login}` : `Shut out ${c.login}`}>{c.maker === null ? "Remove…" : "Shut out…"}</Button>
+                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}’s access`}>Remove…</Button>
                     </div>
                   )}
                 </div>
                 {removing === c && c.maker !== null && (
-                  <Confirm id="remove" title={`Shut out ${c.login}?`} action={back} value="remove" confirm="Yes, shut it out" cancel={back}>
+                  <Confirm id="remove" title={`Remove ${c.login}’s access?`} action={back} value="remove" confirm="Yes, remove access" cancel={back}>
                     {c.login} and any agent it made lose access here at once: git and the API alike. {c.maker} keeps its own. What a public repository shows everyone stays.
                     <input slot="fields" type="hidden" name="login" value={c.login} />
                     <input slot="fields" type="hidden" name="maker" value={c.maker} />
@@ -236,7 +247,7 @@ const writes = (p: Permission) => order[p] <= order.push;
     {view.shutOut.length > 0 && (
       <section aria-labelledby="shut-h" class="set-sec">
         <div class="set-head">
-          <h2 id="shut-h">Shut out</h2>
+          <h2 id="shut-h">Access removed</h2>
           <p class="set-count">{view.shutOut.length === 1 ? "1 agent kept out, whatever its maker can do here" : `${view.shutOut.length} agents kept out, whatever their makers can do here`}</p>
         </div>
         <div class="set-sheet">
@@ -289,7 +300,11 @@ const writes = (p: Permission) => order[p] <= order.push;
         </div>
         <div class="set-sheet">
           {teams.length === 0 ? (
-            <p class="set-empty">No team of {owner} has been granted this repository.</p>
+            <p class="set-empty ink-links">
+              {ownsOrg && orgTeams.length === 0 && !orgTeamsMore
+                ? <>{owner} has no teams yet. <a href={`${teamPath(owner)}#new-team`}>Make a team</a>, and it can be given this repository here.</>
+                : `No team of ${owner} has been given this repository.`}
+            </p>
           ) : (
             <ul class="set-rows" aria-labelledby="teams-h">
               {teams.map((t) => (

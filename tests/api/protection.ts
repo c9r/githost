@@ -269,7 +269,6 @@ export async function protection(t: Helpers, c: CollabRepo) {
           true,
           ["ci/test", "ci/lint"],
           2,
-          false,
           [walt.name],
           true,
           false,
@@ -1046,7 +1045,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         [
           "blocked",
           "code owner review required",
-          `approval needed from @${lc(alice.name)}`,
+          `approval needed from @${lc(alice.name)} (for /lib/)`,
         ],
         `author's set ${JSON.stringify(p.merge_blockers)}`,
       );

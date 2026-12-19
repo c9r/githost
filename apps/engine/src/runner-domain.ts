@@ -8,6 +8,7 @@
 // takes as final, so it stops asking; and a Container an old dispatch left running is ended.
 import { DurableObject } from "cloudflare:workers";
 import type { EngineEnv } from "./cloudflare.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 export class RunnerDomain extends DurableObject<EngineEnv> {
   constructor(ctx: RunnerDomain["ctx"], env: EngineEnv) {
@@ -39,3 +40,6 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
     await this.ctx.storage.deleteAll();
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(RunnerDomain);

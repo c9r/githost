@@ -723,7 +723,11 @@ pub(crate) fn index(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::in
     let f = gix_pack::index::File::at(&part, gix::hash::Kind::Sha1)?;
     f.verify_checksum(&mut gix::progress::Discard, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| format!("index {k}: {e}"))?;
     std::fs::rename(&part, &path).at(&path)?;
-    Ok(Some(f))
+    // Opened again where it's kept: a File names the path it was opened at, and readable.rs opens a
+    // fresh pack's index by that name. As the .part, gone by then, every first read by id on an
+    // engine with nothing cached failed.
+    drop(f);
+    Ok(Some(gix_pack::index::File::at(&path, gix::hash::Kind::Sha1)?))
 }
 
 /// Delete the cached indexes no receive has used for INDEX_MAX_AGE (packs since merged away, or
@@ -1403,7 +1407,7 @@ mod tests {
     }
 
     /// A code read fills no hidden pack (repo's `lazy`) unless it names an object the visible
-    /// packs lack: a read at a visible tip never pulls a rewrite's old history onto a cold engine.
+    /// packs lack: a read at a visible tip never pulls a rewrite's old history onto an engine.
     /// A web commit on a kept-only commit is in a visible pack, but its diff reads the hidden
     /// parent: repo marks that write `moved`, so it lists nothing lazy, and if it ever didn't, the
     /// backstop reads again with every pack and still answers.
@@ -1441,6 +1445,9 @@ mod tests {
         let read = |data: &str, commit: &str| {
             let cfg = Cfg { data: root.join(data), ..crate::upload_tests::cfg(&url) };
             let body = json!({"repo": "r", "packs": ["r/vis.pack", "r/hid.pack", "r/web.pack"], "lazy": ["r/hid.pack"], "oid": commit});
+            // The visible packs filled already: a cold engine reads a commit by range (by_range.rs),
+            // its packs' indexes all read and nothing filled, so it's a warm one that fills.
+            drop(crate::View::of(&cfg, "r", &["r/vis.pack".to_owned(), "r/web.pack".to_owned()]).unwrap());
             lock(&log).clear();
             let status = match crate::code::handle(&cfg, "commit", &serde_json::to_vec(&body).unwrap(), None) {
                 crate::api::Out::Json(s, v) => (s, v),

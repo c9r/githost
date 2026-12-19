@@ -204,6 +204,10 @@ export class KeyDoor extends WorkerEntrypoint<
   Partial<AgentKeys.KeyDoorProps>
 > {
   override async fetch(req: Request): Promise<Response> {
+    // As the start that registered this intercept said. An intercept outlives a deploy with the props it
+    // was given (githost#87), so a field added here is absent for
+    // every container, CI job or mirror push already running: only the three fields every door has had are
+    // required, and each later one says what its absence means (`upgrade`: not upgraded).
     const { caller, host, standIns, upgrade } = this.ctx.props;
     const opens = this.env.KEYS_PRIVATE_KEYS;
     if (

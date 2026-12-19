@@ -209,7 +209,11 @@ interface FieldPatch {
   readonly iteration: IterationSave | null;
 }
 
-/** An issue's or pull request's facts, copied into each item it is (ISSUES-DB.md). */
+/**
+ * An issue's or pull request's facts, copied into each item it is (ISSUES-DB.md): what a Project sorts,
+ * filters and draws. Never its text, which a copy would go on showing after someone took it out of
+ * the issue: GET /items/texts reads it from the issue, for whoever asks.
+ */
 interface ContentFacts {
   readonly repoId: number;
   readonly owner: string;
@@ -217,7 +221,6 @@ interface ContentFacts {
   readonly number: number;
   readonly isPull: boolean;
   readonly title: string;
-  readonly body: string;
   readonly state: "open" | "closed";
   readonly stateReason: string | null;
   readonly merged: boolean;
@@ -241,6 +244,8 @@ interface ContentFacts {
   readonly parentTitle?: string | null | undefined;
   /** A draft pull request; absent before 4b, and false for an issue. */
   readonly draft?: boolean | undefined;
+  /** Blocked by an open issue (GitHub's Blocked icon); absent: not blocked. */
+  readonly blocked?: boolean | undefined;
   readonly subIssues: { readonly total: number; readonly completed: number };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -315,9 +320,20 @@ interface ValueSet {
     | null;
 }
 
+/**
+ * A value set by names, as people say it: the field's name, and an option's or iteration's name, a
+ * date, text or a number (null clears it). The Project resolves it against its fields.
+ */
+interface NamedSet {
+  readonly field: string;
+  readonly value: string | number | null;
+}
+
 /** PATCH /items/:id: values set, archived or not, and a draft's own title, body and assignees. */
 interface ItemPatch {
   readonly values: readonly ValueSet[];
+  /** Values by names (mcp's project_set_item): one write, no read of the fields first. */
+  readonly named: readonly NamedSet[];
   readonly archived: boolean | null;
   readonly draft: {
     readonly title: string | null;
@@ -392,6 +408,87 @@ interface FactsAnswer {
   readonly status: ItemStatus;
 }
 
+/**
+ * POST /items/:id/convert (GitHub's convertProjectV2DraftIssueItemToIssue): the repository a draft
+ * becomes an issue in, as the front resolved it. The item keeps its id, place and values.
+ */
+interface ItemConvert {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+}
+
+/** GitHub's built-in workflows that set an item's Status (ProjectV2Workflow), by what sets them off. */
+type WorkflowKind =
+  | "item_added"
+  | "item_reopened"
+  | "item_closed"
+  | "pull_request_merged";
+
+/**
+ * Each workflow as GitHub has it: its number and name, on or off by default, and the Status option
+ * it sets by default, by name (a Project without that option sets nothing).
+ */
+const WORKFLOWS: readonly {
+  readonly kind: WorkflowKind;
+  readonly number: number;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly status: string;
+}[] = [
+  {
+    kind: "item_added",
+    number: 1,
+    name: "Item added to project",
+    enabled: false,
+    status: "Todo",
+  },
+  {
+    kind: "item_reopened",
+    number: 2,
+    name: "Item reopened",
+    enabled: false,
+    status: "In Progress",
+  },
+  {
+    kind: "item_closed",
+    number: 3,
+    name: "Item closed",
+    enabled: true,
+    status: "Done",
+  },
+  {
+    kind: "pull_request_merged",
+    number: 4,
+    name: "Pull request merged",
+    enabled: true,
+    status: "Done",
+  },
+];
+
+/** A workflow as a Project runs it now: on or off, and the Status option it sets (null: none here). */
+interface WorkflowVal {
+  readonly number: number;
+  readonly kind: WorkflowKind;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly optionId: string | null;
+  /** When someone last changed it; null for GitHub's default, unchanged. */
+  readonly updatedAt: number | null;
+}
+
+/** PATCH /workflows/:number: turned on or off, and the Status option it sets; null leaves either as it is. */
+interface WorkflowPatch {
+  readonly enabled: boolean | null;
+  readonly optionId: string | null;
+}
+
+/** GET /workflows: every workflow in order, with the Project, its fields and the caller's role. */
+type FramedWorkflows = Framed & {
+  readonly role: ProjectRole;
+  readonly workflows: readonly WorkflowVal[];
+};
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -414,6 +511,8 @@ interface ProjectVal {
   readonly baseRole: ProjectRole | "none";
   /** The repository folder it's the board of, `<repoId>:<path>`; null for none. */
   readonly folder: string | null;
+  /** An organization's template, offered to start new Projects from (markProjectV2AsTemplate). */
+  readonly template: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -427,6 +526,74 @@ interface ProjectCreate {
   readonly number: number;
   readonly title: string;
   readonly creator: ProjectPerson;
+  /** What a copy takes from the Project it copies (copyProjectV2); null for a new one. */
+  readonly template: ProjectTemplate | null;
+}
+
+/** A custom field as a copy takes it: the source's id, so its views and values can name it. */
+interface TemplateField {
+  readonly fieldId: number;
+  readonly name: string;
+  readonly dataType: CustomFieldType;
+  readonly options: readonly OptionSave[];
+  readonly iteration: IterationSave | null;
+}
+
+/** A view as a copy takes it, naming the source's field ids. */
+interface TemplateView {
+  readonly name: string;
+  readonly layout: ViewLayout;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[];
+  readonly sortBy: readonly ViewSort[];
+  readonly groupBy: readonly number[];
+  readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums;
+  readonly roadmap: RoadmapSettings;
+  readonly columns: ColumnSettings;
+}
+
+/** A draft as a copy takes it, with its custom fields' values (the source's field ids). */
+interface TemplateDraft {
+  readonly title: string;
+  readonly body: string;
+  readonly values: readonly ValueSet[];
+}
+
+/**
+ * What copyProjectV2 copies, GitHub's: the description and README, Status's options, the custom
+ * fields, the views, the workflows, and the drafts when asked (at most MAX_COPIED_DRAFTS). Issues
+ * and pull requests stay in the Project they're in; nobody's role is copied.
+ */
+interface ProjectTemplate {
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly status: readonly OptionSave[] | null;
+  /** The source's built-in fields by id, so its views can name them: they're matched here by name. */
+  readonly builtIn: readonly {
+    readonly fieldId: number;
+    readonly name: string;
+  }[];
+  readonly fields: readonly TemplateField[];
+  readonly views: readonly TemplateView[];
+  readonly workflows: readonly {
+    readonly kind: WorkflowKind;
+    readonly enabled: boolean;
+    readonly optionId: string | null;
+  }[];
+  readonly drafts: readonly TemplateDraft[];
+}
+
+/** The most drafts a copy takes, in their order. */
+const MAX_COPIED_DRAFTS = 100;
+
+/** POST /copy (copyProjectV2): the new Project's owner, as the front resolved it, and its title. */
+interface ProjectCopy {
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly title: string;
+  readonly includeDrafts: boolean;
 }
 
 /** PATCH /: what changes, GitHub's updateProjectV2; null leaves it. */
@@ -434,8 +601,12 @@ interface ProjectPatch {
   readonly title: string | null;
   readonly shortDescription: string | null;
   readonly readme: string | null;
+  /** The README the new one was written over: another there now is a 409. Null doesn't ask. */
+  readonly readmeWas: string | null;
   readonly public: boolean | null;
   readonly closed: boolean | null;
+  /** markProjectV2AsTemplate / unmarkProjectV2AsTemplate: an organization's Project only. */
+  readonly template: boolean | null;
 }
 
 /** GET /: the Project and what the caller may do there. */
@@ -537,7 +708,11 @@ interface ViewVal {
   readonly updatedAt: number;
 }
 
-/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+/**
+ * POST /views, GitHub's body: `visibleFields` null for the layout's default fields. githost's own
+ * settings ride along (null for the default), so a view is made whole in one write: "Save as new
+ * view" and Duplicate are one create.
+ */
 interface ViewCreate {
   readonly name: string;
   readonly layout: ViewLayout;
@@ -546,6 +721,10 @@ interface ViewCreate {
   readonly sortBy: readonly ViewSort[];
   readonly groupBy: readonly number[];
   readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
 }
 
 /** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
@@ -562,6 +741,12 @@ interface ViewPatch {
   readonly fieldSums: FieldSums | null;
   readonly roadmap: RoadmapSettings | null;
   readonly columns: ColumnSettings | null;
+  /**
+   * Its new place among the views: after the view numbered `viewNumber`, or first for null
+   * (updateProjectV2ViewPosition, as GitHub's updateProjectV2ItemPosition places an item); null
+   * leaves it.
+   */
+  readonly after: { readonly viewNumber: number | null } | null;
 }
 
 /** A view's routes' answer: the view, with the Project and its fields to shape it. */
@@ -607,6 +792,12 @@ interface GridQuery {
   readonly page: GridPage;
   /** The slice value to show (a Slice value's key); null for every item. */
   readonly slice: CellKey | null;
+  /** The field to slice by, `{field: null}` for none; null: the view's own. */
+  readonly sliceBy: { readonly field: number | null } | null;
+  /** null: the view's own. */
+  readonly fieldSums: FieldSums | null;
+  /** The fields whose values its rows carry: an unsaved choice of them; null: the view's own. */
+  readonly visibleFields: readonly number[] | null;
 }
 
 /** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */
@@ -831,6 +1022,39 @@ type ViewPage =
 interface ViewItemsQuery {
   readonly first: number;
   readonly after: string | null;
+  /** As ItemsQuery's. */
+  readonly texts: boolean;
+}
+
+/** GET /items: a page of items in order. */
+interface ItemsQuery {
+  readonly archived: Archived;
+  readonly first: number;
+  readonly after: string | undefined;
+  /**
+   * The page's texts will be asked for: it ends before its items come from more than
+   * MAX_TEXT_REPOS repositories, so one GET /items/texts answers them all. The next page goes on.
+   */
+  readonly texts: boolean;
+}
+
+/** The most repositories one GET /items/texts reads: one call each. */
+const MAX_TEXT_REPOS = 20;
+
+/** GET /items/texts: what each item's issue or pull request says now; one the caller can't read isn't here. */
+interface ItemTexts {
+  readonly texts: readonly { readonly itemId: number; readonly body: string }[];
+}
+
+/** As many of `items`, in order, as come from at most MAX_TEXT_REPOS repositories. */
+function withinTextRepos(items: readonly ItemVal[]): readonly ItemVal[] {
+  const repos = new Set<number>();
+  const past = items.findIndex((i) => {
+    const f = contentFacts(i.content);
+    if (f !== undefined) repos.add(f.repoId);
+    return repos.size > MAX_TEXT_REPOS;
+  });
+  return past === -1 ? items : items.slice(0, past);
 }
 
 /** The most items a cell's page holds, and the most groups a first answer holds. */
@@ -859,6 +1083,14 @@ type FramedItem = Framed & { readonly item: ItemVal };
 /** A write's answer: the item now, and what it changed as it was (ItemBefore). */
 type ChangedItem = FramedItem & { readonly before: ItemBefore };
 type FramedItems = Framed & { readonly page: Page<ItemVal> };
+/**
+ * GET /views/:n/items's answer: the page, with the view it's of and every view (≤ MAX_VIEWS), so
+ * one call draws a view and its tabs. View 0 asks for the first view.
+ */
+type FramedViewItems = FramedItems & {
+  readonly view: ViewVal;
+  readonly views: readonly ViewVal[];
+};
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -932,7 +1164,19 @@ export type {
   FactsTold,
   ItemStatus,
   CustomFieldType,
+  ItemsQuery,
+  ItemTexts,
   DraftAdd,
+  ProjectCopy,
+  ProjectTemplate,
+  TemplateDraft,
+  TemplateField,
+  TemplateView,
+  FramedWorkflows,
+  WorkflowKind,
+  WorkflowPatch,
+  WorkflowVal,
+  ItemConvert,
   DraftFacts,
   FieldCreate,
   FieldIteration,
@@ -945,12 +1189,14 @@ export type {
   ChangedItem,
   FramedItem,
   FramedItems,
+  FramedViewItems,
   ItemAdd,
   ItemContent,
   StandingAnswer,
   StoredContent,
   ItemBefore,
   ItemMove,
+  NamedSet,
   ItemPatch,
   ItemVal,
   ItemValue,
@@ -972,6 +1218,8 @@ export type {
   ValueSet,
 };
 export {
+  WORKFLOWS,
+  MAX_COPIED_DRAFTS,
   MAX_GROUPS,
   MAX_PER_CELL,
   COLUMNS_DEFAULT,
@@ -995,6 +1243,8 @@ export {
   REPO_RANK,
   MAX_COLLABORATORS,
   MAX_STANDING_REPOS,
+  MAX_TEXT_REPOS,
+  withinTextRepos,
   contentFacts,
   projectName,
 };

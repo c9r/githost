@@ -48,8 +48,10 @@ const BOUNDS = {
   list: 3,
   /** The Project in the directory (1), the Project (1). */
   one: 2,
-  /** And the repository's id from the directory (1). */
-  addItem: 3,
+  /** Items, a page, one read or changed: as `one`, and what their issues say now (1). */
+  items: 3,
+  /** As `items`, and the repository's id from the directory (1). */
+  addItem: 4,
   /** And the owner's login by its id, GitHub's `/user/:user_id` path (1). */
   userDraft: 3,
 } as const;
@@ -153,7 +155,7 @@ function projectShape(origin: string, p: Projects.ProjectVal) {
     deleted_at: null,
     deleted_by: null,
     state: p.closedAt === null ? "open" : "closed",
-    is_template: false,
+    is_template: p.template,
     latest_status_update: null,
   };
 }
@@ -181,7 +183,7 @@ function listedShape(origin: string, p: DirectoryProject) {
     deleted_at: null,
     deleted_by: null,
     state: p.closed ? "closed" : "open",
-    is_template: false,
+    is_template: p.template,
     latest_status_update: null,
   };
 }
@@ -277,10 +279,12 @@ const labelsShape = (f: Projects.ContentFacts) =>
     description: l.description,
   }));
 
+/** `text`: what its issue or pull request says now (textsOf); null for one that couldn't be read. */
 function contentShape(
   origin: string,
   p: Projects.ProjectVal,
   item: Projects.ItemVal,
+  text: string | null,
 ) {
   const c = item.content;
   if (c.type === "DraftIssue")
@@ -306,7 +310,7 @@ function contentShape(
     ),
     number: f.number,
     title: f.title,
-    body: f.body,
+    body: text,
     state: f.state,
     state_reason: f.stateReason,
     ...urls,
@@ -438,6 +442,7 @@ function itemShape(
   p: Projects.ProjectVal,
   item: Projects.ItemVal,
   fields: readonly Projects.FieldVal[] | undefined,
+  texts: ReadonlyMap<number, string>,
 ) {
   const base = projectUrl(origin, p);
   return {
@@ -445,7 +450,7 @@ function itemShape(
     node_id: projectNodeId("ProjectV2Item", p.id, item.itemId),
     project_url: base,
     content_type: item.content.type,
-    content: contentShape(origin, p, item),
+    content: contentShape(origin, p, item, texts.get(item.itemId) ?? null),
     creator: person(origin, item.creator),
     created_at: iso(item.createdAt),
     updated_at: iso(item.updatedAt),
@@ -764,11 +769,17 @@ async function getItems(call: RestCall, path: ProjectPath): Promise<Response> {
     archived: "no",
     first: perPageOf(call.url),
     after: call.url.searchParams.get("after") ?? undefined,
+    texts: true,
   });
+  const texts = await ProjectsClient.texts(
+    access(call, caller),
+    found.id,
+    page.rows,
+  );
   const origin = originOf(call.env, call.url);
   const shown = shownFields(all, asked);
   return json(
-    page.rows.map((i) => itemShape(origin, project, i, shown)),
+    page.rows.map((i) => itemShape(origin, project, i, shown, texts)),
     200,
     page.after === null ? {} : { Link: nextLink(origin, call.url, page.after) },
   );
@@ -788,12 +799,16 @@ async function getItem(
     found.id,
     numberOf(rawId),
   );
+  const texts = await ProjectsClient.texts(access(call, caller), found.id, [
+    item,
+  ]);
   return json(
     itemShape(
       originOf(call.env, call.url),
       project,
       item,
       shownFields(fields, asked),
+      texts,
     ),
   );
 }
@@ -843,8 +858,11 @@ async function postItem(call: RestCall, path: ProjectPath): Promise<Response> {
     found.id,
     add,
   );
+  const texts = await ProjectsClient.texts(access(call, caller), found.id, [
+    item,
+  ]);
   return json(
-    itemShape(originOf(call.env, call.url), project, item, undefined),
+    itemShape(originOf(call.env, call.url), project, item, undefined, texts),
     201,
   );
 }
@@ -866,6 +884,7 @@ function itemPatchOf(b: Record<string, unknown>): Projects.ItemPatch {
         return unprocessable("a value is a string, a number or null");
       return { fieldId: id, value: { raw: value } };
     }),
+    named: [],
     archived: null,
     draft: null,
     position: null,
@@ -890,6 +909,9 @@ async function patchItem(
       p,
     ),
   );
+  const texts = await ProjectsClient.texts(access(call, caller), found.id, [
+    item,
+  ]);
   return json(
     itemShape(
       originOf(call.env, call.url),
@@ -899,6 +921,7 @@ async function patchItem(
         fields,
         p.values.map((v) => v.fieldId),
       ),
+      texts,
     ),
   );
 }
@@ -937,7 +960,13 @@ async function postDraft(call: RestCall, path: ProjectPath): Promise<Response> {
     },
   );
   return json(
-    itemShape(originOf(call.env, call.url), project, item, undefined),
+    itemShape(
+      originOf(call.env, call.url),
+      project,
+      item,
+      undefined,
+      new Map(),
+    ),
     201,
   );
 }
@@ -1002,42 +1031,205 @@ const fieldIdList = (v: unknown, name: string): number[] => {
   );
 };
 
-/** GitHub's view body: {name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}. */
-function viewCreateOf(b: Record<string, unknown>): Projects.ViewCreate {
+type Body = Record<string, unknown>;
+
+const has = (b: Body, k: string): boolean =>
+  Object.hasOwn(b, k) && b[k] !== undefined;
+
+function layoutIn(v: unknown): Projects.ViewLayout {
+  return v === "table" || v === "board" || v === "roadmap"
+    ? v
+    : unprocessable("layout must be one of table, board, roadmap");
+}
+
+function filterIn(v: unknown): string | null {
+  if (v === null || typeof v === "string") return v;
+  return unprocessable("filter must be a string");
+}
+
+function sortByIn(v: unknown): Projects.ViewSort[] {
+  if (!Array.isArray(v)) return unprocessable("sort_by must be a list");
+  return v.map((pair: unknown): Projects.ViewSort => {
+    if (!Array.isArray(pair) || pair.length !== 2)
+      return unprocessable("each sort_by entry is [field_id, direction]");
+    const fieldId: unknown = pair[0];
+    const direction: unknown = pair[1];
+    if (direction !== "asc" && direction !== "desc")
+      return unprocessable("a sort direction is asc or desc");
+    return { fieldId: fieldIdList([fieldId], "sort_by")[0] ?? 0, direction };
+  });
+}
+
+const isBody = (v: unknown): v is Body =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function sliceIn(v: unknown): number | null {
+  return v === null ? null : (fieldIdList([v], "slice_by")[0] ?? 0);
+}
+
+/** viewShape's field_sums, read back: {fields, count}. */
+function sumsIn(v: unknown): Projects.FieldSums {
+  if (!isBody(v)) return unprocessable("field_sums is {fields, count}");
+  const count = v["count"] ?? false;
+  if (typeof count !== "boolean")
+    return unprocessable("field_sums.count is true or false");
+  return { fields: fieldIdList(v["fields"] ?? [], "field_sums.fields"), count };
+}
+
+/** viewShape's roadmap, read back: {start_field, target_field, zoom, markers: [{kind, field?}]}. */
+function roadmapIn(v: unknown): Projects.RoadmapSettings {
+  if (!isBody(v))
+    return unprocessable(
+      "roadmap is {start_field, target_field, zoom, markers}",
+    );
+  const date = (k: string): number | null =>
+    v[k] === undefined || v[k] === null
+      ? null
+      : (fieldIdList([v[k]], "roadmap." + k)[0] ?? 0);
+  const zoom = v["zoom"] ?? "month";
+  if (zoom !== "month" && zoom !== "quarter" && zoom !== "year")
+    return unprocessable("roadmap.zoom is month, quarter or year");
+  const markers = v["markers"] ?? [];
+  if (!Array.isArray(markers))
+    return unprocessable("roadmap.markers must be a list");
+  return {
+    startField: date("start_field"),
+    targetField: date("target_field"),
+    zoom,
+    markers: markers.map((m: unknown): Projects.RoadmapMarker => {
+      if (!isBody(m)) return unprocessable("a marker is {kind, field?}");
+      if (m["kind"] === "milestone") return { kind: "milestone" };
+      if (m["kind"] === "iteration" || m["kind"] === "date")
+        return {
+          kind: m["kind"],
+          fieldId: fieldIdList([m["field"]], "roadmap.markers.field")[0] ?? 0,
+        };
+      return unprocessable("a marker's kind is iteration, milestone or date");
+    }),
+  };
+}
+
+/** viewShape's columns, read back: {limits: {option: n}, hidden: [option]}. */
+function columnsIn(v: unknown): Projects.ColumnSettings {
+  if (!isBody(v)) return unprocessable("columns is {limits, hidden}");
+  const limits = v["limits"] ?? {};
+  const hidden = v["hidden"] ?? [];
+  if (!isBody(limits) || !Array.isArray(hidden))
+    return unprocessable("columns is {limits: {option: n}, hidden: [option]}");
+  return {
+    limits: Object.fromEntries(
+      Object.entries(limits).map(([k, n]) => [
+        k,
+        typeof n === "number"
+          ? n
+          : unprocessable("a column's limit is a number"),
+      ]),
+    ),
+    hidden: hidden.map((h: unknown) =>
+      typeof h === "string"
+        ? h
+        : unprocessable("columns.hidden lists option ids"),
+    ),
+  };
+}
+
+/**
+ * GitHub's view body: {name, layout, filter?, visible_fields?, sort_by?, group_by?,
+ * vertical_group_by?}, and githost's own settings as viewShape gives them (slice_by, field_sums,
+ * roadmap, columns), so a view read is a view that can be made again.
+ */
+function viewCreateOf(b: Body): Projects.ViewCreate {
   const name = b["name"];
   if (typeof name !== "string") return unprocessable("name is required");
-  const layout = b["layout"];
-  if (layout !== "table" && layout !== "board" && layout !== "roadmap")
-    return unprocessable("layout must be one of table, board, roadmap");
-  const filter = b["filter"];
-  if (filter !== undefined && filter !== null && typeof filter !== "string")
-    return unprocessable("filter must be a string");
-  const sortBy = b["sort_by"] ?? [];
-  if (!Array.isArray(sortBy)) return unprocessable("sort_by must be a list");
   return {
     name,
-    layout,
-    filter: typeof filter === "string" ? filter : null,
-    visibleFields:
-      b["visible_fields"] === undefined
-        ? null
-        : fieldIdList(b["visible_fields"], "visible_fields"),
-    sortBy: sortBy.map((pair: unknown): Projects.ViewSort => {
-      if (!Array.isArray(pair) || pair.length !== 2)
-        return unprocessable("each sort_by entry is [field_id, direction]");
-      const fieldId: unknown = pair[0];
-      const direction: unknown = pair[1];
-      if (direction !== "asc" && direction !== "desc")
-        return unprocessable("a sort direction is asc or desc");
-      return { fieldId: fieldIdList([fieldId], "sort_by")[0] ?? 0, direction };
-    }),
-    groupBy:
-      b["group_by"] === undefined ? [] : fieldIdList(b["group_by"], "group_by"),
-    verticalGroupBy:
-      b["vertical_group_by"] === undefined
-        ? []
-        : fieldIdList(b["vertical_group_by"], "vertical_group_by"),
+    layout: layoutIn(b["layout"]),
+    filter: has(b, "filter") ? filterIn(b["filter"]) : null,
+    visibleFields: has(b, "visible_fields")
+      ? fieldIdList(b["visible_fields"], "visible_fields")
+      : null,
+    sortBy: has(b, "sort_by") ? sortByIn(b["sort_by"]) : [],
+    groupBy: has(b, "group_by") ? fieldIdList(b["group_by"], "group_by") : [],
+    verticalGroupBy: has(b, "vertical_group_by")
+      ? fieldIdList(b["vertical_group_by"], "vertical_group_by")
+      : [],
+    sliceBy: has(b, "slice_by") ? sliceIn(b["slice_by"]) : null,
+    fieldSums: has(b, "field_sums") ? sumsIn(b["field_sums"]) : null,
+    roadmap: has(b, "roadmap") ? roadmapIn(b["roadmap"]) : null,
+    columns: has(b, "columns") ? columnsIn(b["columns"]) : null,
   };
+}
+
+/**
+ * PATCH …/views/:view_number, githost's (GitHub's REST makes views and changes none): the create's
+ * body, each key optional, absent leaving it; `slice_by: null` clears the slice, and `after` places
+ * the view after another (its number), or first for null.
+ */
+function viewPatchOf(b: Body): Projects.ViewPatch {
+  const name = b["name"];
+  if (has(b, "name") && typeof name !== "string")
+    return unprocessable("name must be a string");
+  const after = b["after"];
+  return {
+    name: typeof name === "string" ? name : null,
+    layout: has(b, "layout") ? layoutIn(b["layout"]) : null,
+    // GitHub's updateProjectV2View: "" clears the filter.
+    filter: has(b, "filter") ? (filterIn(b["filter"]) ?? "") : null,
+    visibleFields: has(b, "visible_fields")
+      ? fieldIdList(b["visible_fields"], "visible_fields")
+      : null,
+    sortBy: has(b, "sort_by") ? sortByIn(b["sort_by"]) : null,
+    groupBy: has(b, "group_by") ? fieldIdList(b["group_by"], "group_by") : null,
+    verticalGroupBy: has(b, "vertical_group_by")
+      ? fieldIdList(b["vertical_group_by"], "vertical_group_by")
+      : null,
+    sliceBy: has(b, "slice_by") ? { field: sliceIn(b["slice_by"]) } : null,
+    fieldSums: has(b, "field_sums") ? sumsIn(b["field_sums"]) : null,
+    roadmap: has(b, "roadmap") ? roadmapIn(b["roadmap"]) : null,
+    columns: has(b, "columns") ? columnsIn(b["columns"]) : null,
+    after: has(b, "after")
+      ? {
+          viewNumber:
+            after === null ? null : (fieldIdList([after], "after")[0] ?? 0),
+        }
+      : null,
+  };
+}
+
+/** @route GET /api/v3/{orgs,users}/:owner/projectsV2/:project_number/views */
+async function getViews(call: RestCall, path: ProjectPath): Promise<Response> {
+  const caller = await callerOf(call, READ_METER);
+  const found = await located(call, path);
+  const { project, views } = await ProjectsClient.views(
+    access(call, caller),
+    found.id,
+  );
+  const origin = originOf(call.env, call.url);
+  return json(views.map((v) => viewShape(origin, project, v)));
+}
+
+/** @route GET, PATCH, DELETE /api/v3/{orgs,users}/:owner/projectsV2/:project_number/views/:view_number */
+async function oneView(
+  call: RestCall,
+  path: ProjectPath,
+  rawView: string,
+): Promise<Response> {
+  const m = call.request.method;
+  const caller = await callerOf(call, m === "GET" ? READ_METER : WRITE_METER);
+  const number = numberOf(rawView);
+  const patch =
+    m === "PATCH" ? viewPatchOf(await bodyOf(call.request)) : undefined;
+  const found = await located(call, path);
+  const a = access(call, caller);
+  if (m === "DELETE") {
+    await ProjectsClient.deleteView(a, found.id, number);
+    return new Response(null, { status: 204 });
+  }
+  const { project, view } =
+    patch === undefined
+      ? await ProjectsClient.view(a, found.id, number)
+      : await ProjectsClient.patchView(a, found.id, number, patch);
+  return json(viewShape(originOf(call.env, call.url), project, view));
 }
 
 /** @route GET /api/v3/{orgs,users}/:owner/projectsV2/:project_number/views/:view_number/items */
@@ -1060,11 +1252,17 @@ async function getViewItems(
   } = await ProjectsClient.viewItems(access(call, caller), found.id, view, {
     first: perPageOf(call.url),
     after: call.url.searchParams.get("after"),
+    texts: true,
   });
+  const texts = await ProjectsClient.texts(
+    access(call, caller),
+    found.id,
+    page.rows,
+  );
   const origin = originOf(call.env, call.url);
   const shown = shownFields(all, asked);
   return json(
-    page.rows.map((i) => itemShape(origin, project, i, shown)),
+    page.rows.map((i) => itemShape(origin, project, i, shown, texts)),
     200,
     page.after === null ? {} : { Link: nextLink(origin, call.url, page.after) },
   );
@@ -1165,15 +1363,21 @@ async function routeProjects(
     s[6] === "items"
   )
     return m === "GET" ? await getViewItems(call, path, rawId) : notAllowed();
+  // GitHub names a person's Project's owner by id on its views path (`/users/{user_id}`); a login
+  // works too, and costs no read.
+  const viewsPath = async (): Promise<ProjectPath> =>
+    root === "users"
+      ? { ...path, owner: await ownerLoginOf(call, owner) }
+      : path;
   if (s.length === 5 && part === "views")
-    // GitHub names a person's Project's owner by id here (`/users/{user_id}`); a login works too.
     return m === "POST"
-      ? await postView(
-          call,
-          root === "users"
-            ? { ...path, owner: await ownerLoginOf(call, owner) }
-            : path,
-        )
+      ? await postView(call, await viewsPath())
+      : m === "GET"
+        ? await getViews(call, await viewsPath())
+        : notAllowed();
+  if (s.length === 6 && part === "views" && rawId !== undefined)
+    return m === "GET" || m === "PATCH" || m === "DELETE"
+      ? await oneView(call, await viewsPath(), rawId)
       : notAllowed();
   if (s.length === 5 && part === "drafts" && root === "orgs")
     return m === "POST" ? await postDraft(call, path) : notAllowed();

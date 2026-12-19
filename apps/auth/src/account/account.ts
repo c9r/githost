@@ -13,6 +13,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type * as Budget from "../budget/budget.ts";
 import type { Env } from "../cloudflare.ts";
+import type * as RateLimitMemory from "../ratelimit/ratelimit-memory.ts";
 import type { Caller } from "../route-guard.ts";
 import type * as Session from "../session/session.ts";
 
@@ -175,12 +176,14 @@ interface AccountContext {
   readonly env: Env;
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
-  /** This object's name, `a<accountId>`. */
+  /** This object's name, `a<accountId>`, from its row: the runtime may start it without one. */
   readonly selfName: string;
   /** The account row: every write that changes it reassigns it. */
   entity: AccountVal;
   /** The queued message running now, if any (lib's actor queue). */
   activeStream: AbortController | undefined;
+  /** The rate limits' buckets, leases and caps, held for this wake (ratelimit-memory.ts). */
+  readonly rate: RateLimitMemory.Memory;
 }
 
 /** The Context, and who is calling (route-guard.ts): what a route's ops take. */
@@ -189,6 +192,12 @@ interface AccountContextAccess {
   readonly caller: Caller;
   /** The request's id, carried into the seals it signs. */
   readonly rid: string;
+  /**
+   * Who the caller is to this agent, as another object said it during this request, by question
+   * (AccountOps.askOnce). Only a read that judges several things at once sets it (GET /page): a
+   * change judges with an answer of its own.
+   */
+  readonly asked?: Map<string, Promise<unknown>>;
 }
 
 /** GET /site-admin: whether this account is a site administrator (auth's own check). */

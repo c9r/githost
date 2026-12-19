@@ -4,14 +4,14 @@
 // secret reaches every agent's machine that works in it, so an agent never sets one, nor a token made
 // without signing in.
 //
-// Two names aren't kept here: CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON hold a Claude
-// subscriber's credentials, which only a site administrator sets, at an account (auth's codespaces-ops.ts).
-// Neither is read from a repository: the runtime's credential is its owner account's, the login a person's.
+// Names are lib's one rule (secret-names.ts), asked by the keys object as a value is set: the subscription's
+// two names are never kept at a repository.
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
 import { requireChosen } from "../keys/keys-http.ts";
+import * as Can from "../repo/can.ts";
 import { can } from "../repo/can.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -21,12 +21,6 @@ import type * as Codespaces from "./codespaces.ts";
 import * as CodespacesClient from "./codespaces-client.ts";
 import * as CodespacesOps from "./codespaces-ops.ts";
 import { REPO_CODESPACES_ROUTES } from "./codespaces-routes.ts";
-
-/** Names a repository doesn't keep (the header). */
-const ACCOUNT_ONLY: readonly string[] = [
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "REMOTE_CONTROL_CREDENTIALS_JSON",
-];
 
 const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
@@ -51,6 +45,53 @@ function valueOf(
   return undefined;
 }
 
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/**
+ * POST /codespaces/may-write, on api's `codespaces-start` claim for an agent: may it write here as it stands,
+ * its chain capping its role (canNow). A refusal (403 or 404) is no; anything else throws, so a
+ * start that can't be told gets nothing of this repository's.
+ */
+async function mayWrite(
+  access: Repo.ContextAccess,
+  body: Record<string, unknown>,
+): Promise<{ readonly may: boolean }> {
+  const { claims } = access;
+  if (claims?.kind !== "service" || claims.acting.kind !== "for")
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "This route takes a claim for an agent",
+    });
+  const ownerId = body["ownerId"];
+  const chain = body["chain"];
+  if (!isId(ownerId) || !Array.isArray(chain) || !chain.every(isId))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message:
+        "ownerId is an account's id, and chain those of the accounts above it",
+    });
+  try {
+    await Can.canNow(
+      access,
+      { accountId: claims.acting.id, ownerId },
+      "contents:write",
+      {},
+      chain,
+    );
+    return { may: true };
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return { may: false };
+    throw error;
+  }
+}
+
 async function routeCodespaces(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -62,6 +103,8 @@ async function routeCodespaces(
     url.pathname,
   );
   requireAccepted(route, openedOf(access));
+  if (route.path === "/codespaces/may-write")
+    return json(await mayWrite(access, await readObject(request)));
   const { subject } = await can(access, "secrets:write");
   if (subject.accountId === null)
     throw new HttpError({
@@ -90,11 +133,6 @@ async function routeCodespaces(
       return json(await CodespacesClient.get(keys, scope, name));
     case "PUT /codespaces/secrets/:name": {
       requireChosen(access);
-      if (ACCOUNT_ONLY.includes(name))
-        invalid(
-          name +
-            " holds a Claude subscriber's credentials, kept only at an account by a site administrator: /orgs/{org}/codespaces/secrets or /user/codespaces/secrets",
-        );
       const body = await readObject(request);
       const value = valueOf(body);
       const done = await CodespacesClient.put(keys, scope, name, {

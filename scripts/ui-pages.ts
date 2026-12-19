@@ -122,11 +122,6 @@ export function shots(s: Seed): Shot[] {
       path: "/geo/orbit",
     },
     {
-      id: "standing",
-      title: "Where the work stands, for someone who comes back (orbit)",
-      path: "/geo/orbit/standing",
-    },
-    {
       id: "project",
       title:
         "A project's overview: geocoding in orbit (status, plan, what's being worked)",
@@ -388,6 +383,44 @@ export function shots(s: Seed): Shot[] {
       id: "tree-deep",
       title: "Files, deep directory",
       path: `/geo/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup`,
+    },
+    { id: "wiki", title: "The wiki, on Home", path: "/geo/atlas/wiki" },
+    {
+      id: "wiki-page",
+      title:
+        "A wiki page in a folder, read by its name, in the sidebar's section",
+      path: "/geo/atlas/wiki/Architecture",
+    },
+    {
+      id: "wiki-edit",
+      title: "Editing a wiki page",
+      path: "/geo/atlas/wiki/Getting-Started/_edit",
+    },
+    {
+      id: "wiki-new",
+      title: "A new wiki page, from a link not written yet",
+      path: "/geo/atlas/wiki/_new?name=Glossary",
+    },
+    {
+      id: "wiki-missing",
+      title: "A wiki page nobody has written",
+      path: "/geo/atlas/wiki/Glossary",
+      status: 404,
+    },
+    {
+      id: "wiki-history",
+      title: "A wiki page's history",
+      path: "/geo/atlas/wiki/Architecture/_history",
+    },
+    {
+      id: "wiki-recent",
+      title: "The wiki's recent edits",
+      path: "/geo/atlas/wiki/_history",
+    },
+    {
+      id: "wiki-pages",
+      title: "Every page of the wiki",
+      path: "/geo/atlas/wiki/_pages",
     },
     {
       id: "blob",
@@ -1021,7 +1054,7 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "server-error",
-      title: "Something went wrong (500)",
+      title: "The error page (500)",
       path: "/500",
       status: 500,
     },

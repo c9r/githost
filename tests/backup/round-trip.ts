@@ -3,14 +3,20 @@
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)
 // and compare, and compare the accounts. Returns problems as readable lines.
+import { STRAY, STRAY_ROWS } from "./stray.ts";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import {
   backupAll,
   client,
   exportAccounts,
   exportRepo,
+  localPath,
   regrant,
+  parseOnly,
+  publishRestored,
+  repoPages,
   restoreAll,
   restoreRepo,
   verifyExport,
@@ -146,6 +152,313 @@ function differences(
   );
 }
 
+/**
+ * A repository's wiki (program#395), from its first page through export, verify and restore: every file
+ * of its export comes whole, who has access left to its repository, and its page is in the copy.
+ */
+async function wikiCopied(
+  base: string,
+  admin: ReturnType<typeof client>,
+  hal: string,
+  work: string,
+): Promise<string[]> {
+  const text = "A page kept in a backup.\n";
+  const halC = client(base, hal);
+  await halC.json("POST", "/api/v3/user/repos", { body: { name: "kept" } });
+  const r = await fetch(base + "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${hal}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "save_wiki_page",
+        arguments: {
+          repo: "hal/kept",
+          page: "Home",
+          content: text,
+          base: null,
+        },
+      },
+    }),
+  });
+  const said = await r.text();
+  if (!r.ok) return [`the wiki's first page: ${String(r.status)} ${said}`];
+  const dir = join(work, "export-wiki");
+  const contents = await exportRepo(admin, "hal/kept.wiki", dir);
+  const problems = (await verifyExport(dir)).map(
+    (p) => `the wiki's export: ${p}`,
+  );
+  if (contents.keys === undefined)
+    problems.push("the wiki's export stopped before its keys");
+  const grants = JSON.parse(readFileSync(join(dir, "grants.json"), "utf8")) as {
+    collaborators: unknown[];
+    teams: unknown[];
+  };
+  if (grants.collaborators.length + grants.teams.length > 0)
+    problems.push(`the wiki's export has grants: ${JSON.stringify(grants)}`);
+  await restoreRepo(admin, dir, "hal/kept-copy");
+  const page = await halC.json<{ content: string }>(
+    "GET",
+    "/api/v3/repos/hal/kept-copy/contents/Home.md",
+  );
+  const got = Buffer.from(page.content, "base64").toString("utf8");
+  if (got !== text)
+    problems.push(`the wiki's page came back as ${JSON.stringify(got)}`);
+  return problems;
+}
+
+/** hal's repositories with a wiki each (program#395), and what's set on each once its page is in. */
+const WIKIS: Readonly<Record<string, Record<string, unknown>>> = {
+  "wiki-public": { private: false },
+  "wiki-private": {},
+  "wiki-off": { has_wiki: false },
+  "wiki-archived": { archived: true },
+};
+const pageOf = (repo: string): string => `The page of ${repo}\n`;
+const wikiPage = (repo: string): string =>
+  `/api/v3/repos/hal/${repo}.wiki/contents/Home.md`;
+
+/** hal's repository deleted with its wiki before the backup, and brought back after it (deletedWiki). */
+const DELETED = "wiki-deleted";
+
+/** Each of WIKIS made by hal, its wiki holding a page that names it, and DELETED the same, then deleted. */
+async function makeWikis(
+  base: string,
+  admin: ReturnType<typeof client>,
+  hal: ReturnType<typeof client>,
+): Promise<void> {
+  for (const [name, then] of Object.entries({ ...WIKIS, [DELETED]: {} })) {
+    await hal.json("POST", "/api/v3/user/repos", {
+      body: { name, private: true },
+    });
+    await admin.json("POST", "/api/admin/repos", {
+      body: { owner: "hal", name: `${name}.wiki`, wiki: true },
+    });
+    await hal.json("PUT", wikiPage(name), {
+      body: {
+        message: "The first page",
+        content: Buffer.from(pageOf(name)).toString("base64"),
+      },
+    });
+    if (Object.keys(then).length > 0)
+      await hal.json("PATCH", `/api/v3/repos/hal/${name}`, { body: then });
+  }
+  const gone = await hal.req("DELETE", `/api/v3/repos/hal/${DELETED}`, {
+    ok: [204],
+  });
+  await gone.arrayBuffer();
+  await untilListed(admin, `hal/${DELETED}`, false);
+  await hal.json("POST", "/api/v3/user/repos", { body: { name: PLAIN } });
+  const open = await readOnce(base, "wiki-public", undefined, 200);
+  if (open.status !== 200)
+    throw new Error(
+      `the original's public wiki answers ${String(open.status)} signed out`,
+    );
+}
+
+/** Until the list a backup reads has `name`, or no longer has it, within 15 s: a delete settles in seconds. */
+async function untilListed(
+  admin: ReturnType<typeof client>,
+  name: string,
+  listed: boolean,
+): Promise<void> {
+  const t0 = Date.now();
+  for (;;) {
+    const names: string[] = [];
+    for await (const page of repoPages(admin, "/api/admin/repos?limit=500"))
+      names.push(...page);
+    if (names.includes(name) === listed) return;
+    if (Date.now() - t0 > 15_000)
+      throw new Error(
+        `${name} is ${listed ? "not listed" : "listed still"} after 15 s`,
+      );
+    await new Promise((d) => setTimeout(d, 250));
+  }
+}
+
+/**
+ * A repository deleted with its wiki is in no backup, and fails none (`first`, taken since); brought
+ * back, both are in the next, the wiki's page with it.
+ */
+async function deletedWiki(
+  admin: ReturnType<typeof client>,
+  hal: ReturnType<typeof client>,
+  first: Awaited<ReturnType<typeof backupAll>>,
+  work: string,
+): Promise<string[]> {
+  const problems: string[] = [];
+  const both = [`hal/${DELETED}`, `hal/${DELETED}.wiki`];
+  for (const name of both)
+    if (first.done.includes(name) || first.gone.includes(name))
+      problems.push(`deleted: ${name} was still listed for the backup`);
+  const kept = await hal.json<{ id: number; name: string }[]>(
+    "GET",
+    "/api/v3/user/deleted-repos",
+  );
+  const id = kept.find((r) => r.name === DELETED)?.id;
+  if (id === undefined)
+    return [...problems, `deleted: ${DELETED} isn't there to bring back`];
+  await hal.json("POST", `/api/v3/deleted-repos/${String(id)}/restore`);
+  await untilListed(admin, `hal/${DELETED}`, true);
+  const dir = join(work, "backup-brought-back");
+  const next = await backupAll(admin, dir);
+  for (const f of next.failed)
+    problems.push(`brought back: ${f.repo} failed: ${f.error}`);
+  for (const name of both) {
+    if (!next.done.includes(name)) {
+      problems.push(`brought back: ${name} isn't in the next backup`);
+      continue;
+    }
+    for (const p of await verifyExport(join(dir, ...name.split("/"))))
+      problems.push(`brought back: ${name}: ${p}`);
+  }
+  if (!next.done.includes(`hal/${DELETED}.wiki`)) return problems;
+  await restoreRepo(
+    admin,
+    join(dir, "hal", `${DELETED}.wiki`),
+    "hal/wiki-brought-back",
+  );
+  const page = await hal.json<{ content: string }>(
+    "GET",
+    "/api/v3/repos/hal/wiki-brought-back/contents/Home.md",
+  );
+  const text = Buffer.from(page.content, "base64").toString("utf8");
+  if (text !== pageOf(DELETED))
+    problems.push(
+      `brought back: the wiki's page in the backup is ${JSON.stringify(text)}`,
+    );
+  return problems;
+}
+
+/** hal's repository with no wiki, whose `.wiki` name an ordinary private repository has in the backup. */
+const PLAIN = "named-first";
+
+/**
+ * The backup in `dir` given a private repository named `<PLAIN>.wiki` before wikis were: none can be made
+ * now, so it's another's export under that name, its row tied to no repository.
+ */
+function addNamedBefore(dir: string): void {
+  const at = join(dir, "hal", `${PLAIN}.wiki`);
+  cpSync(join(dir, "hal", "wiki-private.wiki"), at, { recursive: true });
+  const table = join(at, "tables", "repo.jsonl");
+  const [head = "", row = ""] = readFileSync(table, "utf8").split("\n");
+  const { columns } = JSON.parse(head) as { columns: string[] };
+  const values = JSON.parse(row) as unknown[];
+  values[columns.indexOf("wiki_of")] = null;
+  const text = `${head}\n${JSON.stringify(values)}\n`;
+  writeFileSync(table, text);
+  const listed = join(at, "contents.json");
+  const contents = JSON.parse(readFileSync(listed, "utf8")) as {
+    tables: Record<string, { sha256: string }>;
+  };
+  const repo = contents.tables.repo;
+  if (repo === undefined) throw new Error("the export has no repo table");
+  repo.sha256 = createHash("sha256").update(text).digest("hex");
+  writeFileSync(listed, JSON.stringify(contents));
+  const index = join(dir, "backup.json");
+  const b = JSON.parse(readFileSync(index, "utf8")) as { done: string[] };
+  b.done.push(`hal/${PLAIN}.wiki`);
+  writeFileSync(index, JSON.stringify(b));
+}
+
+/** A wiki's page as `token` reads it (signed out without one): the status, and its text. */
+async function readPage(
+  base: string,
+  repo: string,
+  token?: string,
+): Promise<{ status: number; text: string | undefined }> {
+  const r = await fetch(base + wikiPage(repo), {
+    headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+  });
+  const v = (await r.json()) as { content?: string };
+  return {
+    status: r.status,
+    text:
+      v.content === undefined
+        ? undefined
+        : Buffer.from(v.content, "base64").toString("utf8"),
+  };
+}
+
+/** readPage, asked again for up to 15 s until it answers `status`: what a wiki follows reaches it within seconds (wiki/sync). */
+async function readOnce(
+  base: string,
+  repo: string,
+  token: string | undefined,
+  status: number,
+): ReturnType<typeof readPage> {
+  const t0 = Date.now();
+  let got = await readPage(base, repo, token);
+  while (got.status !== status && Date.now() - t0 < 15_000) {
+    await new Promise((d) => setTimeout(d, 250));
+    got = await readPage(base, repo, token);
+  }
+  return got;
+}
+
+/**
+ * Each wiki back with its own repository and following it: hal reads each one's own page, or none where
+ * it's turned off; nobody else reads any, until the repository it belongs to is made public, and then
+ * that one alone; an archived one takes no page.
+ */
+async function wikisBack(
+  base: string,
+  hal: string,
+  stranger: string,
+  publish: () => Promise<string[]>,
+): Promise<string[]> {
+  const problems: string[] = [];
+  const expectPage = async (
+    when: string,
+    repo: string,
+    who: string | undefined,
+    seen: boolean,
+  ): Promise<void> => {
+    const want = seen
+      ? { status: 200, text: pageOf(repo) }
+      : // Signed out, what can't be read asks for credentials, whether it's there or not.
+        { status: who === undefined ? 401 : 404, text: undefined };
+    const got = await readOnce(base, repo, who, want.status);
+    if (got.status !== want.status || got.text !== want.text)
+      problems.push(
+        `${when}: ${repo}'s wiki reads ${JSON.stringify(got)}, not ${JSON.stringify(want)}`,
+      );
+  };
+  const halC = client(base, hal);
+  for (const repo of Object.keys(WIKIS)) {
+    await expectPage("to its owner", repo, hal, repo !== "wiki-off");
+    await expectPage("to someone else", repo, stranger, false);
+    await expectPage("signed out", repo, undefined, false);
+  }
+  const put = await halC.req("PUT", wikiPage("wiki-archived"), {
+    body: { message: "no", content: "", sha: "0".repeat(40) },
+    ok: [403],
+  });
+  await put.arrayBuffer();
+  // Each follows the repository it's named for, and no other.
+  await halC.json("PATCH", "/api/v3/repos/hal/wiki-off", {
+    body: { has_wiki: true },
+  });
+  await expectPage("turned on again", "wiki-off", hal, true);
+  problems.push(...(await publish()));
+  await expectPage("made public", "wiki-public", undefined, true);
+  // The one whose name a private repository had: no wiki, and nothing of it to read.
+  await halC.json("PATCH", `/api/v3/repos/hal/${PLAIN}`, {
+    body: { private: false },
+  });
+  await expectPage("not its wiki", PLAIN, hal, false);
+  await expectPage("not its wiki", PLAIN, undefined, false);
+  for (const repo of ["wiki-private", "wiki-off", "wiki-archived"])
+    await expectPage("with another made public", repo, undefined, false);
+  return problems;
+}
+
 export async function exportRestoreCheck({
   base,
   admin,
@@ -185,6 +498,30 @@ export async function exportRestoreCheck({
   process.stderr.write(
     `[export] upa: ${rows} rows in ${Object.keys(contents.tables).length} tables, ${contents.objects.length} objects, ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
+  // A table githost doesn't know (stray.ts) came whole, and the restores below leave it in the copy.
+  if (contents.tables[STRAY]?.rows !== STRAY_ROWS)
+    problems.push(
+      `${STRAY}: ${String(contents.tables[STRAY]?.rows)} rows came, not ${String(STRAY_ROWS)}`,
+    );
+  // Git's own checksum holds for every pack githost sent, and a repeat export links them all.
+  const packs = contents.objects.filter((o) => o.path.startsWith("packs/"));
+  if (packs.length === 0 || contents.damaged !== undefined)
+    problems.push(
+      `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
+    );
+  const repeat = join(work, "export-upa-again");
+  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
+  const links = second.objects.filter(
+    (o) =>
+      o.path.startsWith("packs/") &&
+      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  ).length;
+  if (links !== packs.length)
+    problems.push(
+      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+    );
+  for (const b of await verifyExport(repeat))
+    problems.push(`the repeat export isn't whole: ${b}`);
   const bad = await verifyExport(dir);
   if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 
@@ -325,6 +662,8 @@ export async function exportRestoreCheck({
     await new Promise((d) => setTimeout(d, 200));
   }
 
+  await makeWikis(base, c, halC);
+
   // The instance backup: every repository, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
@@ -341,6 +680,12 @@ export async function exportRestoreCheck({
   }
 
   if ((b.accounts ?? 0) === 0) problems.push("backup: no accounts exported");
+  // After the instance's backup, whose own wikis are makeWikis'.
+  problems.push(...(await wikiCopied(base, c, hal.token, work)));
+
+  problems.push(...(await deletedWiki(c, halC, b, work)));
+
+  addNamedBefore(all);
 
   // A second, empty instance: the whole backup restored onto it, accounts first. Nobody there has
   // a credential until an administrator gives one, so each principal gets a new token (rotation).
@@ -366,8 +711,34 @@ export async function exportRestoreCheck({
     await byInterface("acceptance-agents/bot-a");
     const r = await restoreAll(o, all);
     const leftOut = new Set(r.accounts?.leftOut ?? []);
-    for (const f of r.failed)
+    const named = `hal/${PLAIN}.wiki`;
+    if (!r.failed.some((f) => f.repo === named) || r.done.includes(named))
+      problems.push(`restore-all: ${named}, no wiki, wasn't reported`);
+    for (const f of r.failed.filter((x) => x.repo !== named))
       problems.push(`restore-all: ${JSON.stringify(f)}`);
+    // Private until the administrator asks: it names what was public, and what isn't whole apart.
+    if (!r.wasPublic.includes("hal/wiki-public") || r.incomplete.length > 0)
+      problems.push(
+        `restore-all: was public ${JSON.stringify(r.wasPublic)}, incomplete ${JSON.stringify(r.incomplete)}`,
+      );
+    /** The one that was public, published by the administrator, who has no role there; a private one refused. */
+    const publish = async (): Promise<string[]> => {
+      const p = await publishRestored(o, all, parseOnly("hal/wiki-public"));
+      const refused = await o.req(
+        "POST",
+        `/api/repos/${encodeURIComponent("hal/wiki-private")}/restore/publish`,
+        { ok: [200, 409] },
+      );
+      await refused.arrayBuffer();
+      return [
+        ...(p.published.join() === "hal/wiki-public" && p.failed.length === 0
+          ? []
+          : [`publish: ${JSON.stringify(p)}`]),
+        ...(refused.status === 409
+          ? []
+          : ["publish: one the backup had private was made public"]),
+      ];
+    };
     for (const name of b.done)
       if (!r.done.includes(name))
         problems.push(`restore-all: ${name} not restored`);
@@ -522,6 +893,15 @@ export async function exportRestoreCheck({
     // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
     const halThere = principals.hal;
     if (halThere === undefined) throw new Error("no restored principal hal");
+    const adaThere = principals.ada;
+    if (adaThere === undefined) throw new Error("no restored principal ada");
+    for (const p of await wikisBack(
+      other.base,
+      halThere.token,
+      adaThere.token,
+      publish,
+    ))
+      problems.push(`restored on another instance: ${p}`);
     const svc = await client(other.base, halThere.token).json<
       { full_name: string }[]
     >("GET", "/api/v3/orgs/uporg/teams/core/repos");

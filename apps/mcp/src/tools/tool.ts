@@ -12,6 +12,7 @@ import type { Reads } from "@githost/directory/read";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
+import type { ProjectAccess } from "@githost/repo/projects";
 import type { DomainAccess as TenantAccess } from "@githost/repo/tenant";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { DomainAccess as SessionDomainAccess } from "../session/session.ts";
@@ -23,6 +24,8 @@ interface ToolBindings {
   /** An owner's hub: what its agents say they're on (status-tools.ts). */
   readonly TenantDomain: TenantAccess["TenantDomain"];
   readonly InboxDomain: InboxAccess["InboxDomain"];
+  /** A database Project's object (projects-tools.ts). */
+  readonly ProjectDomain: ProjectAccess["ProjectDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;
   /** mcp's own sessions: where a view's bindings are kept (S(mcp, session)). */
@@ -83,6 +86,11 @@ interface Tool {
   readonly description: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
   readonly annotations: Readonly<Record<string, boolean | string>>;
+  /**
+   * Arguments it took before and no longer lists, which a session that began then may still send
+   * (it keeps the tool list it began with): they reach the handler, which says what becomes of them.
+   */
+  readonly older?: readonly string[] | undefined;
   /** The purpose its service claims carry: what the callee's route accepts. */
   readonly purpose: string;
   /**
@@ -308,15 +316,48 @@ function unknownArgument(key: string, known: readonly string[]): string {
     : `no argument ${key}: this tool takes ${known.join(", ")}`;
 }
 
+/** Whether `schema` is a whole number's, and nothing a text could be. */
+const takesWhole = (schema: Readonly<Record<string, unknown>>): boolean => {
+  const { type } = schema;
+  return (
+    type === "integer" ||
+    (Array.isArray(type) &&
+      type.includes("integer") &&
+      !type.includes("string"))
+  );
+};
+
+/**
+ * `v` with each whole number `schema` asks for read from its digits too, at any depth: "111" is 111.
+ * A client that doesn't know an argument (a session that began before it did) sends it as text.
+ */
+function numbered(schema: unknown, v: unknown): unknown {
+  if (!isObject(schema)) return v;
+  if (typeof v === "string") {
+    const n = takesWhole(schema) && /^-?\d+$/.test(v) ? Number(v) : undefined;
+    return Number.isSafeInteger(n) ? n : v;
+  }
+  if (Array.isArray(v)) return v.map((x) => numbered(schema["items"], x));
+  const { properties } = schema;
+  if (!isObject(v) || !isObject(properties)) return v;
+  return Object.fromEntries(
+    Object.entries(v).map(([k, x]) => [
+      k,
+      numbered(Object.hasOwn(properties, k) ? properties[k] : undefined, x),
+    ]),
+  );
+}
+
 /**
  * The arguments as `schema` names them: a text is taken as `markdown` or `body`, whichever the tool
- * calls it, in the items of a list too. The message when one is given both, saying different things,
+ * calls it, in the items of a list too, and a whole number as its digits (numbered). The message when one is given both, saying different things,
  * or when one isn't in a schema that allows nothing else: a misnamed argument would otherwise be
  * dropped, and the call answer something other than what was asked.
  */
 function named(
   schema: Readonly<Record<string, unknown>>,
   args: ToolArgs,
+  older: readonly string[] = [],
 ): ToolArgs | string {
   const properties = schema["properties"];
   if (!isObject(properties)) return args;
@@ -331,7 +372,9 @@ function named(
   }
   if (schema["additionalProperties"] === false) {
     const known = Object.keys(properties);
-    const unknown = Object.keys(out).find((k) => !Object.hasOwn(properties, k));
+    const unknown = Object.keys(out).find(
+      (k) => !Object.hasOwn(properties, k) && !older.includes(k),
+    );
     if (unknown !== undefined) return unknownArgument(unknown, known);
   }
   for (const [key, property] of Object.entries(properties)) {
@@ -348,7 +391,8 @@ function named(
     }
     out = { ...out, [key]: items };
   }
-  return out;
+  const read = numbered(schema, out);
+  return isObject(read) ? read : out;
 }
 
 /** An integer argument in [lo, hi]; the message when it's out of range; undefined when absent. */

@@ -56,7 +56,7 @@ let error: string | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
 let unknown: readonly string[] = [];
 // Involving you with nothing typed: what's open and yours, latest first.
-// That's involves:@me, as GitHub's: the reviews' own "involved" is only what waits on you.
+// That's involves:@me, as GitHub's: the reviews' own "involved" is only the reviews requested of you.
 const typed = issueQuery(q, { filter: "all", kind: null, state: q === "" ? "open" : "all" });
 const asIssues = { ...typed, involves: typed.involves ?? "@me" };
 if (moved === null && q.length > MAX_QUERY) {

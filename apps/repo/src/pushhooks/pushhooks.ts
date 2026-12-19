@@ -17,8 +17,6 @@ const MAX_GLOBS = 32;
 const MAX_SPEC = 4096;
 /** The push option an admin skips the program's hooks with. */
 const SKIP_OPTION = "githost.hooks";
-/** githost's built-in hook. */
-const BUILTIN = "keep-comments";
 const MODULE = "register.ts";
 /** githost itself, for its own refusals (who may change the hooks). */
 const HOST = "githost";
@@ -130,6 +128,8 @@ interface Landed {
   readonly pull: number | null;
   /** Why its hooks on events can't comment, as far as how it landed decides it. */
   readonly problem: string | null;
+  /** Why the credential it landed with starts no agent; null: it could, or no hook here starts one. */
+  readonly startProblem: string | null;
 }
 
 /**
@@ -159,7 +159,6 @@ export type {
   Verdict,
 };
 export {
-  BUILTIN,
   COMMITS_PER_CAUSE,
   EFFECTS_PER_CAUSE,
   HOST,

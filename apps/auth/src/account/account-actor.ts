@@ -5,6 +5,7 @@ import * as AgentsActor from "../agents/agents-actor.ts";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as BillingActor from "../billing/billing-actor.ts";
 import * as BudgetActor from "../budget/budget-actor.ts";
+import * as GoalActor from "../goal/goal-actor.ts";
 import * as NoticeActor from "../notice/notice-actor.ts";
 import * as CredentialActor from "../credential/credential-actor.ts";
 import * as SessionActor from "../session/session-actor.ts";
@@ -19,6 +20,7 @@ type AccountMessage =
   | AuditActor.Message
   | BillingActor.Message
   | BudgetActor.Message
+  | GoalActor.Message
   | NoticeActor.Message
   | CredentialActor.Message
   | SessionActor.Message
@@ -32,6 +34,7 @@ const accountPolicies: Queue.Policies<AccountMessage> = {
   ...AuditActor.policies,
   ...BillingActor.policies,
   ...BudgetActor.policies,
+  ...GoalActor.policies,
   ...NoticeActor.policies,
   ...CredentialActor.policies,
   ...SessionActor.policies,
@@ -47,6 +50,8 @@ async function receiveAccountMessage(
 ): Promise<void> {
   switch (message.type) {
     case "agents/member-left":
+    case "agents/repath":
+    case "agents/retell":
       return await AgentsActor.receive(access, message);
     case "audit/deliver":
       return await AuditActor.receive(access, message);
@@ -59,7 +64,10 @@ async function receiveAccountMessage(
     case "budget/spend":
     case "budget/spent":
     case "budget/tell":
+    case "budget/told":
       return await BudgetActor.receive(access, message);
+    case "goal/message":
+      return await GoalActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);
     case "credential/retention":
@@ -72,11 +80,13 @@ async function receiveAccountMessage(
     case "session/line":
     case "session/stop":
     case "session/waited":
+    case "session/rested":
     case "session/retire":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);
     case "tree/step":
+    case "tree/notice":
       return await TreeActor.receive(access, message);
     case "usage/goal":
     case "usage/cause":

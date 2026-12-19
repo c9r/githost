@@ -469,6 +469,14 @@ function matching(
   };
 }
 
+/** Fields with no one value to slice by: projects-ops.ts refuses to save them, so an address's is left out. */
+const UNSLICEABLE: ReadonlySet<Projects.FieldType> = new Set([
+  "TITLE",
+  "REVIEWERS",
+  "LINKED_PULL_REQUESTS",
+  "SUB_ISSUES_PROGRESS",
+]);
+
 /** A grid, and every group's items by column (group key → column key → items, in order). */
 function build(input: GridInput): {
   readonly grid: Projects.Grid;
@@ -481,10 +489,13 @@ function build(input: GridInput): {
   const applied = appliedOf(view, query, fields);
   const { items: matched, errors } = matching(input, applied);
   // GitHub's slice panel: the slice field's values under the filter, each counted; then the slice.
+  const sliceBy = query.sliceBy === null ? view.sliceBy : query.sliceBy.field;
   const sliceField =
-    view.sliceBy === null
+    sliceBy === null
       ? undefined
-      : fields.find((f) => f.fieldId === view.sliceBy);
+      : fields.find(
+          (f) => f.fieldId === sliceBy && !UNSLICEABLE.has(f.dataType),
+        );
   let items = matched;
   let slice: Projects.Slice | null = null;
   if (sliceField !== undefined) {
@@ -508,23 +519,27 @@ function build(input: GridInput): {
     };
   }
   // The view's field sums over some items; null when it sums nothing.
-  const summing = view.fieldSums.count || view.fieldSums.fields.length > 0;
+  const asked = query.fieldSums ?? view.fieldSums;
+  const sumIds = asked.fields.filter((id) =>
+    fields.some((f) => f.fieldId === id && f.dataType === "NUMBER"),
+  );
+  const summing = asked.count || sumIds.length > 0;
   const sumsOf = (list: Iterable<Projects.ItemVal>): Projects.Sums | null => {
     if (!summing) return null;
     let n = 0;
     const totals: Record<string, number> = {};
-    for (const id of view.fieldSums.fields) totals[String(id)] = 0;
+    for (const id of sumIds) totals[String(id)] = 0;
     for (const i of list) {
       n += 1;
-      for (const id of view.fieldSums.fields) {
+      for (const id of sumIds) {
         const v = valueOf(i, id);
         if (v?.kind === "number")
           totals[String(id)] = (totals[String(id)] ?? 0) + v.number;
       }
     }
-    return { count: view.fieldSums.count ? n : null, fields: totals };
+    return { count: asked.count ? n : null, fields: totals };
   };
-  const visible = new Set(view.visibleFields);
+  const visible = new Set(query.visibleFields ?? view.visibleFields);
   const fieldOf = (ids: readonly number[]) => {
     const id = ids[0];
     return id === undefined ? undefined : fields.find((f) => f.fieldId === id);
@@ -703,6 +718,36 @@ const dayAt = (e: Projects.RoadmapEnd, last: boolean): string | undefined =>
         : e.iteration.startDate;
 
 /**
+ * The date fields a roadmap uses when its view names none, as GitHub "will attempt to use existing
+ * date and iteration fields": a date field named for a start (Start, Begin) and one named for a target
+ * (Target, Due, End, Finish, Deadline); a lone date field left over is the target; with no date field
+ * at all, a lone iteration field is both. In field order, so the guess is stable.
+ */
+function datesGuessed(fields: readonly Projects.FieldVal[]): {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+} {
+  const ordered = [...fields].sort((a, b) => a.position - b.position);
+  const dates = ordered.filter((f) => f.dataType === "DATE");
+  const start = dates.find((f) => /\b(start|begin)/i.test(f.name));
+  const named = dates.find(
+    (f) => f !== start && /\b(target|due|end|finish|deadline)/i.test(f.name),
+  );
+  const rest = dates.filter((f) => f !== start && f !== named);
+  const target = named ?? (rest.length === 1 ? rest[0] : undefined);
+  if (start !== undefined || target !== undefined)
+    return {
+      startField: start?.fieldId ?? null,
+      targetField: target?.fieldId ?? null,
+    };
+  const iterations = ordered.filter((f) => f.dataType === "ITERATION");
+  const only = iterations.length === 1 ? iterations[0] : undefined;
+  return only === undefined
+    ? { startField: null, targetField: null }
+    : { startField: only.fieldId, targetField: only.fieldId };
+}
+
+/**
  * A roadmap's one read: the grid's groups, one column, so a group's cell is the whole group (its
  * span is over every item, its rows a page), each row with its bar's ends, its marker dates and its
  * milestone; and the iterations and milestones its markers draw. Pure, like the grid.
@@ -711,8 +756,16 @@ function roadmap(
   input: Omit<GridInput, "query"> & { readonly query: Projects.RoadmapQuery },
 ): Projects.Roadmap {
   const { view, fields, query } = input;
-  const startId = query.startField ?? view.roadmap.startField;
-  const targetId = query.targetField ?? view.roadmap.targetField;
+  // The address's, else the view's; a view that names neither uses the fields it would guess.
+  const unset =
+    view.roadmap.startField === null && view.roadmap.targetField === null;
+  const guess = unset
+    ? datesGuessed(fields)
+    : { startField: null, targetField: null };
+  const startId =
+    query.startField ?? view.roadmap.startField ?? guess.startField;
+  const targetId =
+    query.targetField ?? view.roadmap.targetField ?? guess.targetField;
   const markers = query.markers ?? view.roadmap.markers;
   const win = query.window;
   const { grid: g, cells } = build({
@@ -846,12 +899,16 @@ function viewItems(
         perCell: 1,
         page: { groups: { after: null } },
         slice: null,
+        sliceBy: null,
+        fieldSums: null,
+        visibleFields: null,
       },
       input.fields,
     ),
   );
   const from = offsetOf("V", q.after);
-  const page = items.slice(from, from + q.first);
+  const asked = items.slice(from, from + q.first);
+  const page = q.texts ? Projects.withinTextRepos(asked) : asked;
   const next = from + page.length;
   return {
     items: page,
@@ -861,4 +918,4 @@ function viewItems(
 }
 
 export type { GridInput };
-export { grid, headingsOf, keysOf, roadmap, sorted, viewItems };
+export { datesGuessed, grid, headingsOf, keysOf, roadmap, sorted, viewItems };

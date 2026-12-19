@@ -737,13 +737,6 @@ async function routeRecord(
       return json(
         await RecordViews.readViews(access, reader, projectParam(url)),
       );
-    case "GET /record/similar":
-      return json(
-        RecordOps.similar(
-          access,
-          (url.searchParams.get("title") ?? "").slice(0, 256),
-        ),
-      );
     case "GET /record/projects": {
       const q = url.searchParams;
       return json(

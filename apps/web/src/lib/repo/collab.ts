@@ -14,14 +14,16 @@ import {
   agentsByIdsQuery,
   agentsByLoginsQuery,
   batch,
+  builtinBot,
   isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
+import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type * as Pulls from "@githost/repo/pulls";
+import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
@@ -57,6 +59,7 @@ import type { Account, Named } from "../board-order";
 import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
 import { pullPath, repoPath, runPath, sessionPath } from "../format";
 import { webUrl } from "../web-url.ts";
+import type { ReachMark } from "../reach";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import type { Services } from "../services/request";
@@ -118,12 +121,21 @@ export async function peopleAndNames(
   const bare = [...new Set(names.map(key))]
     .filter((n) => n !== "" && !n.includes("/"))
     .slice(0, PEOPLE_NAMED);
+  // Agents named whole ("owner/name"): looked up too, in the same batch, only for whether each is
+  // revoked, which a page says beside the name (a revoked agent still assigned does nothing).
+  const whole = [...new Set(names.map(key))]
+    .filter((n) => n.includes("/"))
+    .slice(0, PEOPLE_NAMED);
   const accountsNamed = new Map<string, Account>();
+  const wholeNamed = new Map<string, Account>();
   const named: Named = (n) =>
     n.includes("/")
-      ? { login: n.replace(/^@/, ""), kind: "agent" }
+      ? (wholeNamed.get(key(n)) ?? {
+          login: n.replace(/^@/, ""),
+          kind: "agent",
+        })
       : accountsNamed.get(key(n));
-  if (unique.length === 0 && bare.length === 0)
+  if (unique.length === 0 && bare.length === 0 && whole.length === 0)
     return {
       who: (id) => userOf({ accounts: new Map(), agents: new Map() }, id),
       named,
@@ -136,6 +148,7 @@ export async function peopleAndNames(
   const accountChunks = chunks(unique.filter((id) => !isAgentId(id)));
   const agentChunks = chunks(unique.filter(isAgentId));
   const nameChunks = chunks(bare);
+  const wholeChunks = chunks(whole);
   s.budget.spend("directory people by id");
   const all = await batch(await s.directory(), [
     ...accountChunks.map((c) => accountsByIdsQuery(c)),
@@ -144,19 +157,29 @@ export async function peopleAndNames(
     ...nameChunks.map((c) =>
       agentsByLoginsQuery(c.map((n) => `${owner}/${n}`)),
     ),
+    ...wholeChunks.map((c) => agentsByLoginsQuery(c)),
   ]);
   const rows = all.slice(0, accountChunks.length + agentChunks.length);
+  const byName = all.slice(rows.length, all.length - wholeChunks.length);
   // The people first, then the owner's agents over them.
-  for (const x of all.slice(rows.length).flat())
+  for (const x of byName.flat())
     if ("asked" in x && typeof x.asked === "string") {
       if ("owner_id" in x)
         accountsNamed.set(x.asked.slice(x.asked.indexOf("/") + 1), {
           login: `${x.owner}/${x.name}`,
           kind: "agent",
+          ...(x.revoked === 1 ? { revoked: true } : {}),
         });
       else if (x.type === "User")
         accountsNamed.set(x.asked, { login: x.login, kind: "user" });
     }
+  for (const x of all.slice(all.length - wholeChunks.length).flat())
+    if ("asked" in x && typeof x.asked === "string" && "owner_id" in x)
+      wholeNamed.set(x.asked, {
+        login: `${x.owner}/${x.name}`,
+        kind: "agent",
+        ...(x.revoked === 1 ? { revoked: true } : {}),
+      });
   const accounts = new Map<number, NamedAccount>();
   const agents = new Map<number, NamedAgent>();
   const revoked = new Set<number>();
@@ -221,7 +244,15 @@ export function userOf(named: Names, id: number): User {
       agent_owner: { login: g.owner, type: g.ownerType },
       ...(g.placeholder ? { imported: true as const } : {}),
     };
-  return { login: String(id), type: "User" };
+  // A CI job's token or githost's own checks: names with no row in the directory.
+  const bot = builtinBot(id);
+  if (bot !== undefined) return { login: bot.login, type: "Bot" };
+  // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
+  return {
+    login: id === NOBODY ? "ghost" : String(id),
+    type: "User",
+    nobody: true,
+  };
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -405,6 +436,10 @@ export function pullOf(
       fork: p.head.repoId !== p.repoId,
     },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
+    head_not_copied:
+      p.headCopy?.missing == null
+        ? null
+        : Pulls.HEAD_MISSING[p.headCopy.missing],
     draft: p.draft,
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
@@ -436,25 +471,48 @@ export function pullOf(
   };
 }
 
-/** A database issue as a row of the Issues list (the gateway's conversations subject). */
-export function subjectOf(i: Issues.Val, who: People): Subject {
+/**
+ * Who opened an issue, as a row names them. Credited to nobody (an issue file's author with no
+ * account here, or an import githost couldn't tie to one), it's the name its commit wrote, unlinked,
+ * never the account id 0.
+ */
+function openerOf(i: Issues.Val, who: People): Subject["author"] {
+  if (i.author.accountId === NOBODY) {
+    const named =
+      i.file?.author ??
+      i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
+      null;
+    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+  }
   const author = who(i.author.accountId);
+  return {
+    login: author.login,
+    name: author.login,
+    kind: author.type === "Bot" ? "agent" : "user",
+    pushed_by: null,
+  };
+}
+
+/**
+ * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,
+ * from the list's `files` read, an issue file, under the number it's reached by either way.
+ */
+export function subjectOf(i: Issues.Val, who: People): Subject {
   return {
     id: `issue:${i.number}`,
     kind: "issue",
     diverged: false,
     title: i.title,
     state: i.state,
-    column: null,
+    // An issue file's board column, as its front matter says it.
+    column: i.file?.column ?? null,
     rank: null,
-    assignees: i.assignees.map((id) => who(id).login),
+    // A file's assignees as its front matter writes them, so one with no account here still shows.
+    assignees:
+      i.file?.assignees.map((a) => a.replace(/^@/, "")) ??
+      i.assignees.map((id) => who(id).login),
     labels: i.labels.map((l) => l.name),
-    author: {
-      login: author.login,
-      name: author.login,
-      kind: author.type === "Bot" ? "agent" : "user",
-      pushed_by: null,
-    },
+    author: openerOf(i, who),
     created: writtenAt(i.createdAt),
     updated: writtenAt(i.updatedAt),
     comments: i.comments,
@@ -967,6 +1025,7 @@ export function queueEntryOf(
         ? null
         : {
             state: e.checks.state,
+            waiting: e.checks.waiting,
             contexts: e.checks.contexts.map(groupCheckOf),
           },
   };
@@ -1088,7 +1147,23 @@ export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
     commit_id: r.commitOid,
     submitted_at: iso(r.submittedAt),
     revision: r.revision,
+    ...marksOf(r.reach, who),
   };
+}
+
+/** A review's or line comment's `reach`, by login: present only when it asked an agent to look now. */
+function marksOf(
+  reach: readonly Issues.ReachMark[] | undefined,
+  who: People,
+): { reach?: ReachMark[] } {
+  return reach === undefined || reach.length === 0
+    ? {}
+    : {
+        reach: reach.map((m) => ({
+          agent: who(m.accountId).login,
+          act: m.act,
+        })),
+      };
 }
 
 /** A line comment as the diff draws it (lib/collab.ts ReviewComment). */
@@ -1114,6 +1189,7 @@ export function lineCommentOf(
     side: c.side,
     subject_type: "line",
     reactions: reactionsOf(c.reactions),
+    ...marksOf(c.reach, who),
   };
 }
 
@@ -1173,8 +1249,17 @@ export function reviewIds(
   pending: Pulls.PendingReviewVal | null,
 ): number[] {
   return [
-    ...reviews.map((r) => r.author.accountId),
-    ...threads.flatMap((t) => t.comments.map((c) => c.author.accountId)),
+    // Each author, and the agents each asked to look now (named in its mark).
+    ...reviews.flatMap((r) => [
+      r.author.accountId,
+      ...(r.reach ?? []).map((m) => m.accountId),
+    ]),
+    ...threads.flatMap((t) =>
+      t.comments.flatMap((c) => [
+        c.author.accountId,
+        ...(c.reach ?? []).map((m) => m.accountId),
+      ]),
+    ),
     ...(pending === null ? [] : [pending.review.author.accountId]),
   ];
 }

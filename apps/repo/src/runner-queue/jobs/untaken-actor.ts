@@ -13,12 +13,15 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Ctx from "../runner-queue-context.ts";
+import * as LinkOps from "../link/link-ops.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as JobsSql from "./jobs-sql.ts";
 
 interface UntakenMessage {
   readonly type: "jobs/untaken";
   readonly job: string;
+  /** It was already put off once, for an object that had just started to hear the computer. */
+  readonly listened?: true;
 }
 
 /** How long a start may wait untaken before it's looked at: a person is watching "starting". */
@@ -51,15 +54,33 @@ function receiveUntakenMessage(
 ): Promise<void> {
   const { context } = access;
   const now = Date.now();
+  // In touch: its socket open and heard (link-ops.ts), or a report lately (a githostd without one).
+  // Asked before the transaction: a silent socket found here is closed, and its leaving written.
+  const online = LinkOps.online(context, now);
   context.storage.transactionSync(() => {
     const job = JobsSql.selectJob(context.sql, message.job);
     if (job === undefined || job.state !== "queued") return;
     const { name, seenAt } = context.entity;
-    if (seenAt !== null && now - seenAt < IN_TOUCH_MS) {
-      QueueSql.enqueue<UntakenMessage>(context.sql, message, {
-        priority: Queue.PRIORITY_BACKGROUND,
-        scheduled: now + DEADLINE_MS,
-      });
+    // Its report is held in memory (sessions-ops.ts noteHeard), so an object that has just started
+    // may hold an old time for a computer that's there. It's put off once, long enough for a report,
+    // which a started object stores. Once: an object with nothing else to do is gone between alarms,
+    // so each of them finds one that has just started.
+    const inTouch = online || (seenAt !== null && now - seenAt < IN_TOUCH_MS);
+    const listen =
+      context.heard === undefined &&
+      now - context.startedAt < IN_TOUCH_MS &&
+      message.listened === undefined;
+    if (inTouch || listen) {
+      QueueSql.enqueue<UntakenMessage>(
+        context.sql,
+        inTouch
+          ? { type: "jobs/untaken", job: message.job }
+          : { ...message, listened: true },
+        {
+          priority: Queue.PRIORITY_BACKGROUND,
+          scheduled: now + (inTouch ? DEADLINE_MS : IN_TOUCH_MS),
+        },
+      );
       return;
     }
     JobsOps.failUntaken(

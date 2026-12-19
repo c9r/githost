@@ -1301,11 +1301,7 @@ function writeComments(
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
     const mentions = newlyTold(tell, c.mentions ?? []);
     IssuesSql.insertMentions(sql, number, mentions);
-    // Asked to look now by someone who can write here (issues-reach.ts).
-    const reach = IssuesReach.judgeReach(
-      mentions,
-      IssuesOps.mayReachNow(acting),
-    );
+    const reach = IssuesReach.judgeReach(mentions);
     PullsSql.insertReviewComment(sql, {
       commentId,
       number,
@@ -1373,7 +1369,7 @@ function settleReview(
   const tell = asked.tell ?? reviewTell();
   const mentions = newlyTold(tell, asked.mentions);
   IssuesSql.insertMentions(sql, row.number, mentions);
-  const reach = IssuesReach.judgeReach(mentions, IssuesOps.mayReachNow(acting));
+  const reach = IssuesReach.judgeReach(mentions);
   PullsSql.insertReview(sql, {
     reviewId,
     number: row.number,
@@ -1745,6 +1741,8 @@ function submitPending(
     readonly mentions: readonly Repo.AccountId[];
     readonly teamMentions?: Notify.TeamMentions | undefined;
   } = { mentions: [] },
+  /** The reviewer's teams, which an approval keeps (code owners). */
+  teams: readonly number[] = [],
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1797,7 +1795,7 @@ function submitPending(
       state,
       text,
       p.commitOid,
-      [],
+      teams,
       asked,
       now,
     );
@@ -2822,6 +2820,24 @@ function windowReviews(
   });
 }
 
+/** The pull page's threads: the newest, in the order they began; `next` when older ones are left out. */
+function newestThreads(
+  access: Repo.ContextAccess,
+  number: number,
+): Repo.Page<Pulls.ReviewThreadVal> {
+  const page = PullsSql.selectThreads(
+    access.context.sql,
+    access.context.entity.repoId,
+    number,
+    0,
+    Pulls.PAGE_THREADS,
+    Pulls.PAGE_THREAD_COMMENTS,
+    Pulls.MAX_THREAD_BYTES,
+    "desc",
+  );
+  return { items: page.items.toReversed(), next: page.next };
+}
+
 /**
  * GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the
  * reviews it names, the first threads, and the caller's own pending review.
@@ -2857,15 +2873,8 @@ function readPullPage(
       number,
       Pulls.PAGE_VERDICTS,
     ),
-    threads: PullsSql.selectThreads(
-      access.context.sql,
-      access.context.entity.repoId,
-      number,
-      0,
-      Pulls.PAGE_THREADS,
-      Pulls.PAGE_THREAD_COMMENTS,
-      Pulls.MAX_THREAD_BYTES,
-    ),
+    threads: newestThreads(access, number),
+    unresolved: PullsSql.countUnresolvedThreads(access.context.sql, number),
     pending: own ?? null,
     labels: page.labels,
     milestones: page.milestones,

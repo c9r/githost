@@ -76,6 +76,17 @@ pub struct State {
     pub read_only: BTreeSet<String>,
     /// Repositories (`<name>.git`) whose pushes are answered 413, as a push too big for githost is.
     pub too_large: BTreeSet<String>,
+    /// Jobs whose answers are lost: the reply is cut off before its status, and the call is
+    /// recorded as `LOST`.
+    pub lose_acks: BTreeSet<String>,
+    /// What each socket to `/api/runner/channel` is handed as it's accepted, a list a connection.
+    /// With none left, the socket is refused (404), as by a githost that has none.
+    pub sockets: VecDeque<Vec<serde_json::Value>>,
+    /// Sockets accepted, and how many of those to close, oldest first.
+    pub accepted: usize,
+    pub close: usize,
+    /// Where it says it serves MCP, when something does; else [`MCP_URL`].
+    pub mcp_url: Option<String>,
 }
 
 /// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
@@ -102,11 +113,18 @@ impl Drop for Fake {
 
 impl Fake {
     pub fn start() -> Fake {
-        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
-        let url = format!(
-            "http://127.0.0.1:{}",
-            server.server_addr().to_ip().unwrap().port()
-        );
+        Fake::start_at("127.0.0.1:0", None)
+    }
+
+    /// Listening at `bind`, and reached at `url`, or there.
+    pub fn start_at(bind: &str, url: Option<String>) -> Fake {
+        let server = Arc::new(tiny_http::Server::http(bind).unwrap());
+        let url = url.unwrap_or_else(|| {
+            format!(
+                "http://127.0.0.1:{}",
+                server.server_addr().to_ip().unwrap().port()
+            )
+        });
         let repos = tmp("repos");
         let state: Arc<(Mutex<State>, Condvar)> = Arc::default();
         let runner_token = "runner-token-0123456789".to_string();
@@ -313,6 +331,33 @@ fn json(rq: tiny_http::Request, status: u16, v: serde_json::Value) {
     );
 }
 
+/// A runner's socket: `jobs` pushed at once, its first ping answered, and closed when `until` returns.
+fn socket(rq: tiny_http::Request, jobs: Vec<serde_json::Value>, until: impl FnOnce()) {
+    use tungstenite::{Message, WebSocket, protocol::Role};
+    let key = rq
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Sec-WebSocket-Key"))
+        .map(|h| h.value.to_string())
+        .unwrap();
+    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let answer = tiny_http::Response::empty(101).with_header(
+        tiny_http::Header::from_bytes("Sec-WebSocket-Accept", accept.as_bytes()).unwrap(),
+    );
+    let stream = rq.upgrade("websocket", answer);
+    let mut ws = WebSocket::from_raw_socket(stream, Role::Server, None);
+    for job in jobs {
+        let frame = serde_json::json!({ "kind": "job", "job": job }).to_string();
+        ws.send(Message::text(frame)).unwrap();
+    }
+    if ws.read().is_ok() {
+        let _ = ws.send(Message::text("pong"));
+    }
+    until();
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
 fn handle(
     mut rq: tiny_http::Request,
     st: &Arc<(Mutex<State>, Condvar)>,
@@ -324,7 +369,10 @@ fn handle(
     let path = path.to_string();
     let method = rq.method().to_string();
     let mut body = Vec::new();
-    rq.as_reader().read_to_end(&mut body).unwrap();
+    // An upgrade's body is the whole connection, which ends only when the socket does.
+    if path != "/api/runner/channel" {
+        rq.as_reader().read_to_end(&mut body).unwrap();
+    }
 
     if path == "/api/runner" {
         if bearer(&rq).as_deref() != Some(runner_token) {
@@ -332,11 +380,12 @@ fn handle(
         }
         let g = st.0.lock().unwrap();
         let sessions: Vec<serde_json::Value> = g.sessions.values().cloned().collect();
+        let mcp_url = g.mcp_url.clone().unwrap_or_else(|| MCP_URL.into());
         drop(g);
         return json(
             rq,
             200,
-            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "mcp_url": MCP_URL, "sessions": sessions}),
+            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "mcp_url": mcp_url, "sessions": sessions}),
         );
     }
     if let Some(rest) = path.strip_prefix("/api/runner/") {
@@ -349,6 +398,24 @@ fn handle(
             serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null)
         };
         let (m, cv) = &**st;
+        if rest == "channel" {
+            let mut g = m.lock().unwrap();
+            let Some(jobs) = g.sockets.pop_front() else {
+                drop(g);
+                return json(rq, 404, serde_json::json!({"error": "no channel"}));
+            };
+            g.calls.push(("SOCKET".into(), path.clone(), v.clone()));
+            g.accepted += 1;
+            let n = g.accepted;
+            cv.notify_all();
+            drop(g);
+            return socket(rq, jobs, || {
+                let mut g = m.lock().unwrap();
+                while g.close < n {
+                    g = cv.wait(g).unwrap();
+                }
+            });
+        }
         if rest == "jobs/take" {
             let wait = v["wait"].as_u64().unwrap_or(0).min(5);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
@@ -371,6 +438,19 @@ fn handle(
             }
         }
         let mut g = m.lock().unwrap();
+        let acked = rest
+            .strip_prefix("jobs/")
+            .and_then(|r| r.strip_suffix("/ack"));
+        if acked.is_some_and(|id| g.lose_acks.contains(id)) {
+            g.calls.push(("LOST".into(), path.clone(), v.clone()));
+            cv.notify_all();
+            drop(g);
+            // Cut off mid-reply: nothing in it says whether githost heard. (Dropping the request
+            // would answer 500, and its writer alone leaves the connection open.)
+            let mut w = rq.into_writer();
+            let _ = w.write_all(b"cut off\r\n\r\n").and_then(|()| w.flush());
+            return;
+        }
         g.calls.push((method.clone(), path.clone(), v.clone()));
         cv.notify_all();
         // Keep githost's view of the sessions, as the runner queue does.

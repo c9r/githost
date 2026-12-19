@@ -21,7 +21,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations } from "@githost/lib/migrate";
+import { Schema } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
 import * as IssuesClient from "../issues/issues-client.ts";
 import * as ProjectItemsClient from "../project-items/project-items-client.ts";
@@ -34,11 +34,12 @@ import * as Projects from "./projects.ts";
 import * as ProjectsAudit from "./projects-audit.ts";
 import * as ProjectsOps from "./projects-ops.ts";
 import * as ProjectsParse from "./projects-parse.ts";
-import { PROJECTS_ROUTES } from "./projects-routes.ts";
+import { PROJECTS_ROUTES, underMcp } from "./projects-routes.ts";
 
 /** The owner's Tenant constructing the Project (projects-routes.ts CONSTRUCT). */
 const CONSTRUCT_SEAL = { iss: ["repo"], purpose: "projects" } as const;
 import * as ProjectsSql from "./projects-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -48,11 +49,19 @@ const json = (body: unknown, status = 200): Response =>
 
 const noContent = (): Response => new Response(null, { status: 204 });
 
-/** The principal the claims name, as a Project shows a person; undefined for a stranger. */
+/** A Project nobody made: answered as one that isn't there, and nothing is written. */
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/**
+ * The principal the claims name, as a Project shows a person; undefined for a stranger. Bare, or
+ * under mcp's service claim on its seal (S(mcp, projects), projects-routes.ts underMcp).
+ */
 function callerOf(
   opened: OpenedClaims | undefined,
 ): Projects.ProjectPerson | undefined {
-  const c = opened?.claims;
+  const c = underMcp(opened)?.claims ?? opened?.claims;
   if (c === undefined) return undefined;
   if (c.kind === "user" || c.kind === "connector")
     return { id: c.id, login: c.login, type: "User" };
@@ -60,8 +69,15 @@ function callerOf(
   return undefined;
 }
 
-/** The seal the request came with, passed on as the caller's own to the Tenant and Repos it asks. */
-const sealOf = (request: Request): string | undefined =>
+/**
+ * The caller's own seal, passed on to the Tenant and Repos it asks: the request's, or the one a
+ * mcp's service claim acts on, so those Domains judge the caller as they would bare.
+ */
+const sealOf = (
+  request: Request,
+  opened: OpenedClaims | undefined,
+): string | undefined =>
+  underMcp(opened)?.seal ??
   /^Bearer (.+)$/i
     .exec(request.headers.get("Authorization") ?? "")?.[1]
     ?.trim();
@@ -102,6 +118,15 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         repos,
       ),
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
+    texts: async (repoId, numbers) =>
+      (await IssuesClient.texts(repo, repoId, numbers)).texts,
+    open: (repoId, issue) => IssuesClient.open(repo, repoId, issue),
+    makeProject: (ownerId, make) =>
+      TenantClient.createProject(
+        { TenantDomain: env.TenantDomain, token: seal },
+        { tenantId: ownerId },
+        make,
+      ),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -176,6 +201,7 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         folder: p.folder ?? undefined,
         shortDescription: p.shortDescription ?? undefined,
         readme: p.readme ?? undefined,
+        template: p.template,
       }),
     indexCounts: (id, counts) =>
       DirectoryProjects.setCounts(writer, id, counts),
@@ -186,8 +212,19 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
 }
 
 class ProjectDomain extends DurableObject<Env> {
+  /**
+   * The audit log's, the Project's own, then its audit triggers (projects-audit.ts), checked once
+   * per wake (lib/migrate.ts Schema). Built by `POST /` alone: a Project nobody made has none.
+   */
+  readonly schema: Schema;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.schema = new Schema(ctx.storage, [
+      ...AuditSql.migrations,
+      ...ProjectsSql.migrations,
+      ...ProjectsAudit.migrations,
+    ]);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -202,18 +239,9 @@ class ProjectDomain extends DurableObject<Env> {
     }
   }
 
-  /** The audit log's, the Project's own, then its audit triggers (projects-audit.ts). */
-  private migrate(): void {
-    applyAspectMigrations(this.ctx.storage, [
-      ...AuditSql.migrations,
-      ...ProjectsSql.migrations,
-      ...ProjectsAudit.migrations,
-    ]);
-  }
-
   /** Copies of the audit log, a page an alarm (projects-audit.ts). */
   override async alarm(): Promise<void> {
-    this.migrate();
+    if (!this.schema.built()) return;
     await ProjectsAudit.sendCopies(this.env, this.ctx.storage);
   }
 
@@ -226,7 +254,10 @@ class ProjectDomain extends DurableObject<Env> {
     const opened = await getAuthClaims(request, { keys, self: "repo" });
     const matched = matchRoute(PROJECTS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
-    this.migrate();
+    const constructing =
+      matched.route.method === "POST" && matched.route.path === "/";
+    if (constructing) this.schema.build();
+    else if (!this.schema.built()) return notFound();
     try {
       return await this.answer(request, opened, matched);
     } finally {
@@ -277,15 +308,36 @@ class ProjectDomain extends DurableObject<Env> {
           expected: DIRECTORY_MIGRATIONS.length,
         },
         project.id,
-        { items: 0, fields: ProjectsSql.countFields(sql) },
+        {
+          items: ProjectsSql.countOpenItems(sql),
+          fields: ProjectsSql.countFields(sql),
+        },
       );
+      // A copy's description and README, for the directory's lists (1).
+      if (made.template !== null)
+        await DirectoryProjects.setProject(
+          {
+            reads: reads(this.env.directory),
+            expected: DIRECTORY_MIGRATIONS.length,
+          },
+          project.id,
+          {
+            title: project.title,
+            public: project.public,
+            closed: false,
+            folder: undefined,
+            shortDescription: project.shortDescription ?? undefined,
+            readme: project.readme ?? undefined,
+            template: false,
+          },
+        );
       return json(project, 201);
     }
     const ctx: ProjectsOps.ProjectContext = {
       sql,
       storage: this.ctx.storage,
       actor: Audit.actorOf(opened),
-      ports: portsOf(this.env, sealOf(request)),
+      ports: portsOf(this.env, sealOf(request, opened)),
       caller: callerOf(opened),
       now,
     };
@@ -314,6 +366,7 @@ class ProjectDomain extends DurableObject<Env> {
         const gone = await ProjectsOps.remove(ctx);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
+        this.schema.forget();
         return json(gone);
       }
       case "PUT /links/:repoId(\\d+)":
@@ -348,6 +401,10 @@ class ProjectDomain extends DurableObject<Env> {
         return json(
           await ProjectsOps.items(ctx, ProjectsParse.parseItemsQuery(url)),
         );
+      case "GET /items/texts":
+        return json(
+          await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
+        );
       case "POST /items":
         return json(
           await ProjectsOps.addItem(
@@ -363,6 +420,39 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseDraftAdd(await readObject(request)),
           ),
           201,
+        );
+      case "GET /template":
+        return json(
+          await ProjectsOps.template(
+            ctx,
+            url.searchParams.get("drafts") === "1",
+          ),
+        );
+      case "POST /copy":
+        return json(
+          await ProjectsOps.copy(
+            ctx,
+            ProjectsParse.parseCopy(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /workflows":
+        return json(await ProjectsOps.workflows(ctx));
+      case "PATCH /workflows/:workflowNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchWorkflow(
+            ctx,
+            Number(params["workflowNumber"]),
+            ProjectsParse.parseWorkflowPatch(await readObject(request)),
+          ),
+        );
+      case "POST /items/:itemId(\\d+)/convert":
+        return json(
+          await ProjectsOps.convertDraft(
+            ctx,
+            itemId,
+            ProjectsParse.parseItemConvert(await readObject(request)),
+          ),
         );
       case "GET /items/:itemId(\\d+)":
         return json(await ProjectsOps.item(ctx, itemId));
@@ -478,5 +568,8 @@ async function conflictAware(
     return json({ type: "conflict", message: e.message, ...e.now }, 409);
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(ProjectDomain);
 
 export { ProjectDomain };

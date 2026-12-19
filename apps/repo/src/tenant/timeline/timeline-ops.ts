@@ -8,10 +8,15 @@
 // owners), or for the agents one account made, whoever reads that account's. And the other end of a
 // conversation reads that conversation alone: `with` set to itself, messages only.
 //
+// Who reads the messages among them is narrower (MECHANISMS.md section 6; ViewsOps.readsWords): the
+// agent itself, its person owner and its chain, with a full credential. An organization's owner
+// outside the chain reads the rest of the list, and of its messages only their own with the agent.
+// A fine-grained token reads no message.
+//
 // Pushes are the agent's own acts wherever it acted, as views keeps them (90 days); the front
 // leaves out the repositories its caller doesn't read, as it does for activity.
 //
-// No calls. A page is at most five index reads, one per kind, each of at most `limit + 1` rows,
+// No calls. A page is at most six index reads, one per kind (two for messages), each of at most `limit + 1` rows,
 // merged by (at, kind, row) so a cursor lands exactly between two events; and for one agent's,
 // a count of the steering notes it hasn't heard, over a partial index of only those.
 //
@@ -26,6 +31,7 @@ import * as StatusSql from "../status/status-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import { isInt, isObject, isStr, type Json } from "../tenant-parse.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import * as ViewsSql from "../views/views-sql.ts";
 import * as Timeline from "./timeline.ts";
 import * as TimelineSql from "./timeline-sql.ts";
@@ -183,6 +189,64 @@ function actOf(r: TimelineSql.ActRow): Timeline.Act {
   };
 }
 
+/**
+ * A page's `machine` acts folded into visits: newest first, each person's acts on one agent within
+ * VISIT_GAP_MS of each other become one visit, in the place of its newest. A shell open for longer is one
+ * visit however quiet: read newest first, a `closed` holds the visit open until its `shell`. Other events
+ * stay where they are.
+ */
+function foldVisits(
+  events: readonly Timeline.Event[],
+): readonly Timeline.Event[] {
+  const out: Timeline.Event[] = [];
+  /** The visit being gathered for each agent and person: its index in `out`, and shells closed in it not yet opened. */
+  const open = new Map<string, { at: number; closed: number }>();
+  for (const e of events) {
+    if (e.kind !== "act" || e.what !== "machine") {
+      out.push(e);
+      continue;
+    }
+    const op = e.after?.["op"];
+    const key = String(e.agentId) + "." + String(e.by?.id ?? "");
+    const gathering = open.get(key);
+    const was = gathering === undefined ? undefined : out[gathering.at];
+    const closed = op === "closed" ? 1 : 0;
+    const opened = op === "shell" ? 1 : 0;
+    if (
+      gathering !== undefined &&
+      was?.kind === "visit" &&
+      (gathering.closed > 0 || was.from - e.at <= Timeline.VISIT_GAP_MS)
+    ) {
+      out[gathering.at] = {
+        ...was,
+        id: "v" + e.id.slice(1),
+        from: e.at,
+        shell: was.shell + opened,
+        took: was.took + (op === "take" ? 1 : 0),
+        put: was.put + (op === "put" ? 1 : 0),
+      };
+      gathering.closed = Math.max(0, gathering.closed + closed - opened);
+      continue;
+    }
+    open.set(key, { at: out.length, closed });
+    out.push({
+      id: "v" + e.id.slice(1),
+      at: e.at,
+      agentId: e.agentId,
+      kind: "visit",
+      by: e.by,
+      from: e.at,
+      to: e.at,
+      session:
+        typeof e.after?.["session"] === "string" ? e.after["session"] : null,
+      shell: opened,
+      took: op === "take" ? 1 : 0,
+      put: op === "put" ? 1 : 0,
+    });
+  }
+  return out;
+}
+
 /** Where a page ended: `<at>.<rank>.<a>.<b>`, the last event's order key. */
 type Place = readonly [number, number, number, number];
 
@@ -268,6 +332,7 @@ function readersOf(
     if (
       q.with === null ||
       q.with !== p.id ||
+      p.token !== null ||
       agent?.kind !== "Bot" ||
       agent.ownerId !== entity.tenantId ||
       !TimelineSql.spokeWith(sql, agentId, p.id)
@@ -276,6 +341,31 @@ function readersOf(
     return { ids: [agentId], with: p.id };
   }
 }
+
+/**
+ * The messages the caller may read of `ids`' timelines, as sets to read: whole for the agents whose
+ * words are theirs to read, and their own conversation with each of the others.
+ */
+function wordsOf(
+  access: Tenant.ContextAccess,
+  ids: readonly number[],
+  other: number | null,
+): readonly {
+  readonly ids: readonly number[];
+  readonly with: number | null;
+}[] {
+  const p = TenantAuth.principalOf(access);
+  if (p.token !== null) return [];
+  const whole = ids.filter((id) => ViewsOps.readsWords(access, id));
+  const rest = ids.filter((id) => !whole.includes(id));
+  return [
+    { ids: whole, with: other },
+    ...(other === null || other === p.id ? [{ ids: rest, with: p.id }] : []),
+  ].filter((set) => set.ids.length > 0);
+}
+
+/** How many of the agents it made a whole read says the newest words of. */
+const MADE_SAID = 20;
 
 /** `GET /timeline`: newest first. */
 function list(
@@ -296,13 +386,15 @@ function list(
   const keyed: Keyed[] = [];
   if (wanted("message")) {
     const [at, a] = boundFor(place, RANK.message);
-    for (const m of TimelineSql.selectMessages(
-      sql,
-      readers.ids,
-      readers.with,
-      q.steering,
-      [at, a],
-      take,
+    for (const m of wordsOf(access, readers.ids, readers.with).flatMap((set) =>
+      TimelineSql.selectMessages(
+        sql,
+        set.ids,
+        set.with,
+        q.steering,
+        [at, a],
+        take,
+      ),
     ))
       keyed.push({
         key: [m.at, RANK.message, m.seq, 0],
@@ -368,7 +460,13 @@ function list(
   }
   if (wanted("act")) {
     const [at, a] = boundFor(place, RANK.act);
-    for (const r of TimelineSql.selectActsOf(sql, readers.ids, [at, a], take))
+    for (const r of TimelineSql.selectActsOf(
+      sql,
+      readers.ids,
+      q.what,
+      [at, a],
+      take,
+    ))
       keyed.push({ key: [r.at, RANK.act, r.seq, 0], event: actOf(r) });
   }
   if (wanted("session")) {
@@ -397,13 +495,14 @@ function list(
     q.of.kind === "agent" && readers.with === null ? q.of.accountId : null;
   const last = page.at(-1);
   return {
-    events: page.map((k) => k.event),
+    events: foldVisits(page.map((k) => k.event)),
     next:
       keyed.length > q.limit && last !== undefined ? last.key.join(".") : null,
     retainedSince,
     unheard: whole === null ? null : TimelineSql.countUnheard(sql, whole),
     latest: whole === null ? null : StatusSql.selectNow(sql, whole),
+    made: whole === null ? [] : StatusSql.selectMadeNow(sql, whole, MADE_SAID),
   };
 }
 
-export { list, parseRecord, record };
+export { foldVisits, list, parseRecord, record };

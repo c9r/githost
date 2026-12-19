@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "cargo fetch --locked && node scripts/build.ts --prebuild",
+    "postinstall": "[ \"$GITHOST_SKIP_PREBUILD\" = 1 ] || { cargo fetch --locked && node scripts/build.ts --prebuild; }",
     "build": "node scripts/build.ts",
     "gate:quick": "node scripts/gate.ts",
     "acceptance:serve": "node scripts/serve-system.ts",
@@ -33,7 +33,8 @@
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'",
     "check:workers": "node --test config/check.ts",
-    "test:system": "node --test --test-concurrency=1 tests/system/*.test.ts"
+    "test:system": "node --test --test-concurrency=1 tests/system/*.test.ts",
+    "demo:team": "node scripts/demo-team.ts"
   },
   "devDependencies": {
     "@cloudflare/build-output-utils": "catalog:",

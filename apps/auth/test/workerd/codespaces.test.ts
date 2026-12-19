@@ -56,9 +56,12 @@ describe("an account's codespace secrets", () => {
       expect(
         (await claim("org", await seal("stranger"), { write })).status,
       ).toBe(403);
-      expect(
-        (await claim("person", await seal("agent"), { write })).status,
-      ).toBe(403);
+      const byAgent = await claim("person", await seal("agent"), { write });
+      expect(byAgent.status).toBe(403);
+      // In codespaces' words, not the runners guard's.
+      expect(String(field(byAgent.body, "message"))).toContain(
+        "Codespaces secrets",
+      );
       for (const bearer of [
         await principalSeal("person", "fine-grained"),
         await principalSeal("person", "session", true),
@@ -94,6 +97,31 @@ describe("an account's codespace secrets", () => {
       kind: "service",
       purpose: "codespaces",
       acting: { kind: "for", id: ACCOUNTS.org },
+    });
+    // A person's own account says so, and the keys object holds every secret there "selected".
+    const own = await claim("person", await seal("person"), {
+      write: true,
+      name: "deploy_token",
+    });
+    expect(own.status).toBe(200);
+    const ownOpened = await getAuthClaims(
+      new Request("https://repo", {
+        headers: {
+          Authorization: "Bearer " + String(field(own.body, "token")),
+        },
+      }),
+      {
+        keys: await importIssuerKeys(
+          env.PRINCIPAL_PUBLIC_KEYS,
+          env.SERVICE_PUBLIC_KEYS,
+        ),
+        self: "repo",
+      },
+    );
+    expect(ownOpened?.claims).toMatchObject({
+      kind: "service",
+      purpose: "codespaces-user",
+      acting: { kind: "for", id: ACCOUNTS.person },
     });
   });
 

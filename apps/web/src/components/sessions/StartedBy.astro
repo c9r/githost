@@ -1,0 +1,24 @@
+---
+/**
+ * How a session started, in the words every page uses (lib/started.ts): "Started by mona",
+ * "mona assigned it githost/program#393", "Started by staleStatus, a rule in githost/program".
+ * `lower` starts it in lower case, for the middle of a line ("· started by mona").
+ *
+ * @example <StartedBy s={session} viewer={me.name} />
+ */
+import { startedParts, type Started } from "../../lib/started";
+
+interface Props {
+  s: Started;
+  viewer?: string | undefined;
+  /** Name an assignment's issue as repo#n, for a line with little room. */
+  short?: boolean | undefined;
+  lower?: boolean | undefined;
+}
+const { s, viewer, short = false, lower = false } = Astro.props;
+const parts = startedParts(s, { viewer, short });
+const first = parts[0];
+if (lower && first !== undefined && first.href === undefined && /^(Started|You|Someone)\b/.test(first.text))
+  parts[0] = { text: first.text.charAt(0).toLowerCase() + first.text.slice(1) };
+---
+{parts.map((p) => (p.href !== undefined ? <a href={p.href}>{p.text}</a> : p.text))}

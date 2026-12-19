@@ -9,7 +9,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations } from "@githost/lib/migrate";
+import { Schema } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
 import { matchRoute, requireAccepted, type Matched } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
@@ -26,6 +26,10 @@ import * as Codespaces from "../codespaces/codespaces.ts";
 import * as CodespacesHttp from "../codespaces/codespaces-http.ts";
 import { CODESPACES_ROUTES } from "../codespaces/codespaces-routes.ts";
 import * as CodespacesSql from "../codespaces/codespaces-sql.ts";
+import * as CodespacesClaudeHttp from "../codespaces/codespaces-claude-http.ts";
+import { CODESPACES_CLAUDE_ROUTES } from "../codespaces/codespaces-claude-routes.ts";
+import * as CodespacesClaudeSql from "../codespaces/codespaces-claude-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -37,9 +41,27 @@ const noContent = (): Response => new Response(null, { status: 204 });
 
 class KeysDomain extends DurableObject<Env> {
   private readonly standings = new Shared<Reach.KeyStanding>();
+  /**
+   * The two schemas a keys object can hold (a repository's keys with their audit log; a level's
+   * codespace secrets), each checked once per wake (lib/migrate.ts Schema). A keys object has no
+   * construction of its own yet: the first request its claims let in builds the one it uses.
+   * Step 8 (secrets) replaces this store.
+   */
+  private readonly keysSchema: Schema;
+  private readonly codespacesSchema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.keysSchema = new Schema(
+      ctx.storage,
+      [...AuditSql.migrations, ...KeysSql.migrations],
+      { name: "keys" },
+    );
+    this.codespacesSchema = new Schema(
+      ctx.storage,
+      [...CodespacesSql.migrations, ...CodespacesClaudeSql.migrations],
+      { name: "codespaces" },
+    );
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -66,13 +88,6 @@ class KeysDomain extends DurableObject<Env> {
     return { repoId };
   }
 
-  private migrate(): void {
-    applyAspectMigrations(this.ctx.storage, [
-      ...AuditSql.migrations,
-      ...KeysSql.migrations,
-    ]);
-  }
-
   private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const keys = await importIssuerKeys(
@@ -84,7 +99,7 @@ class KeysDomain extends DurableObject<Env> {
       return await this.codespaces(request, url, opened);
     const matched = matchRoute(KEYS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
-    this.migrate();
+    this.keysSchema.build();
     const access: Keys.ContextAccess = {
       context: {
         env: this.env,
@@ -121,10 +136,22 @@ class KeysDomain extends DurableObject<Env> {
         type: "not-found",
         message: "Not Found",
       });
-    const matched = matchRoute(CODESPACES_ROUTES, request.method, url.pathname);
+    const claude = url.pathname.startsWith("/codespaces/claude/");
+    const matched = matchRoute(
+      claude ? CODESPACES_CLAUDE_ROUTES : CODESPACES_ROUTES,
+      request.method,
+      url.pathname,
+    );
     requireAccepted(matched.route, opened);
     CodespacesHttp.requireScope(scope, opened);
-    applyAspectMigrations(this.ctx.storage, CodespacesSql.migrations);
+    this.codespacesSchema.build();
+    if (claude)
+      return await CodespacesClaudeHttp.answer(
+        { storage: this.ctx.storage, sql: this.ctx.storage.sql },
+        request,
+        matched,
+        opened,
+      );
     return await CodespacesHttp.answer(
       {
         env: this.env,
@@ -155,13 +182,15 @@ class KeysDomain extends DurableObject<Env> {
     }
     await storage.deleteAlarm();
     await storage.deleteAll();
+    this.keysSchema.forget();
+    this.codespacesSchema.forget();
     return noContent();
   }
 
   /** Copies of the audit log, a page an alarm (keys-audit.ts). */
   override async alarm(): Promise<void> {
     const { storage } = this.ctx;
-    this.migrate();
+    if (!this.keysSchema.built()) return;
     await KeysAudit.sendCopies(this.env, storage);
   }
 
@@ -365,5 +394,8 @@ class KeysDomain extends DurableObject<Env> {
     }
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(KeysDomain);
 
 export { KeysDomain };

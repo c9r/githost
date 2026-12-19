@@ -17,6 +17,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
+import * as IssuesSimilar from "../issues/issues-similar.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Issues from "../issues/issues.ts";
 import { rank } from "../repo/actions.ts";
@@ -144,9 +145,19 @@ async function issuesOf(
   // its schema's closed value (an issue file has no close of its own to read).
   const folder = RecordOps.issuesFolderOf(sql);
   const keys = new Map<string, Record_.IssueKeys>();
-  const closing = (path: string, project: string) => {
+  const keysOf = (project: string) => {
     const k = keys.get(project) ?? RecordOps.issueKeysOf(sql, project, folder);
     keys.set(project, k);
+    return k;
+  };
+  // Its board column: its front matter's state, as written (a list's first).
+  const columnOf = (front: Record_.Front, project: string) => {
+    const v = front[keysOf(project).state.key];
+    const first: unknown = Array.isArray(v) ? v[0] : v;
+    return typeof first === "string" && first !== "" ? first : null;
+  };
+  const closing = (path: string, project: string) => {
+    const k = keysOf(project);
     const to = k.state.closed;
     return (
       RecordSql.selectHistory(sql, path)
@@ -210,6 +221,7 @@ async function issuesOf(
       // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
       parent: null,
       subIssues: { total: 0, completed: 0 },
+      dependencies: Issues.NO_DEPENDENCIES,
       type: null,
       version: r.oid ?? "0",
       file: {
@@ -217,6 +229,7 @@ async function issuesOf(
         branch: r.branch,
         author: author?.name ?? null,
         assignees,
+        column: columnOf(front, r.project),
         truncated: r.body_truncated !== 0,
       },
     };
@@ -269,6 +282,7 @@ function commentOf(
       branch: r.branch,
       author: author?.name ?? null,
       assignees: [],
+      column: null,
       truncated: r.body_truncated !== 0,
     },
   };
@@ -707,6 +721,7 @@ async function page(
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
     types: [],
+    dependencies: { blockedBy: [], blocking: [] },
   };
 }
 
@@ -865,10 +880,48 @@ interface Change {
 }
 
 /**
- * The file's front matter changed in one commit, and the issue as it reads after. A state that's
- * already so is left as written: a file in progress is open, and opening it doesn't move it back.
+ * Changes in flight, by repository and file: the newest one's settling. In memory, as the design keeps
+ * what needs no row (rule 3); losing it on eviction loses nothing, since the object's requests go
+ * with it.
+ */
+const changing = new Map<string, Promise<unknown>>();
+
+/**
+ * The file's front matter changed in one commit, and the issue as it reads after. Changes to one file
+ * here run one after another: each is relative to the file as it stands (a label added, an assignee
+ * removed, a state), so when two arrive together (gh sends a label's and an assignee's mutations at
+ * once) the second reads what the first wrote, instead of being refused as changed since it was
+ * read. The caller never read the file; the issue is what they named. No subrequest is spent again.
  */
 async function change(
+  access: Repo.ContextAccess,
+  f: Numbered,
+  c: Change,
+  now: number,
+): Promise<Issues.Val> {
+  const key = `${String(access.context.entity.repoId)} ${f.path}`;
+  const before = changing.get(key) ?? Promise.resolve();
+  const run = before.then(
+    () => changeOnce(access, f, c, now),
+    () => changeOnce(access, f, c, now),
+  );
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  changing.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (changing.get(key) === settled) changing.delete(key);
+  }
+}
+
+/**
+ * `change`, alone on its file: read the file's row, and commit against the blob read. A state that's
+ * already so is left as written: a file in progress is open, and opening it doesn't move it back.
+ */
+async function changeOnce(
   access: Repo.ContextAccess,
   f: Numbered,
   c: Change,
@@ -1035,12 +1088,13 @@ async function promote(
         type: "validation",
         message: `${name} is 1 to ${String(max)} characters`,
       });
-  return RecordWrites.promote(
+  const made = await RecordWrites.promote(
     access,
     { ...answer, few: true },
     { path: f.path, base: row.oid, item, title, body: promotion.body ?? "" },
     now,
   );
+  return { ...made, parentRefused: null };
 }
 
 async function editComment(
@@ -1197,6 +1251,42 @@ async function list(
   };
 }
 
+/**
+ * `GET /issues/similar`: the open issues, pull requests and numbered issue files most like `title` but
+ * `except`, from the newest SIMILAR_READ, a file's number being among the repository's newest
+ * SIMILAR_AMONG. The files only for a caller who may read the
+ * repository's contents: neither they nor how common their words are show in another's answer.
+ * No subrequests past can()'s.
+ */
+async function similar(
+  access: Repo.ContextAccess,
+  title: string,
+  except: number | undefined,
+): Promise<Issues.Similar> {
+  const { sql } = access.context;
+  const reads =
+    (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
+    true;
+  const files = reads
+    ? RecordSql.selectOpenNumberedTitles(
+        sql,
+        closedBy(
+          sql,
+          RecordSql.selectNewestProjects(sql, Issues.SIMILAR_AMONG),
+        ),
+        Issues.SIMILAR_AMONG,
+      ).map((f) => ({ ...f, isPull: false }))
+    : [];
+  const newest = [
+    ...IssuesSql.selectOpenTitles(sql, Issues.SIMILAR_READ),
+    ...files,
+  ]
+    .sort((a, b) => b.number - a.number)
+    .slice(0, Issues.SIMILAR_READ)
+    .filter((i) => i.number !== except);
+  return { items: IssuesSimilar.closest(title, newest, Issues.SIMILAR_MAX) };
+}
+
 export {
   numberedRow,
   issuesOf,
@@ -1223,4 +1313,5 @@ export {
   editComment,
   deleteComment,
   list,
+  similar,
 };

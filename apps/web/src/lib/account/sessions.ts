@@ -34,6 +34,7 @@ import {
   type Usage,
 } from "../sessions";
 import type { Services } from "../services/request";
+import type { StartCause } from "../started";
 import { listRunners } from "./runners";
 
 const notFound = (): HttpError =>
@@ -163,6 +164,25 @@ function usageOf(u: Session.Detail["usage"]): Usage | null {
   };
 }
 
+/** What started a session, in the pages' terms (lib/started.ts): a mod's hook is "a rule in" its repository. */
+export function startCauseOf(c: Session.Cause | null): StartCause | null {
+  if (c === null) return null;
+  // Only a mod starts one by a cause today; an assignment adds its own branch.
+  return { kind: "rule", repo: c.repo.name, hook: c.hook };
+}
+
+/** Who last woke a session, by login, and when; nobody when it woke itself. */
+function wokenOf(
+  d: Session.Detail,
+  agent: string,
+  who: (id: number) => string,
+): { wokenBy: string | null; wokenAt: number | null } {
+  const by = d.wokenBy === null ? null : who(d.wokenBy);
+  return by === null || by === agent || by === "" || d.wokenAt === null
+    ? { wokenBy: null, wokenAt: null }
+    : { wokenBy: by, wokenAt: d.wokenAt };
+}
+
 /** A session as the pages show it, its people by login (`who`). */
 export function sessionFrom(
   d: Session.Detail,
@@ -178,6 +198,7 @@ export function sessionFrom(
     since: d.since,
     startedAt: d.startedAt,
     startedBy: who(d.startedBy),
+    cause: startCauseOf(d.cause),
     goal: d.goal,
     message: d.message,
     goalSetAt: d.goalSetAt,
@@ -189,6 +210,8 @@ export function sessionFrom(
     endedWhy: d.endedWhy,
     endedBy: d.endedBy === null ? null : who(d.endedBy),
     unheardSince: d.unheardAt,
+    // Woken by itself (githost woke it, or its own watch was answered) says nothing to a reader.
+    ...wokenOf(d, agent, who),
     role:
       d.guide === null
         ? null
@@ -300,6 +323,7 @@ export async function sessionPage(
             x.startedBy,
             x.goalSetBy,
             ...(x.endedBy === null ? [] : [x.endedBy]),
+            ...(x.wokenBy === null ? [] : [x.wokenBy]),
           ],
     ),
     ...(d.renewedBy === null ? [] : [d.renewedBy.startedBy]),

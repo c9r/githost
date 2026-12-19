@@ -201,6 +201,10 @@ export interface RepoDetail {
   issue_files?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
+  /** Archived by its owner: read-only for everyone (GitHub's `archived`), so no write is offered. */
+  archived: boolean;
+  /** The repository's wiki is on (its Wiki tab shows). */
+  has_wiki?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;
@@ -308,6 +312,10 @@ export interface TreeCommits {
 export interface Commit {
   oid: string;
   parents: string[];
+  /** In a list that leaves merges out: the newest left-out merge that joined it (its landing). */
+  landedIn?: string | undefined;
+  /** With `landedIn`: the pull request that merged as it. */
+  landedPull?: number | undefined;
   author: Signature;
   committer: Signature;
   message: string;
@@ -791,6 +799,16 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /**
+   * Ours: why it was canceled, where githost recorded it: someone asked (`by`, null for a
+   * workflow's token), a newer run of its concurrency group took its place (`run`, its id), or the
+   * merge group it ran for went.
+   */
+  canceled:
+    | { kind: "asked"; by: CiUser | null }
+    | { kind: "replaced"; run: number }
+    | { kind: "group" }
+    | null;
   /** Ours: why nobody can re-run it, its workflow off or the run past 30 days; null when it can be. */
   rerun_closed: string | null;
   /** Ours: who approved this run from a fork (it waited: conclusion action_required), and when. */
@@ -823,6 +841,11 @@ export interface CiJob {
   summary_bytes: number | null;
   /** What a queued job waits for (repo's Ci.Wait); null once it runs. */
   waits_for: Wait | null;
+  /**
+   * Why a finished job ended, when its steps didn't decide it (its machine stuck or lost, never
+   * started, a stop unconfirmed): the check run's words and the cause's name. Null otherwise.
+   */
+  ended: { title: string; why: string; cause: string | null } | null;
   steps: CiStep[];
   log: {
     complete: boolean;
@@ -891,6 +914,8 @@ export interface CommitCheckState {
   state: "success" | "failure" | "pending" | "neutral";
   total: number;
   failing: number;
+  /** Of the failing, how many were canceled. */
+  canceled: number;
   pending: number;
 }
 export interface CombinedStatus {
@@ -1012,14 +1037,6 @@ function qs(q: Query = {}): string {
   return s !== "" ? `?${s}` : "";
 }
 
-/** An open issue file whose title is like another's (docs/api/record.md, `similar`). */
-export type SimilarIssue = {
-  path: string;
-  title: string;
-  state: "open";
-  project: string;
-};
-
 const seg = encodeURIComponent;
 const repoSeg = (r: string) => r.split("/").map(seg).join("/");
 
@@ -1133,7 +1150,8 @@ export function api(
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
-  const HTML_JSON = "application/vnd.github.html+json";
+  // full+json: the notes as written and as HTML both (html+json alone drops `body`, as GitHub's does).
+  const HTML_JSON = "application/vnd.github.full+json";
   // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
   const v3 = (r: string) =>
     r.includes("/")
@@ -1289,7 +1307,7 @@ export function api(
     /** End a connection and its tokens at once. One call. */
     revokeConnection: (id: string) =>
       call<void>("DELETE", `/user/connections/${encodeURIComponent(id)}`),
-    /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
+    /** Open decisions ready for the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
       call<
@@ -1717,7 +1735,7 @@ export function api(
     /**
      * Open an issue as the caller (docs/api/record.md): an issue file committed in `project`'s
      * issue folder where the repository has `issues:`, else a database issue (`issue:<n>`). Its
-     * `similar` lists open issue files like it: a hint, filed either way.
+     * `similar` is always empty (docs/api/issues.md).
      */
     openIssue: (
       r: string,
@@ -1732,7 +1750,7 @@ export function api(
       call<{
         subject: string;
         commit: string | null;
-        similar: SimilarIssue[];
+        similar: readonly never[];
       }>("POST", `${repo(r)}/conversations`, undefined, body),
     /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md); `path` is that status file's. */
     newProject: (r: string, body: { name: string; parent?: string }) =>

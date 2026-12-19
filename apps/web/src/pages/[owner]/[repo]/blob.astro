@@ -5,10 +5,13 @@ import LatestCommit from "../../../components/LatestCommit.astro";
 import Outline from "../../../components/Outline.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
-import { shortRef, tagsPath } from "../../../lib/format";
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import { viewerCan } from "../../../lib/can";
+import { editPath, newBranchPath, shortRef, tagsPath } from "../../../lib/format";
 import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter, outline, splitTitle } from "../../../lib/doc";
-import { load } from "../../../lib/page";
+import { flash, load } from "../../../lib/page";
 import { repoPage } from "../../../lib/repo/page";
 import { readRefs } from "../../../lib/repo/read";
 import WatchButton from "../../../components/WatchButton.astro";
@@ -76,16 +79,22 @@ const html = hl?.lines && lines && hl.oid === blob.oid && hl.lines.length === li
 const raw = rawPath(name, ref, path);
 // Images are shown as images: the raw route serves them as what they are (and nothing else).
 const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
+// GitHub's pencil: whoever may write edits a text file in place, on a branch (a tag or a commit has
+// none to commit to).
+const onBranch = current.startsWith("refs/heads/");
+const canEdit = onBranch && viewerCan(repo, "contents:write") && !blob.binary && blob.content !== null && blob.encoding === "utf-8";
+const note = flash(Astro.url);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
   <div class="stack">
-    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title={!titled}>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+    <RefBar create={current.startsWith("refs/heads/") && viewerCan(repo, "contents:write") ? newBranchPath(name, refName(current)) : undefined} repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title={!titled}>
       {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
     </RefBar>
     <div class="with-outline"><div class="outline-grid">
     <section class="file" aria-label={`Contents of ${path}`}>
       {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref: ref || null, path })} />}
-      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, language, bytes(blob.size)].filter(Boolean).join(" · ")} outline={outlineId} />
+      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, language, bytes(blob.size)].filter(Boolean).join(" · ")} outline={outlineId}>{canEdit && <Button variant="invisible" size="sm" icon="pencil" href={editPath(name, refName(current), path)} title="Edit this file" aria-label="Edit this file" />}</FileHead>
       {preview ? (
         <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
       ) : (

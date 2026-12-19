@@ -1,8 +1,9 @@
 // What an issue and pull request search narrows a reviews read to beyond the list's own filters:
 // those of main's search qualifiers the Tenant's reviews table answers exactly (author:, assignee:
-// and no:assignee, review-requested:, mentions:, commenter:, involves:, label: and no:label,
+// and no:assignee, review-requested:, mentions:, commenter:, involves:, user: and org:, label: and no:label,
 // parent-issue: and type: (an issue type's name),
-// is:merged and is:unmerged, draft:, comments:, and updated:, created:, closed: and merged:), and
+// is:merged and is:unmerged, draft:, comments:, and updated:, created:, closed: and merged:, and
+// archived:), and
 // whether to count the matches. One wire form
 // for every hop (web's read, the merged reads' sources, the Tenant's pull): query parameters,
 // written by narrowParams and read back by narrowOf.
@@ -19,6 +20,7 @@ const NARROW_KEYS = [
   "mentionedId",
   "commenterId",
   "involvesId",
+  "ownerId",
   "labels",
   "noLabel",
   "parent",
@@ -33,6 +35,7 @@ const NARROW_KEYS = [
   "created",
   "closed",
   "mergedAt",
+  "archived",
   "count",
 ] as const;
 
@@ -48,6 +51,7 @@ function narrowParams(
     mentionedId: n.mentionedId ?? null,
     commenterId: n.commenterId ?? null,
     involvesId: n.involvesId ?? null,
+    ownerId: n.ownerId ?? null,
     labels:
       n.labels === undefined || n.labels.length === 0
         ? null
@@ -65,6 +69,7 @@ function narrowParams(
     created: n.created === undefined ? null : rangeText(n.created),
     closed: n.closed === undefined ? null : rangeText(n.closed),
     mergedAt: n.mergedAt === undefined ? null : rangeText(n.mergedAt),
+    archived: n.archived === undefined ? null : String(n.archived),
     count: n.count === true ? "1" : null,
   };
 }
@@ -86,6 +91,7 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const mentionedId = idOf(params, "mentionedId");
   const commenterId = idOf(params, "commenterId");
   const involvesId = idOf(params, "involvesId");
+  const ownerId = idOf(params, "ownerId");
   const labels = labelsOf(params);
   const noLabel = boolOf(params, "noLabel");
   const parent = idOf(params, "parent");
@@ -102,6 +108,17 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const created = rangeOf(params, "created");
   const closed = rangeOf(params, "closed");
   const mergedAt = rangeOf(params, "mergedAt");
+  const archivedText = params.get("archived");
+  if (!(
+    archivedText === null || ["true", "false", "any"].includes(archivedText)
+  ))
+    contract("archived must be true, false or any");
+  const archived =
+    archivedText === null
+      ? undefined
+      : archivedText === "any"
+        ? "any"
+        : archivedText === "true";
   const count = params.get("count");
   if (!(count === null || count === "1")) contract("count must be 1");
   return {
@@ -112,6 +129,7 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(mentionedId === undefined ? {} : { mentionedId }),
     ...(commenterId === undefined ? {} : { commenterId }),
     ...(involvesId === undefined ? {} : { involvesId }),
+    ...(ownerId === undefined ? {} : { ownerId }),
     ...(labels === undefined ? {} : { labels }),
     ...(noLabel === true ? { noLabel } : {}),
     ...(parent === undefined ? {} : { parent }),
@@ -126,6 +144,7 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(created === undefined ? {} : { created }),
     ...(closed === undefined ? {} : { closed }),
     ...(mergedAt === undefined ? {} : { mergedAt }),
+    ...(archived === undefined ? {} : { archived }),
     ...(count === null ? {} : { count: true }),
   };
 }
@@ -140,6 +159,7 @@ function narrows(n: Reviews.Narrow): boolean {
     n.mentionedId !== undefined ||
     n.commenterId !== undefined ||
     n.involvesId !== undefined ||
+    n.ownerId !== undefined ||
     (n.labels !== undefined && n.labels.length > 0) ||
     n.noLabel === true ||
     n.parent !== undefined ||
@@ -153,7 +173,8 @@ function narrows(n: Reviews.Narrow): boolean {
     n.updated !== undefined ||
     n.created !== undefined ||
     n.closed !== undefined ||
-    n.mergedAt !== undefined
+    n.mergedAt !== undefined ||
+    n.archived !== undefined
   );
 }
 

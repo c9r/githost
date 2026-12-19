@@ -6,6 +6,7 @@ use crate::artifact;
 use crate::exec::{self, Limits, Sandbox};
 use crate::gateway::{Annotation, ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus, UploadedPart};
 use crate::log::{self, JobLog, Masker};
+use crate::pulse::Pulse;
 use crate::workflow::expr::{self, Scope, Status};
 use crate::workflow::{self, Job, StepKind, Workflow};
 use serde_json::{Map, Value, json};
@@ -33,8 +34,10 @@ pub struct Config {
     pub name: String,
     /// Grace between SIGTERM and SIGKILL.
     pub kill_grace: Duration,
-    /// How often a running job reports (the gateway's watchdog wants ≤ 60 s).
+    /// How often a running job's last report is said again, so githost knows it's there.
     pub heartbeat: Duration,
+    /// How long the runner's own work may go without moving before the job ends failed, stuck.
+    pub stuck: Duration,
 }
 
 /// What a job runs with.
@@ -74,13 +77,21 @@ pub struct Plan {
     pub strategy: Value,
 }
 
-/// The job's reports, one at a time. While the runner is busy with work of its own (a large checkout, a
-/// cache to unpack) and sends none, the last is sent again: githost stops a job it doesn't hear from.
-/// Not past the job's own time, so that work which never ends doesn't keep its container.
+/// The job's reports. One is sent when what it says changes: a step starts or ends, the job ends.
+/// Between them the last is said again every `every` (`said_again`), so githost knows the runner is
+/// there (its pump ends a job it hasn't heard from in 15 minutes); for a report that changes
+/// nothing githost writes only that it heard, at most once in 5 minutes (MECHANISMS.md §7). Not past
+/// the job's own time, so that work which never ends doesn't keep its container.
+///
+/// Said again isn't progress. The runner's own work beats `pulse` (the job's thread at each turn of
+/// its loops, its transfers and archives as bytes move). Silent for `stuck`, a call of its own never
+/// returned: the job ends failed here, cause `machine-stuck`, with the step it was on, instead of looking alive
+/// until its time is up (job 2054, #131: 51 minutes said again while nothing moved).
 struct Reports {
     gw: Arc<Gateway>,
     cancel: Arc<AtomicBool>,
     last: Arc<std::sync::Mutex<Last>>,
+    pulse: Pulse,
 }
 
 struct Last {
@@ -93,23 +104,83 @@ struct Last {
     over: bool,
 }
 
+/// The cause a stuck job ends with: a name in githost's one causes table (packages/lib/src/causes.ts).
+pub const STUCK_CAUSE: &str = "machine-stuck";
+
+/// The last report a stuck job sends: failed, its running step with it, and why, naming the step.
+fn stuck(last: Option<&JobStatus>, quiet: Duration, at: String) -> JobStatus {
+    let mut s = last.cloned().unwrap_or(JobStatus {
+        status: String::new(),
+        conclusion: None,
+        started_at: None,
+        completed_at: None,
+        steps: Vec::new(),
+        annotations: Vec::new(),
+        annotations_dropped: 0,
+        outputs: None,
+        cause: None,
+    });
+    let mut during = String::new();
+    for step in s.steps.iter_mut().filter(|x| x.status == "in_progress") {
+        during = format!(" during step {} ({})", step.number, step.name);
+        step.status = "completed".into();
+        step.conclusion = Some("failure".into());
+        step.completed_at = Some(at.clone());
+    }
+    let quiet = match quiet.as_secs() {
+        n if n >= 120 => format!("{} minutes", n / 60),
+        n => format!("{n} seconds"),
+    };
+    s.status = "completed".into();
+    s.conclusion = Some("failure".into());
+    s.completed_at = Some(at);
+    s.annotations = vec![Annotation {
+        path: ".github".into(),
+        start_line: 1,
+        end_line: 1,
+        start_column: None,
+        end_column: None,
+        annotation_level: "failure".into(),
+        title: Some("The runner got stuck".into()),
+        message: format!("The runner's own work made no progress for {quiet}{during}, so the job ended failed. Re-run it to try again."),
+    }];
+    s.annotations_dropped = 0;
+    s.outputs = None;
+    s.cause = Some(STUCK_CAUSE.into());
+    s
+}
+
 impl Reports {
-    fn start(gw: Arc<Gateway>, every: Duration, cancel: Arc<AtomicBool>) -> Reports {
-        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
+    fn start(gw: Arc<Gateway>, every: Duration, stuck_after: Duration, cancel: Arc<AtomicBool>) -> Reports {
+        let pulse = gw.pulse.clone();
+        let r = Reports { gw, cancel, pulse: pulse.clone(), last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
         let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
         std::thread::spawn(move || {
             loop {
-                std::thread::sleep(every / 4);
+                std::thread::sleep((every / 4).min(stuck_after / 4));
                 let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
                 if l.over {
                     return;
                 }
-                // A step that's running reports for itself, with what it has to say.
                 if !l.canceled && cancel.load(Ordering::Relaxed) {
                     l.canceled = true;
                     l.until = l.until.min(Instant::now() + CANCEL_GRACE);
                 }
-                if l.at.elapsed() < every * 2 || Instant::now() > l.until {
+                if Instant::now() > l.until {
+                    continue;
+                }
+                let quiet = pulse.quiet();
+                if quiet >= stuck_after {
+                    let s = stuck(l.status.as_ref(), quiet, now());
+                    eprintln!("runner: {}", s.annotations[0].message);
+                    if let Err(e) = gw.job_status(&s) {
+                        eprintln!("runner: a stuck job's end: {e}");
+                    }
+                    cancel.store(true, Ordering::Relaxed);
+                    l.over = true;
+                    return;
+                }
+                if l.at.elapsed() < every {
                     continue;
                 }
                 if let Some(s) = &l.status
@@ -128,13 +199,13 @@ impl Reports {
         l.until = l.until.min(deadline);
     }
 
-    /// Since the last report.
-    fn quiet(&self) -> Duration {
-        self.last.lock().unwrap_or_else(|e| e.into_inner()).at.elapsed()
-    }
-
     fn send(&self, s: &JobStatus) -> crate::gateway::Res<()> {
         let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if l.over {
+            // Ended already (stuck, or its last report): githost has its end, and nothing changes it.
+            return Ok(());
+        }
+        self.pulse.beat();
         l.over = s.status == "completed";
         // What a report says once, it doesn't say again.
         l.status = Some(JobStatus { annotations: Vec::new(), annotations_dropped: 0, outputs: None, ..s.clone() });
@@ -304,7 +375,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         log: JobLog::new(sink, masker),
         steps: Vec::new(),
         started_at: now(),
-        reports: Reports::start(env.gw.clone(), env.cfg.heartbeat, cancel.clone()),
+        reports: Reports::start(env.gw.clone(), env.cfg.heartbeat, env.cfg.stuck, cancel.clone()),
         cancel,
         workspace: root.join("workspace"),
         tools: if own { PathBuf::from(exec::TOOL_CACHE) } else { root.join("toolcache") },
@@ -438,6 +509,7 @@ impl Runner<'_> {
             annotations: std::mem::take(&mut self.annotations),
             annotations_dropped: std::mem::take(&mut self.annotations_dropped),
             outputs: self.outputs.take(),
+            cause: None,
         };
         match self.reports.send(&s) {
             Ok(()) => {}
@@ -451,10 +523,10 @@ impl Runner<'_> {
         }
     }
 
+    /// The runner's own work moved: its thread is back in one of its loops. Reports aren't sent for
+    /// it; the last is said again for the job (Reports).
     fn heartbeat(&mut self) {
-        if self.reports.quiet() >= self.env.cfg.heartbeat {
-            self.report("in_progress", None);
-        }
+        self.reports.pulse.beat();
     }
 
     fn line(&mut self, s: &str) {
@@ -560,7 +632,11 @@ impl Runner<'_> {
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
-            self.line("##[warning]This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).");
+            let why = "This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).";
+            self.line(&format!("##[warning]{why}"));
+            // On the check run too, where whoever reads the run sees it without opening the log.
+            self.annotations_made += 1;
+            self.annotations.push(Annotation::warning(why));
         }
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
@@ -813,7 +889,7 @@ impl Runner<'_> {
         if self.uid.is_some() {
             act(None)?;
         }
-        let full = self.env.store.full(&self.env.sha, deadline).map_err(|e| e.to_string());
+        let full = self.env.store.full(&self.env.sha, deadline, &self.reports.pulse).map_err(|e| e.to_string());
         if self.uid.is_some() {
             act(self.uid)?;
         }
@@ -1381,7 +1457,7 @@ impl Runner<'_> {
         self.line(&format!("With the provided path, there will be {} files uploaded (relative to {})", files.len(), root.display()));
         let zip_path = self.root.join("tmp").join(format!("artifact-{number}.zip"));
         let t = Instant::now();
-        let (size, digest) = artifact::zip(&files, &zip_path, level)?;
+        let (size, digest) = artifact::zip(&files, &zip_path, level, &self.reports.pulse)?;
         self.line(&format!("Zipped {} files into {size} bytes ({digest}) in {} ms", files.len(), t.elapsed().as_millis()));
         let res = self.send_artifact(&name, &zip_path, size, &digest, retention, overwrite);
         std::fs::remove_file(&zip_path).ok();
@@ -1517,7 +1593,7 @@ impl Runner<'_> {
                     .cache_download(h.id, &zip)
                     .map_err(|e| e.to_string())
                     // Entries hold paths under the job's directory (the workspace, ~, RUNNER_TEMP): back there.
-                    .and_then(|_| artifact::unzip(&zip, &self.root));
+                    .and_then(|_| artifact::unzip(&zip, &self.root, &self.reports.pulse));
                 std::fs::remove_file(&zip).ok();
                 match got {
                     Ok(n) => {
@@ -1563,7 +1639,7 @@ impl Runner<'_> {
             .collect();
         let zip = self.root.join("tmp").join(format!("cache-save-{number}.zip"));
         let r = (|| -> Result<u64, String> {
-            let (size, _) = artifact::zip(&files, &zip, 6)?;
+            let (size, _) = artifact::zip(&files, &zip, 6, &self.reports.pulse)?;
             let gw = self.env.gw.clone();
             let res = gw.cache_reserve(key, version, size).map_err(|e| e.to_string())?;
             let (id, up) = (res.cache_id, res.upload_id.clone());
@@ -1627,14 +1703,14 @@ impl Runner<'_> {
             let t = Instant::now();
             self.env.gw.artifact_download(a.id, &zip).map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
             if !a.digest.is_empty() {
-                let got = artifact::sha256_file(&zip)?;
+                let got = artifact::sha256_file(&zip, &self.reports.pulse)?;
                 if got != a.digest {
                     std::fs::remove_file(&zip).ok();
                     return Err(format!("artifact {} is corrupt: expected {}, got {got}", a.name, a.digest));
                 }
             }
             let target = if name.is_some() || merge { dest.clone() } else { dest.join(&a.name) };
-            let n = artifact::unzip(&zip, &target);
+            let n = artifact::unzip(&zip, &target, &self.reports.pulse);
             std::fs::remove_file(&zip).ok();
             let n = n?;
             self.line(&format!("Artifact {} ({} bytes, {n} files) downloaded to {} in {} ms", a.name, a.size, target.display(), t.elapsed().as_millis()));
@@ -1697,15 +1773,15 @@ impl Runner<'_> {
         let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
         let t = Instant::now();
         let result = if depth == 1 {
-            self.objects(deadline).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()).map_err(|e| e.to_string()))
+            self.objects(deadline).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref(), &self.reports.pulse).map_err(|e| e.to_string()))
         } else {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
             self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
             self.env
                 .store
-                .at_depth(&self.env.sha, depth, &dir, deadline)
-                .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
+                .at_depth(&self.env.sha, depth, &dir, deadline, &self.reports.pulse)
+                .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref(), &self.reports.pulse))
                 .map_err(|e| e.to_string())
         };
         let result = result.and_then(|files| self.git_config(&dest.join(".git"), with).map(|()| files).map_err(|e| e.to_string()));

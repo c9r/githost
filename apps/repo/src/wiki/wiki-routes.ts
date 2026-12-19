@@ -1,0 +1,74 @@
+// The wiki aspect's routes within a repository's object `r<repoId>` (wiki.ts): in a parent, its wiki
+// made; in a wiki, a page saved, and what it follows of its parent's row.
+import {
+  FRONTS,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+/** The fronts' writes on the caller's seal. */
+const COLLAB = service(FRONTS, "collab");
+/** api for a site administrator restoring a backup (export.ts API_ADMIN). */
+const ADMIN = service(["api"], "admin");
+/** A parent telling its wiki what changed (wiki/sync), and a wiki asking (wiki/state). */
+const SYNC = service(["repo"], "wiki");
+
+const WIKI_ROUTES: readonly Route[] = [
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki",
+    accepts: [principal, COLLAB, ADMIN],
+    subrequests: 6,
+    summary:
+      "In a repository: its wiki ({} → Wiki.Made {wikiId, name, created}), made now if it has none, by a writer (contents:write), or by a site administrator restoring a backup (S(api, admin)), archived or turned off too. can() ≤2, then only when it's made: the directory's claim 1 (2 when another made it meanwhile), the wiki's construct 1, the directory's settle 1. 422 in a wiki; 409 while the repository, or another make of its wiki, isn't finished.",
+  },
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki/pages",
+    accepts: [principal, COLLAB],
+    subrequests: 72,
+    summary:
+      "In a wiki: one page saved as one commit by the caller ({page, content, base, message?} → Wiki.Saved), on its default branch, through the commits path (commits-routes.ts's ≤32 a try). `page` is a name, found among the files (the engine's tree 1) or a new `<Name>.md` at the root, or a path ending `.md`. A page that moved since `base` is merged three ways with the edit that landed (contents 1, merge3 1, `base` listed for its read-by-id check) and committed once more; overlapping lines, or a page that moved again, answer saved: false with the page now, the draft and the passages. At most two tries: its repository asked 1 + can() ≤2 + tree 1 + 2 × (commit ≤32 + contents 1 + merge3 1). 422 a page that can't be one (`*.md`, no `..`; a name without `/`), content over 1 MiB, or a repository that isn't a wiki.",
+  },
+  {
+    aspect: "wiki",
+    method: "GET",
+    path: "/wiki/pages",
+    accepts: [principal, COLLAB],
+    subrequests: 4,
+    summary:
+      "In a wiki: its pages by name (Wiki.Pages: each page's name, file, blob and size; _Sidebar and _Footer), at the default branch's tip, for a reader (contents:read). Its repository asked 1, can() ≤2, the engine's tree 1 (recursive, at most MAX_WIKI_FILES files).",
+  },
+  {
+    aspect: "wiki",
+    method: "GET",
+    path: "/wiki/state",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a repository, asked by its wiki before the wiki answers anything: what the wiki follows, as it is now (Wiki.Sync), a deleted repository's too. 404 when the repository is gone.",
+  },
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki/sync",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a wiki, from its parent (wiki/sync): its name, owner, payer, visibility and state follow the parent's row (Wiki.Sync), unless an older version than the last applied. 204. 422 in a repository that isn't this parent's wiki.",
+  },
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki/purge",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a wiki, from its parent as the parent is purged ({parentId}): the wiki's own purge begins, its storage, packs and object going from its queue. 202, a repeat too, and 410 once it's gone. 422 in a repository that isn't this parent's wiki.",
+  },
+];
+
+export { WIKI_ROUTES };

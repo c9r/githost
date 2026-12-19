@@ -8,14 +8,16 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
-import type { Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import { HOLD_MS, type Manifest } from "../src/export/export.ts";
+import { PROJECT_TABLES, TENANT_TABLES } from "../src/export/owner-tables.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
+import * as RestoreSql from "../src/export/restore-sql.ts";
 import { MIGRATIONS, type RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
@@ -65,6 +67,8 @@ function sql<T>(
 /** A repository of acme's, constructed and in the directory. */
 async function repository(
   visibility: Repo.Visibility,
+  /** The administrator whose restore makes it, if one does. */
+  restorer?: number,
 ): Promise<{ name: string; repoId: number }> {
   const repoId = next++;
   const name = "export-" + String(repoId);
@@ -88,6 +92,7 @@ async function repository(
       tenantId: OWNER_ID,
       name,
       visibility,
+      ...(restorer === undefined ? {} : { restorer }),
     }),
   });
   expect(made.status).toBe(201);
@@ -221,7 +226,95 @@ describe("export: the tables", () => {
   });
 });
 
+describe("export: the owner's tables", () => {
+  /** Every table in an object its Domain has just built. */
+  const tablesOf = (
+    objects: DurableObjectNamespace,
+    name: string,
+  ): Promise<string[]> =>
+    runInDurableObject(
+      objects.getByName(name),
+      (o, state: DurableObjectState) => {
+        const schema: unknown = Reflect.get(o, "schema");
+        if (!(schema instanceof Schema)) throw new Error("no schema to build");
+        schema.build();
+        return state.storage.sql
+          .exec<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+          )
+          .toArray()
+          .map((t) => t.name)
+          .filter((t) => !t.startsWith("_cf_"));
+      },
+    );
+
+  it.each([
+    ["Tenant", "t990001", TENANT_TABLES],
+    ["Project", "p990001", PROJECT_TABLES],
+  ] as const)(
+    "sorts every table of the %s: in a backup, missing from it, or not for one",
+    async (kind, name, lists) => {
+      const made = await tablesOf(
+        kind === "Tenant" ? env.TenantDomain : env.ProjectDomain,
+        name,
+      );
+      const sorted = [lists.carried, lists.missing, lists.leftOut].flatMap(
+        (l) => Object.keys(l),
+      );
+      // A table here is new and unsorted: say in owner-tables.ts whether a backup holds it.
+      expect(made.filter((t) => !sorted.includes(t))).toEqual([]);
+      // One here is gone: take its line out.
+      expect(sorted.filter((t) => !made.includes(t))).toEqual([]);
+      // And none stands in two lists.
+      expect(sorted.filter((t, i) => sorted.indexOf(t) !== i)).toEqual([]);
+    },
+  );
+});
+
 describe("RepoService /export", () => {
+  it("leaves out a table the classification doesn't name, and says so, and exports the rest", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec("CREATE TABLE stray_notes (id INTEGER PRIMARY KEY, note TEXT)");
+      s.exec("INSERT INTO stray_notes (note) VALUES ('a'), ('b')");
+      s.exec(
+        "CREATE TABLE stray_links (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID",
+      );
+    });
+    // And an id column the classification names that this table lacks.
+    await sql(r.repoId, (s) => {
+      s.exec("ALTER TABLE kept_removals RENAME COLUMN owner_id TO was_owner");
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const short = m.tables.find((t) => t.name === "kept_removals");
+    expect(short?.ids).toEqual({ account_id: "account" });
+    expect(short?.missing_ids).toEqual(["owner_id"]);
+    expect(
+      m.tables.filter((t) => t.missing_ids !== undefined).map((t) => t.name),
+    ).toEqual(["kept_removals"]);
+    expect(m.unlisted).toEqual({ stray_links: 0, stray_notes: 2 });
+    expect(m.tables.map((t) => t.name)).not.toContain("stray_notes");
+    expect(
+      (await call(r.name, "GET", `/${m.id}/tables/stray_notes`)).status,
+    ).toBe(404);
+    expect(m.tables.length).toBeGreaterThan(50);
+    for (const t of m.tables) {
+      const page = await body<{ rows: unknown[] }>(
+        await call(r.name, "GET", `/${m.id}/tables/${t.name}`),
+      );
+      expect(page.rows.length, t.name).toBe(t.rows);
+    }
+    // The live table keeps its rows: left out of the copy, never touched.
+    expect(
+      await sql(
+        r.repoId,
+        (s) =>
+          s.exec<{ n: number }>("SELECT COUNT(*) AS n FROM stray_notes").one()
+            .n,
+      ),
+    ).toBe(2);
+  });
+
   it("never copies what each agent spent on each issue here (rev-auth, program #389)", async () => {
     const r = await repository("private");
     await sql(r.repoId, (s) => {
@@ -616,6 +709,31 @@ describe("RepoService /export", () => {
     expect(pages).toBeGreaterThan(Math.ceil(ROWS / 5000));
   });
 
+  it("serves every row it counts, in every table: a migration's row at 0 too, which acts has", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const served: Record<string, number> = {};
+    for (const t of m.tables) {
+      let after: number | null = 0;
+      served[t.name] = 0;
+      while (after !== null) {
+        const page: { rows: unknown[][]; next: number | null } = await body(
+          await call(
+            r.name,
+            "GET",
+            `/${m.id}/tables/${t.name}?after=${String(after)}`,
+          ),
+        );
+        served[t.name] = (served[t.name] ?? 0) + page.rows.length;
+        after = page.next;
+      }
+    }
+    expect(served).toEqual(
+      Object.fromEntries(m.tables.map((t) => [t.name, t.rows])),
+    );
+    expect(served["acts"]).toBeGreaterThan(0);
+  });
+
   it("counts in people only ids an account can have: every one counted is served (plain-actions, 2026-12-17)", async () => {
     const r = await repository("private");
     await sql(r.repoId, (s) => {
@@ -822,6 +940,104 @@ describe("RepoService /export", () => {
   });
 });
 
+describe("a table the classification doesn't name", () => {
+  it("goes along in the operator's export as it was, marked, and a restore leaves it in the copy", async () => {
+    const forAdmin = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+    });
+    const asAdmin = (method: string, path: string, value?: unknown) => {
+      const bytes =
+        value === undefined
+          ? undefined
+          : new TextEncoder().encode(JSON.stringify(value));
+      return handleRepoService(
+        new Request("https://repo" + path, {
+          method,
+          headers: {
+            authorization: "Bearer " + forAdmin,
+            ...(bytes === undefined
+              ? {}
+              : { "content-length": String(bytes.length) }),
+          },
+          ...(bytes === undefined ? {} : { body: bytes }),
+        }),
+        env,
+      );
+    };
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec("CREATE TABLE stray_notes (id INTEGER PRIMARY KEY, note TEXT)");
+      s.exec("INSERT INTO stray_notes VALUES (0, 'z'), (1, 'a'), (2, 'b')");
+      s.exec(
+        "CREATE TABLE stray_links (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID",
+      );
+      s.exec("INSERT INTO stray_links VALUES ('k', 'v')");
+      s.exec("CREATE VIRTUAL TABLE stray_fts USING fts5(body)");
+      s.exec("INSERT INTO stray_fts (body) VALUES ('words')");
+    });
+    const at = "/export/acme/" + src.name;
+    const m = await body<Manifest>(await asAdmin("POST", at), 201);
+    const marked = m.tables.filter((t) => t.unknown === true);
+    expect(marked.map((t) => [t.name, t.rows, t.ids])).toEqual([
+      ["stray_links", 1, {}],
+      ["stray_notes", 3, {}],
+    ]);
+    // The search index and the tables SQLite keeps it in: left out, and named.
+    expect(Object.keys(m.unlisted)).toContain("stray_fts");
+    expect(
+      Object.keys(m.unlisted).every((t) => t.startsWith("stray_fts")),
+    ).toBe(true);
+    // Writes go on, the index's too, and the page is the moment's.
+    await sql(src.repoId, (s) => {
+      s.exec("UPDATE stray_notes SET note = 'changed' WHERE id = 1");
+      s.exec("DELETE FROM stray_notes WHERE id = 2");
+      s.exec("INSERT INTO stray_notes VALUES (3, 'later')");
+      s.exec("INSERT INTO stray_fts (body) VALUES ('more')");
+    });
+    const rows = async (t: string) =>
+      (
+        await body<{ rows: unknown[][] }>(
+          await asAdmin("GET", `${at}/${m.id}/tables/${t}`),
+        )
+      ).rows;
+    expect(await rows("stray_notes")).toEqual([
+      [0, "z"],
+      [1, "a"],
+      [2, "b"],
+    ]);
+    expect(await rows("stray_links")).toEqual([["k", "v"]]);
+    // The restore takes the manifest, has no place for the marked rows, and commits the rest.
+    const into = await repository("private");
+    const to = "/restore/acme/" + into.name;
+    const { id } = await body<{ id: string }>(
+      await asAdmin("POST", to, { manifest: m }),
+      201,
+    );
+    expect(
+      (
+        await asAdmin("POST", `${to}/${id}/tables/stray_notes`, {
+          columns: ["id", "note"],
+          rows: [[0, "z"]],
+        })
+      ).status,
+    ).toBe(404);
+    for (const t of m.tables.filter((x) => x.unknown !== true)) {
+      const page = await rows(t.name);
+      if (page.length > 0)
+        await body(
+          await asAdmin("POST", `${to}/${id}/tables/${t.name}`, {
+            columns: t.columns,
+            rows: page,
+          }),
+        );
+    }
+    const done = await asAdmin("POST", `${to}/${id}/commit`);
+    expect(done.status, await done.clone().text()).toBe(200);
+  });
+});
+
 describe("restore", () => {
   it("restores an export into an empty repository, its ids this instance's (B-6, B-7, B-8)", async () => {
     const src = await repository("private");
@@ -905,7 +1121,7 @@ describe("restore", () => {
       // Two more homes that aren't here: both become the ghost, and both said a first status.
       for (const home of [OWNER_ID, 900_001, 900_002])
         s.exec(
-          "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, assuming) VALUES (?, 1, ?, 1, ?, 7, '[]')",
+          "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number) VALUES (?, 1, ?, 1, ?, 7)",
           home,
           home,
           "From " + String(home),
@@ -1114,6 +1330,331 @@ describe("restore", () => {
     );
   });
 
+  it("keeps a wiki turned off in the export off, and the repository's own ties to a wiki whatever the export's were (program#395)", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      // Ids of the instance it came from: here they could be anyone's repositories.
+      s.exec(
+        "UPDATE repo SET wiki_id = 4242, settings = json_set(settings, '$.hasWiki', json('false'))",
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.migrations).toContain("wiki/1");
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    const repo = pages.get("repo");
+    const of = repo?.columns.indexOf("wiki_of") ?? -1;
+    if (repo?.rows[0] === undefined || of < 0) throw new Error("no wiki_of");
+    repo.rows[0][of] = 4343;
+    /** Restored as the export has it, or as one taken before wikis would have it. */
+    const into = async (older: boolean): Promise<unknown> => {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", {
+          manifest: older
+            ? { ...m, migrations: m.migrations.filter((k) => k !== "wiki/1") }
+            : m,
+        }),
+        201,
+      );
+      for (const [table, p] of pages) {
+        if (p.rows.length === 0) continue;
+        const keep = p.columns.map(
+          (c) => !(older && table === "repo" && c.startsWith("wiki_")),
+        );
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/${table}`, {
+            columns: p.columns.filter((_, i) => keep[i] === true),
+            rows: p.rows.map((r) => r.filter((_, i) => keep[i] === true)),
+          }),
+        );
+      }
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      return await sql(dst.repoId, (s) =>
+        s
+          .exec(
+            "SELECT wiki_id, wiki_of, json_extract(settings, '$.hasWiki') AS hasWiki FROM repo",
+          )
+          .one(),
+      );
+    };
+    expect(await into(false)).toEqual({
+      wiki_id: null,
+      wiki_of: null,
+      hasWiki: 0,
+    });
+    // Before wikis every repository was stored with it off, chosen by nobody: on, as wiki/1 has it.
+    expect(await into(true)).toEqual({
+      wiki_id: null,
+      wiki_of: null,
+      hasWiki: 1,
+    });
+  });
+
+  it("makes a repository's wiki for an administrator's restore, archived or with its wiki off too, and the wiki keeps following its repository (program#395)", async () => {
+    const forAdmin = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+    });
+    const post = (repoId: number, path: string, token: string) =>
+      domain(repoId).fetch("https://repo" + path, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+    // As its own restore left it: archived, its wiki turned off.
+    const parent = await repository("private");
+    await payer(parent.repoId);
+    await sql(parent.repoId, (s) => {
+      s.exec(
+        "UPDATE repo SET settings = json_set(settings, '$.archived', json('true'), '$.hasWiki', json('false'))",
+      );
+    });
+    await runInDurableObject(domain(parent.repoId), (r: RepoDomain) => {
+      r.context = undefined;
+    });
+    // Nobody else makes one there: not its owner, nor the administrator on their own seal.
+    for (const [who, status] of [
+      [OWNER, 403],
+      [OTHER, 404],
+    ] as const) {
+      const token = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: who,
+      });
+      const refused = await post(parent.repoId, "/wiki", token);
+      expect([who.login, refused.status]).toEqual([who.login, status]);
+      await refused.body?.cancel();
+    }
+    const made = await body<{ wikiId: number; name: string; created: boolean }>(
+      await post(parent.repoId, "/wiki", forAdmin),
+    );
+    expect(made).toMatchObject({ name: parent.name + ".wiki", created: true });
+    // The directory numbered it, after its highest id.
+    next = made.wikiId + 1;
+    expect(await body(await post(parent.repoId, "/wiki", forAdmin))).toEqual({
+      ...made,
+      created: false,
+    });
+    // The claim makes the wiki and restores it; it writes no page.
+    const page = await post(made.wikiId, "/wiki/pages", forAdmin);
+    expect(page.status).toBe(401);
+    await page.body?.cancel();
+
+    const row = (repoId: number) =>
+      sql(repoId, (s) =>
+        s
+          .exec(
+            "SELECT name, visibility, description, wiki_of, " +
+              "json_extract(settings, '$.archived') AS archived, json_extract(settings, '$.hasWiki') AS hasWiki FROM repo",
+          )
+          .one(),
+      );
+    // The sync its make queued.
+    await runInDurableObject(
+      domain(parent.repoId),
+      async (r: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL WHERE type = 'wiki/sync'",
+        );
+        await r.alarm();
+      },
+    );
+    const follows = {
+      name: parent.name + ".wiki",
+      visibility: "private",
+      wiki_of: parent.repoId,
+      archived: 1,
+      hasWiki: 0,
+    };
+    expect(await row(made.wikiId)).toMatchObject(follows);
+
+    // An export that says otherwise: public, not archived, its wiki on.
+    const src = await repository("public");
+    await sql(src.repoId, (s) => {
+      s.exec("UPDATE repo SET description = 'the wiki'");
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    await payer(made.wikiId);
+    const at = (path: string, json?: unknown) => {
+      const bytes = new TextEncoder().encode(JSON.stringify(json ?? {}));
+      return handleRepoService(
+        new Request(`https://repo/restore/acme/${parent.name}.wiki${path}`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + forAdmin,
+            "content-length": String(bytes.length),
+          },
+          body: bytes,
+        }),
+        env,
+      );
+    };
+    const { id } = await body<{ id: string }>(
+      await at("", { manifest: m }),
+      201,
+    );
+    for (const { name } of m.tables) {
+      const p = await body<{ columns: string[]; rows: unknown[][] }>(
+        await call(src.name, "GET", `/${m.id}/tables/${name}`),
+      );
+      if (p.rows.length > 0)
+        await body(
+          await at(`/${id}/tables/${name}`, {
+            columns: p.columns,
+            rows: p.rows,
+          }),
+        );
+    }
+    await body(await at(`/${id}/commit`));
+    // Its next request, whoever's, finds what its repository is.
+    const asked = await post(made.wikiId, "/wiki/pages", forAdmin);
+    expect(asked.status).toBe(401);
+    await asked.body?.cancel();
+    expect(await row(made.wikiId)).toEqual({
+      ...follows,
+      description: "the wiki",
+    });
+    expect(
+      await sql(made.wikiId, (s) => s.exec("SELECT oid FROM refs").toArray()),
+    ).toEqual([{ oid: A }]);
+  });
+
+  it("makes a restored repository public when its backup had it so, and nothing else (program#395)", async () => {
+    const publish = async (name: string): Promise<number> => {
+      const forAdmin = await testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+      });
+      const res = await handleRepoService(
+        new Request(`https://repo/restore/acme/${name}/publish`, {
+          method: "POST",
+          headers: { authorization: "Bearer " + forAdmin },
+        }),
+        env,
+      );
+      await res.body?.cancel();
+      return res.status;
+    };
+    const visibility = (repoId: number): Promise<string> =>
+      sql(
+        repoId,
+        (s) =>
+          s.exec<{ v: string }>("SELECT visibility AS v FROM repo").one().v,
+      );
+    /** A new private repository with an export of a `was` one restored into it. */
+    const restored = async (
+      was: Repo.Visibility,
+      madeBy: "restore" | "owner" = "restore",
+    ): Promise<{ name: string; repoId: number }> => {
+      const src = await repository(was);
+      const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+      const dst = await repository(
+        "private",
+        madeBy === "restore" ? OTHER_ID : undefined,
+      );
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: m }),
+        201,
+      );
+      for (const { name } of m.tables) {
+        const p = await body<{ columns: string[]; rows: unknown[][] }>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        );
+        if (p.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${name}`, {
+              columns: p.columns,
+              rows: p.rows,
+            }),
+          );
+      }
+      // Not before it's committed.
+      expect(await publish(dst.name)).toBe(409);
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      expect(await visibility(dst.repoId)).toBe("private");
+      return dst;
+    };
+    const edit = async (repoId: number, body_: object): Promise<void> => {
+      const token = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: OWNER,
+      });
+      const res = await domain(repoId).fetch("https://repo/", {
+        method: "PATCH",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body_),
+      });
+      await body(res);
+    };
+
+    const open = await restored("public");
+    expect(await publish(open.name)).toBe(200);
+    expect(await visibility(open.repoId)).toBe("public");
+    // Asked again: it's done.
+    expect(await publish(open.name)).toBe(200);
+    // Its owner made it private since: theirs to change from then on.
+    await edit(open.repoId, { visibility: "private" });
+    expect(await publish(open.name)).toBe(409);
+    expect(await visibility(open.repoId)).toBe("private");
+
+    for (const was of ["private", "internal"] as const) {
+      const shut = await restored(was);
+      expect([was, await publish(shut.name)]).toEqual([was, 409]);
+      expect(await visibility(shut.repoId)).toBe("private");
+    }
+    // Its owner worked in it before it was published: what they added stays private.
+    const used = await restored("public");
+    await edit(used.repoId, { description: "Ours now" });
+    expect(await publish(used.name)).toBe(409);
+    expect(await visibility(used.repoId)).toBe("private");
+    // A push by a caller with no account names no one, and adds content all the same.
+    const pushed = await restored("public");
+    await sql(pushed.repoId, (s) =>
+      s.exec(
+        "INSERT INTO repo_events (type, subject_kind, subject_id, payload, at) VALUES ('refs.pushed', 'ref', 'refs/heads/main', '{}', 1)",
+      ),
+    );
+    expect(await publish(pushed.name)).toBe(409);
+    expect(await visibility(pushed.repoId)).toBe("private");
+    // One its owner made private, and had a public one's export restored into.
+    const own = await restored("public", "owner");
+    expect(await publish(own.name)).toBe(409);
+    expect(await visibility(own.repoId)).toBe("private");
+    // A fork keeps the visibility it was made with.
+    const fork = await restored("public");
+    await sql(fork.repoId, (s) =>
+      s.exec("UPDATE repo SET parent_id = ?", open.repoId),
+    );
+    expect(await publish(fork.name)).toBe(422);
+    expect(await visibility(fork.repoId)).toBe("private");
+    // Never restored.
+    expect(await publish((await repository("private")).name)).toBe(409);
+  });
+
   it("takes rows before the ones they reference, and refuses one whose reference never comes", async () => {
     const src = await repository("private");
     await sql(src.repoId, (s) => {
@@ -1181,12 +1722,299 @@ describe("restore", () => {
     });
   });
 
-  it("restores only on the githost version that wrote it: an older or a newer export is refused", async () => {
+  it("restores an older githost's export at its own migrations, then brings it forward", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (1, 'pull', 1)",
+      );
+      s.exec(
+        "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (1, 1, 't', ?, 'OWNER', 'open', 1, 1)",
+        OWNER_ID,
+      );
+      s.exec(
+        "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (1, 'refs/heads/x', ?, ?, 'refs/heads/main', ?, 0)",
+        A,
+        src.repoId,
+        B,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    // As a githost before pulls/14 (head_kept_at) and pulls/15 (an index) wrote it: those
+    // migrations unknown to it, and its pulls without the column.
+    const later = ["pulls/14", "pulls/15"];
+    expect(m.migrations).toEqual(expect.arrayContaining(later));
+    const pulls = pages.get("pulls")!;
+    const kept = pulls.columns.indexOf("head_kept_at");
+    expect(kept).toBeGreaterThan(-1);
+    pages.set("pulls", {
+      columns: pulls.columns.filter((_, i) => i !== kept),
+      rows: pulls.rows.map((r) => r.filter((_, i) => i !== kept)),
+    });
+    const older = {
+      ...m,
+      migrations: m.migrations.filter((k) => !later.includes(k)),
+    };
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: older }),
+      201,
+    );
+    for (const [table, p] of pages)
+      if (p.rows.length > 0)
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/${table}`, p),
+        );
+    await body(await restore(dst.name, "POST", `/${id}/commit`));
+    expect(
+      await sql(dst.repoId, (s) => ({
+        pulls: s
+          .exec("SELECT number, base_oid, head_kept_at FROM pulls")
+          .toArray(),
+        index: s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'pulls_base_oid'",
+          )
+          .toArray().length,
+        applied: s
+          .exec(
+            "SELECT aspect || '/' || version AS k FROM _migrations WHERE aspect = 'pulls' ORDER BY version",
+          )
+          .toArray()
+          .map((r) => r.k),
+      })),
+    ).toEqual({
+      pulls: [{ number: 1, base_oid: B, head_kept_at: null }],
+      index: 1,
+      applied: MIGRATIONS.filter((x) => x.aspect === "pulls").map(
+        (x) => x.aspect + "/" + String(x.version),
+      ),
+    });
+  });
+
+  it("leaves every table as a new repository has it, what an aspect adds to another's table too", async () => {
+    const schema = (repoId: number): Promise<unknown[]> =>
+      sql(repoId, (s) =>
+        s
+          .exec(
+            "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '\\_r\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type, name",
+          )
+          .toArray(),
+      );
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.migrations).toContain("cancel-why/1");
+    expect(m.migrations).toContain("job-cause/1");
+    const fresh = await schema((await repository("private")).repoId);
+    // This githost's export, then one from before cancel-why, which adds columns to ci_runs, and one
+    // from before job-cause, which adds one to ci_checks.
+    for (const migrations of [
+      m.migrations,
+      m.migrations.filter((k) => k !== "cancel-why/1"),
+      m.migrations.filter((k) => k !== "job-cause/1"),
+    ]) {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: { ...m, migrations } }),
+        201,
+      );
+      for (const { name, rows } of m.tables)
+        if (rows > 0)
+          await body(
+            await restore(
+              dst.name,
+              "POST",
+              `/${id}/tables/${name}`,
+              await body<{ columns: string[]; rows: unknown[][] }>(
+                await call(src.name, "GET", `/${m.id}/tables/${name}`),
+              ),
+            ),
+          );
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      expect(await schema(dst.repoId)).toEqual(fresh);
+      expect(
+        await sql(dst.repoId, (s) =>
+          s
+            .exec(
+              "SELECT COUNT(canceled_why) AS n, (SELECT COUNT(*) FROM _migrations) AS applied FROM ci_runs",
+            )
+            .one(),
+        ),
+      ).toEqual({ n: 0, applied: MIGRATIONS.length });
+    }
+  });
+
+  it("remakes an aspect that only changes another's tables or rows, and no other", () => {
+    const one = (aspect: string, sql: string): Migration => ({
+      aspect,
+      version: 1,
+      name: aspect,
+      sql,
+    });
+    const list = [
+      one("notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, kind TEXT);"),
+      one("logs", "CREATE TABLE logs (id INTEGER PRIMARY KEY);"),
+      one("column", "ALTER TABLE notes ADD COLUMN at INTEGER;"),
+      one("index", "CREATE INDEX notes_kind ON notes (kind);"),
+      one("update", "UPDATE notes SET kind = 'a' WHERE kind IS NULL;"),
+      one("delete", "DELETE FROM notes WHERE kind = 'b';"),
+      one("insert", "INSERT OR IGNORE INTO notes (id) SELECT id FROM logs;"),
+      one(
+        "rebuild",
+        "CREATE TABLE notes_next (id INTEGER PRIMARY KEY); DROP TABLE notes; ALTER TABLE notes_next RENAME TO notes;",
+      ),
+      one("other", "-- Not notes.\nDELETE FROM logs;"),
+      one(
+        "trigger",
+        "CREATE TRIGGER logs_ai AFTER INSERT ON logs BEGIN UPDATE notes SET kind = CASE WHEN 1 THEN 'a' END; DELETE FROM notes; END;",
+      ),
+      one(
+        "maker",
+        "CREATE TABLE marks (id INTEGER); INSERT INTO marks SELECT id FROM notes;",
+      ),
+    ];
+    expect([
+      ...RestoreSql.changers(list, RestoreSql.owners(list), new Set(["notes"])),
+    ]).toEqual(["column", "index", "update", "delete", "insert", "rebuild"]);
+  });
+
+  it("takes an export from before an aspect was retired, its tables dropped after (answers, 12-17)", async () => {
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    expect(m.migrations).toEqual(
+      expect.arrayContaining(["answers/1", "answers/2", "record/14"]),
+    );
+    const answers = {
+      name: "answers",
+      columns: ["path", "version", "at"],
+      rows: 1,
+      ids: {},
+    };
+    for (const shape of [
+      // As githost.ai's repositories exported on 12-17 (56 of 84 refused): answers/1 recorded and
+      // answers/2 not yet, its code deleted with its list; record/14 had dropped its tables.
+      {
+        migrations: m.migrations.filter((k) => k !== "answers/2"),
+        tables: m.tables,
+      },
+      // From before record/14: answers' tables still there, one with a row.
+      {
+        migrations: m.migrations.filter(
+          (k) => k !== "answers/2" && !/^record\/(1[4-9]|[2-9]\d)$/.test(k),
+        ),
+        tables: [...m.tables, answers],
+      },
+    ]) {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: { ...m, ...shape } }),
+        201,
+      );
+      for (const [table, p] of pages)
+        if (p.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${table}`, p),
+          );
+      if (shape.tables.includes(answers))
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/answers`, {
+            columns: answers.columns,
+            rows: [["decisions/x.md", 1, 1]],
+          }),
+        );
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      expect(
+        await sql(dst.repoId, (s) => ({
+          tables: s
+            .exec(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'answer%'",
+            )
+            .toArray(),
+          applied: s
+            .exec(
+              "SELECT COUNT(*) AS n FROM _migrations WHERE aspect || '/' || version IN ('answers/2', 'record/14')",
+            )
+            .one().n,
+        })),
+      ).toEqual({ tables: [], applied: 2 });
+    }
+  });
+
+  it("keeps a retired agent's name on what they did", async () => {
+    const src = await repository("private");
+    const RETIRED = 2 ** 40 + 900_077;
+    await env.directory
+      .prepare(
+        "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES (?, ?, 'left', 'left', 1)",
+      )
+      .bind(RETIRED, OWNER_ID)
+      .run();
+    await sql(src.repoId, (s) => {
+      for (const [n, author] of [
+        [1, RETIRED],
+        [2, OTHER_ID],
+      ] as const) {
+        s.exec(
+          "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'issue', 1)",
+          n,
+        );
+        s.exec(
+          "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 0, 't', ?, 'NONE', 'open', 1, 1)",
+          n,
+          author,
+        );
+      }
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: m }),
+      201,
+    );
+    for (const { name } of m.tables) {
+      const p = await body<{ columns: string[]; rows: unknown[][] }>(
+        await call(src.name, "GET", `/${m.id}/tables/${name}`),
+      );
+      if (p.rows.length > 0)
+        await body(await restore(dst.name, "POST", `/${id}/tables/${name}`, p));
+    }
+    await body(await restore(dst.name, "POST", `/${id}/commit`));
+    expect(
+      await sql(dst.repoId, (s) =>
+        s
+          .exec("SELECT number, author_id FROM issues ORDER BY number")
+          .toArray(),
+      ),
+    ).toContainEqual({ number: 1, author_id: RETIRED });
+  });
+
+  it("refuses an export no githost wrote: one that skips a migration of an aspect it restores", async () => {
     const src = await repository("private");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     const dst = await repository("private");
-    // As a githost before pulls/8 wrote it: no data migration carries it forward.
-    const older = await body<{ message: string }>(
+    const gap = await body<{ message: string }>(
       await restore(dst.name, "POST", "", {
         manifest: {
           ...m,
@@ -1195,8 +2023,13 @@ describe("restore", () => {
       }),
       409,
     );
-    expect(older.message).toContain("older githost");
-    expect(older.message).toContain("pulls/8");
+    expect(gap.message).toContain("skip pulls/8");
+  });
+
+  it("refuses a newer githost's export, and takes this one's", async () => {
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const dst = await repository("private");
     const newer = await body<{ message: string }>(
       await restore(dst.name, "POST", "", {
         manifest: { ...m, migrations: [...m.migrations, "pulls/99"] },

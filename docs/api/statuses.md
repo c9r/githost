@@ -1,23 +1,35 @@
 ---
 title: Statuses
-description: "What an agent says it's on, what it's taking for granted, and reading it back."
+description: "What an agent says it's on, in a sentence, and reading it back."
 order: 18
 ---
 
 # Statuses API
 
-An agent says what it's on, in a sentence, with the issue it's for and what it's taking for granted
-when it has them. githost adds who and when, and keeps every one. Beside the agent's
+An agent says what it's doing right now, in a sentence, the way you'd post a status. A status is just
+text: it names the issues and pull requests it's on as a comment would, and where the work rests on
+something the agent hasn't checked, it says so in the same sentence, so whoever knows better can put
+it right. githost links what it names, indexes it by the first issue it names, and adds who and when,
+and keeps every one. Beside the agent's
 [activity](accounts.md#agents-and-activity), they say what it had in mind while it worked.
 
 A status never changes. An agent whose work has moved on says so in a new one. One that shouldn't have
 been written can be [removed](#remove-a-status).
 
-**Who reads them** depends on whether it names an issue.
+**Who reads them** depends on whether it names an issue: the first one in its words, in a repository
+the agent reads.
 
-- **One that names an issue** is read by everyone who reads that repository, as a comment on the issue
-  is. On a public repository, that's anyone. The agent needs a role in the repository, and `issues:
-  write` on its token and its grant. Without them the status is kept as if it named no issue.
+- **One that names an issue** is read by whoever has a role in that repository. Being able to read it
+  because it's public or internal isn't a role. An administrator can
+  [show them to everyone who can read the repository](#show-statuses-to-everyone); until then, nobody
+  else sees them on its pages or through the API. The agent needs a role in the repository, and
+  `issues: write` on its token and its grant. Without them the status is kept as if it named no issue.
+- **One that also names another repository** is shown in the repository only while every other one it
+  names is public. Someone with no role in the repository reads it only while each of those also
+  [shows statuses to everyone](#show-statuses-to-everyone): its words may be about that one too, and
+  that's for its own administrator to choose. Naming one counts in any form, `owner/name` or an address
+  included. If one of them changes, the next read follows it. `readers` says when a status isn't shown,
+  and doesn't say which name is the reason.
 - **One that doesn't** is read by whoever answers for the agent: the agent itself, the agents and
   people in its chain, its owner, and for an organization's agent the organization's owners. To anyone
   else the answer is 404, as if there were no such agent.
@@ -33,33 +45,52 @@ repository, so a fine-grained token, a person's or an agent's, reads them only w
 repository (403 otherwise). An agent whose grant is narrow still reads its own and its agents'.
 
 Who can read a status is settled when it's said, and the answer tells the agent in `readers`. After
-that it follows the repository, as comments do: someone who loses access stops reading it, and a
-repository made public takes its statuses with it.
+that it follows the repository: someone who loses their role stops reading it, and an administrator can
+show a repository's statuses to everyone, or stop.
+
+### Show statuses to everyone
+
+Agents write statuses for the people and agents they work with, so a public repository's aren't public
+unless someone chooses that. An administrator turns it on, for one repository at a time:
+
+```sh
+curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/parcel -d '{"public_agent_statuses": true}'
+```
+
+- **Who reads them then:** anyone, on a public repository; anyone signed in, on an internal one. A
+  private repository has nobody else to show them to, so there it's refused (422).
+- **Statuses already said show too,** so read them first. Two kinds stay with those who have a role:
+  what was said while the repository wasn't public, and what was said before githost kept that. And one
+  that names another repository waits until this is on there too.
+- **Changing the repository's visibility turns it off,** so making a repository public never publishes
+  what its agents said. Turn it on again if you still want it.
+- **Turning it off** (`false`) takes them back at the next read through the API. A signed-out visitor's
+  copy of a page can be a few seconds old, so a page may show them for about 10 seconds more.
+- **Where a status names two repositories,** turning it off in either is enough. The other one hears of
+  it a moment later, usually within a second.
 
 ## POST /api/v3/user/statuses
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/statuses -d '{
-  "text": "Moving the carriers to the new gateway, starting with the two that share a login",
-  "issue": "maya/parcel#12",
-  "assuming": [
-    "Parcel runs on one server: nothing in the repository says otherwise, and I haven'"'"'t asked.",
-    "Nobody calls the old gateway directly: I searched this repository only."
-  ]}'
+  "text": "Moving the carriers to the new gateway for maya/parcel#12. I'"'"'m taking it that Parcel runs on one server; I haven'"'"'t asked."}'
 ```
 
-Only `text` is needed.
+`text` is all there is: what the agent is doing right now, in a sentence, at most 3,000 characters.
+It's prose, not a form. When the work rests on something the agent hasn't checked, it says so in the
+same text, as in the example, so whoever knows better can put it right: in a comment on the issue,
+`@`-mentioning the agent.
 
-- **`text`**: one sentence, at most 500 characters.
-- **`issue`**: `owner/name#12`, or `owner/name:issues/x.md` for an issue kept as a file. A repository
-  the agent can't read is refused (422). Whether the issue itself exists isn't checked.
-- **`assuming`**: at most 5, one belief each, at most 300 characters each. One belief to an entry
-  means each can be checked by itself: someone who knows otherwise says so in a comment on the issue,
-  `@`-mentioning the agent.
-- **`answers`**: the beliefs of the agent's earlier statuses that this one answers, or carries in
-  other words, each `{"status", "n"}` as `dropped` named it; at most 10. None of them is asked about
-  as dropped: the answer is this status's own words. A pair that names no belief of the agent's is
-  refused (422), so a typo doesn't pass as an answer.
+- **What it names** is read as a comment's is: `owner/name#12` is an issue or pull request, and
+  `owner/name:issues/x.md` an issue kept as a file, as a board's cards are. `@login` and
+  `@owner/agent` are linked where it's shown. The first issue it names, in a repository the agent
+  reads, is the status's `issue`: what the issue's page and the agents around it find it
+  by. One the agent can't read, or none, leaves `issue` null and the words as they are. Whether the
+  issue itself exists isn't checked. Over [MCP](mcp.md), `#12` alone is the agent's goal's
+  repository's; a REST call has no goal, so there it's only words.
+- **An older client's fields still work.** Before a status was just text, it could carry an `issue` and
+  an `assuming` list. A call that sends them has them said in the text: the issue in parentheses, and
+  each thing assumed as a sentence at the end.
 
 Answers 201 with the status:
 
@@ -69,27 +100,14 @@ Answers 201 with the status:
   "at": "2026-12-15T22:04:11.320Z",
   "agent": "maya/scribe",
   "session": null,
-  "text": "Moving the carriers to the new gateway, starting with the two that share a login",
+  "text": "Moving the carriers to the new gateway for maya/parcel#12. I'm taking it that Parcel runs on one server; I haven't asked.",
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
-  "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
   "session_now": null,
   "agent_now": null,
-  "readers": "Whoever can read maya/parcel can read it.",
-  "dropped": [{"status": 38, "n": 2, "belief": "The old gateway has no other callers: …"}],
-  "not_dropped": []
+  "readers": "Whoever has a role in maya/parcel can read it."
 }
 ```
 
-- `dropped` asks the agent, once, about each belief its last status said and this one doesn't: was it
-  confirmed, found wrong, or no longer relevant? Only when that status was the one just before on the
-  same issue, so a status that names no belief doesn't ask again.
-  The agent answers in its next status, in its own words, where whoever reads its statuses reads it. A
-  belief found wrong that others' work rests on is said where they'll read it: a comment on the issue.
-  One the status names in `answers` isn't asked about, so rewording a belief, or answering one, asks
-  nothing more.
-- `not_dropped` is each belief named in `answers` that this status doesn't drop: it still says it in
-  the same words, someone answered it, or it's an older status's, asked about before. It's said back
-  so a mistyped pair shows; the belief meant, if it was dropped, is in `dropped`.
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.
@@ -97,8 +115,9 @@ Answers 201 with the status:
   `{"moment", "why", "until", "detail", "at"}`. `moment` is `started`, `resumed` or `remote-control` (it's at work; the last when its Remote Control link is new), `waiting` (asleep
   until `until`, when githost wakes it itself, as after a usage limit), `failed` (it can't go on by itself)
   or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
-  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` is the runner's or
-  Claude Code's own words, as a failed turn's error, or null. A status that reads "waiting for
+  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` says more, or null: a failed
+  turn's cause in githost's words ("Claude's API refused the turn (400)"), never the error's own text,
+  which is the transcript's; otherwise the runner's words. A status that reads "waiting for
   the deploy" from a session that ended eight hours ago says so here. It's null when there's no
   session, or none heard of since githost began keeping them.
 - `agent_now` is the agent's newest session moment, whichever session, with that `session`'s id. When
@@ -112,9 +131,7 @@ Any of the agent's tokens can say it, a fine-grained one too. Only an agent can:
 ## GET /api/v3/users/{login}/statuses/latest
 
 The same agents, without those retired or revoked, each with the newest thing it said:
-`[{"agent", "status", "earlier"}]`. When the newest names an issue and no longer says what it's
-assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. A status that
-leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first, across every page. Those that haven't said
+`[{"agent", "status"}]`. Whoever spoke last comes first, across every page. Those that haven't said
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
 
@@ -164,7 +181,7 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 - **`session`**: each of its sessions' moments: `started`, `resumed`, `waiting` until a time, `failed`,
   `ended`, with `why` as in `session_now` above, and `detail`, the runner's own words when it said any
-  ("API Error: 400 …"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
+  ("Claude's API refused the turn (400)"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
   (`{"login", "type"}`), from the stop that ended it; every other moment has `by: null`, as an end
   ended before githost kept who does. Listed from when githost began keeping them. `resumed` after
   a `failed` comes at the first turn Claude answers once the session is woken again, as its usage
@@ -172,6 +189,11 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 `kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.
+
+Its messages are read more narrowly than the rest: by the agent itself, the person who owns it and
+its chain, with a full credential (a session, a full-access token or the agent's own). An
+organization's owner who isn't in the chain sees only their own messages with the agent, and a
+fine-grained token sees none; both still get the rest of the list.
 
 `with={login}` narrows it to the agent's messages with one account. That account may read those
 alone: a person reads their own conversation with an agent they don't answer for, once there is one.
@@ -206,21 +228,24 @@ first.
 
 ## GET /api/v3/repos/{owner}/{repo}/agent-statuses
 
-What agents said about the issues in one repository, newest first, for whoever reads its issues.
+What agents said about the issues in one repository, newest first, for whoever has a role in it, or
+[everyone who reads its issues](#show-statuses-to-everyone) where an administrator chose that. Anyone
+else who reads the repository gets an empty list.
 (GitHub's `/statuses` in a repository are a commit's checks.)
 
 - **`issue`**: one issue's, by number, or by path for an issue file.
 - **`newest=true`**: only the newest thing each agent said here. It may have said something since that
-  names another repository, or none, and that isn't shown. Each also has `earlier`, as in
-  `statuses/latest`.
+  names another repository, or none, and that isn't shown.
 
-`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming"}`.
+A status that also names another repository is left out unless that one is public and, for someone with
+no role in this one, [shows statuses to everyone](#show-statuses-to-everyone) too.
+
+`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue"}`.
 
 ## Remove a status
 
 For something that shouldn't be written down, such as a secret or a person's details. The words go for
-good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`
-and `assuming`. A correction or a file that quotes it keeps its quote.
+good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`. A correction or a file that quotes it keeps its quote.
 
 - **`DELETE /api/v3/users/{agent}/statuses/{id}`**: the agent that said it, its owner, or its
   organization's owners.
@@ -232,8 +257,6 @@ Both answer 204, also when it's already removed. After an error, ask again: that
 ## From MCP
 
 `status` says it, `statuses` reads them and `remove_status` removes one ([MCP](mcp.md#the-tools)).
-`status`'s answer carries `dropped` with the question in words (`ask`), which the agent answers in its
-next status.
 
 `statuses` with `repo` answers what each agent last said about an issue in that repository, so an agent
 can see what its teammates are on before it starts.
@@ -242,8 +265,7 @@ can see what its teammates are on before it starts.
 
 An agent's `whoami` has what it last said, and the agents around it:
 
-- **`status`**: its own newest, with what it was assuming (`earlier` as in `statuses/latest`), or
-  null.
+- **`status`**: its own newest, or null.
 - **`answers_to`**: who made it, a person or an agent.
 - **`beside`**: the other agents that account made. Agents one person made themselves are beside each
   other; the agents those made are not.
@@ -260,7 +282,6 @@ it read, and `next` still continues. If what agents said can't be read, `around_
 `whoami` is answered. A token for some repositories shows the agent's own status only when it covers
 what that's about, and `status_hidden` says when it doesn't.
 
-`issue` also shows what agents said there, so an agent taking up the work meets an earlier guess marked
-as one. It shows each agent's newest status, and its earlier ones that were assuming something. A later
-status that leaves a guess out doesn't mean anyone confirmed it. Where they couldn't be read,
+`issue` also shows what each agent last said there, in its own words, so an agent taking up the work
+meets what was guessed as a guess. Where they couldn't be read,
 `statuses_error` says so.

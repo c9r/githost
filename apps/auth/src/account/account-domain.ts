@@ -20,17 +20,14 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
-import {
-  applyAspectMigrations,
-  hasTable,
-  type Migration,
-} from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AgentsRetellOps from "../agents/agents-retell-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as BillingOps from "../billing/billing-ops.ts";
 import * as BillingSql from "../billing/billing-sql.ts";
@@ -51,13 +48,19 @@ import * as PlanSql from "../plan/plan-sql.ts";
 import * as CapsDomain from "../caps/caps-domain.ts";
 import * as CapsSql from "../caps/caps-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
+import * as RateLimitMemory from "../ratelimit/ratelimit-memory.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as GoalDomain from "../goal/goal-domain.ts";
+import * as PageDomain from "../page/page-domain.ts";
+import * as GoalSql from "../goal/goal-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
+import * as MachineDomain from "../machine/machine-domain.ts";
+import * as MachineSql from "../machine/machine-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as TreeDomain from "../tree/tree-domain.ts";
@@ -73,6 +76,8 @@ import * as Account from "./account.ts";
 import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -88,8 +93,11 @@ const MIGRATIONS: readonly Migration[] = [
   ...RunnerSql.migrations,
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
+  ...SessionSql.causesMigrations,
   ...StopSql.migrations,
+  ...GoalSql.migrations,
   ...TranscriptSql.migrations,
+  ...MachineSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
   ...BillingSql.migrations,
@@ -120,10 +128,14 @@ const notPorted = (route: Route): HttpError =>
 
 class AccountDomain extends DurableObject<Env> {
   context: Account.Context | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Account", ctx.id);
     this.context = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -160,28 +172,15 @@ class AccountDomain extends DurableObject<Env> {
     }
   }
 
-  /** This object's name, `a<accountId>`: the one it was reached by. */
-  self(): string {
-    const name = this.ctx.id.name;
-    if (name === undefined)
-      throw new HttpError({
-        status: 500,
-        message: "An Account is reached by name",
-      });
-    return name;
-  }
-
   /**
    * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
    * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
-   * none writes none. A constructed one is brought up to this code's schema before its row is read:
-   * the row's columns are this code's, and an object made by older code lacks the newer ones until
-   * it's migrated.
+   * none writes none. A constructed one is brought up to this code's schema once per wake, before
+   * its row is first read: the row's columns are this code's (lib/migrate.ts Schema).
    */
   initContext(): Account.Context | undefined {
     const { sql } = this.ctx.storage;
-    if (!hasTable(sql, "Account")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (!this.schema.built()) return undefined;
     const entity = AccountSql.select(sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -192,10 +191,13 @@ class AccountDomain extends DurableObject<Env> {
       env: this.env,
       storage: this.ctx.storage,
       sql: this.ctx.storage.sql,
-      selfName: this.self(),
+      selfName: Account.objectName(entity),
       entity,
       activeStream: undefined,
+      rate: RateLimitMemory.empty(),
     };
+    // Once an instance wakes: what its migrations left pending is queued.
+    AgentsRetellOps.resume(this.context);
     return this.context;
   }
 
@@ -340,6 +342,8 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
+      case "GET /page":
+        return await PageDomain.getPage(access, url);
       case "GET /tree":
         return await AgentsDomain.getTree(access);
       case "POST /revoke":
@@ -415,6 +419,8 @@ class AccountDomain extends DurableObject<Env> {
             CodespacesOps.parseClaim(await AccountOps.readJson(request)),
           ),
         );
+      case "POST /runner/start-secrets":
+        return await RunnerDomain.postStartSecrets(access);
       case "PUT /claude-key":
         return await ClaudeDomain.putKey(access, request);
       case "GET /claude-key":
@@ -425,14 +431,10 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.postSpend(access, request);
       case "GET /claude-login":
         return await ClaudeDomain.getLogin(access);
-      case "POST /claude-login":
-        return await ClaudeDomain.postLogin(access, request);
-      case "PUT /claude-login":
-        return await ClaudeDomain.putLogin(access, request);
-      case "POST /claude-login/lease":
-        return await ClaudeDomain.renewLogin(access, request);
-      case "DELETE /claude-login/lease":
-        return await ClaudeDomain.releaseLogin(access, request);
+      case "POST /claude-login/standing":
+        return await ClaudeDomain.postLoginStanding(access, request);
+      case "DELETE /claude-login/old":
+        return await ClaudeDomain.deleteOldLogin(access);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -443,10 +445,34 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.putStop(access, request);
       case "DELETE /stop":
         return await SessionDomain.deleteStop(access);
+      case "GET /goal":
+        return await GoalDomain.getGoal(access);
+      case "PUT /goal":
+        return await GoalDomain.putGoal(access, request);
+      case "GET /goal/history":
+        return await GoalDomain.getHistory(access, url);
+      case "POST /goal/claim":
+        return await GoalDomain.postClaim(access, request);
+      case "POST /goal/turn":
+        return await GoalDomain.postTurn(access, request);
+      case "POST /goal/rest":
+        return await GoalDomain.postRest(access, request);
+      case "POST /goal/calls":
+        return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
+      case "PUT /session/model":
+        return await SessionDomain.putModel(access, request);
+      case "GET /session/runs-on":
+        return SessionDomain.getRunsOn(access);
       case "PUT /session/role":
         return await SessionDomain.putRole(access, request);
+      case "GET /machine/:op":
+        return await SessionDomain.machine(access, params["op"] ?? "", request);
+      case "PUT /machine/file":
+        return await SessionDomain.machine(access, "file", request);
+      case "POST /machine/wake":
+        return await SessionDomain.postMachineWake(access);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":
@@ -465,6 +491,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postMod(access, request);
       case "GET /session/ends":
         return SessionDomain.getEnds(access);
+      case "GET /session/start-of":
+        return SessionDomain.getStartOf(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
@@ -475,10 +503,15 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postRemove(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
+      case "POST /session/covered":
+        return await SessionDomain.postCovered(access);
       case "POST /session/heard":
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":
         return await SessionDomain.putListed(access, request);
+      case "POST /session/retell":
+        SessionOps.retell(access);
+        return new Response(null, { status: 204 });
       case "GET /transcripts/:session":
         return await TranscriptDomain.getTranscript(
           access,
@@ -486,16 +519,7 @@ class AccountDomain extends DurableObject<Env> {
           url,
         );
       case "GET /transcripts/:session/whole":
-        return await TranscriptDomain.getWhole(
-          access,
-          params["session"] ?? "",
-          url,
-        );
-      case "POST /transcripts/:session/whole/link":
-        return await TranscriptDomain.postWholeLink(
-          access,
-          params["session"] ?? "",
-        );
+        return await TranscriptDomain.getWhole(access, params["session"] ?? "");
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
           access,
@@ -507,6 +531,20 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["session"] ?? "",
           url,
+          request,
+        );
+      case "POST /session/machine":
+        return await MachineDomain.postBegin(access, request);
+      case "POST /session/machine/end":
+        return await MachineDomain.postEnd(access, request);
+      case "POST /machines/ask":
+        return await MachineDomain.postAsk(access, request);
+      case "GET /machines":
+        return MachineDomain.getMachines(access);
+      case "PUT /machines/:id":
+        return await MachineDomain.putAnswer(
+          access,
+          params["id"] ?? "",
           request,
         );
       case "POST /session/usage":
@@ -633,7 +671,7 @@ class AccountDomain extends DurableObject<Env> {
   async construct(request: Request, rid: string): Promise<Response> {
     if (this.initContext() !== undefined) throw exists();
     const body = AccountOps.parseCreateBody(await AccountOps.readJson(request));
-    if (Account.objectName(body) !== this.self())
+    if (!isNamed(this.env.AccountDomain, this.ctx.id, Account.objectName(body)))
       throw new HttpError({
         status: 400,
         type: "wrong-account",
@@ -642,7 +680,7 @@ class AccountDomain extends DurableObject<Env> {
     await AccountOps.constructExternal({ env: this.env }, body, rid);
     // After the awaits: a concurrent construction may have won.
     if (this.initContext() !== undefined) throw exists();
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const now = Date.now();
     const entity = AccountSql.insert(
       this.ctx.storage.sql,
@@ -759,10 +797,7 @@ class AccountDomain extends DurableObject<Env> {
    * isSiteAdminReading); the public view to anyone else.
    */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
-    const full =
-      AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdminReading(access));
+    const full = await AccountOps.readsWhole(access);
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(
@@ -814,4 +849,7 @@ const exists = (): HttpError =>
     message: "This account is already constructed",
   });
 
-export { AccountDomain, alarmSubrequests };
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(AccountDomain);
+
+export { AccountDomain, alarmSubrequests, MIGRATIONS };

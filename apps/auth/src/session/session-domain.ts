@@ -7,6 +7,23 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as SessionOps from "./session-ops.ts";
 
+/** GET /machine/:op, PUT /machine/file: a person in the agent's machine, its answer as it comes. */
+async function machine(
+  access: Account.ContextAccess,
+  op: string,
+  request: Request,
+): Promise<Response> {
+  return await SessionOps.openMachine(access, op, request, Date.now());
+}
+
+/** POST /machine/wake: its machine up for a visit, the agent left asleep. */
+async function postMachineWake(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  await SessionOps.wakeMachine(access);
+  return new Response(null, { status: 202 });
+}
+
 /** POST /session: start the agent's session (or renew it). */
 async function postSession(
   access: Account.ContextAccess,
@@ -53,6 +70,20 @@ async function putGoal(
 ): Promise<Response> {
   const body = SessionOps.parseGoalBody(await AccountOps.readJson(request));
   return AccountOps.json(await SessionOps.setGoal(access, body, Date.now()));
+}
+
+/** PUT /session/model. */
+async function putModel(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseModelBody(await AccountOps.readJson(request));
+  return AccountOps.json(await SessionOps.setModel(access, body, Date.now()));
+}
+
+/** GET /session/runs-on. */
+function getRunsOn(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.runsOn(access));
 }
 
 /** PUT /session/role. */
@@ -130,6 +161,11 @@ async function getToken(
 /** GET /session/ends. */
 async function getEnds(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await SessionOps.endsOf(access));
+}
+
+/** GET /session/start-of. */
+function getStartOf(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.startOf(access));
 }
 
 /** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
@@ -220,6 +256,11 @@ async function postWakeCheck(
   return AccountOps.json(await SessionOps.wakeCheck(access, body, Date.now()));
 }
 
+/** POST /session/covered. */
+async function postCovered(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.covered(access));
+}
+
 /** POST /session/heard. */
 async function postHeard(
   access: Account.ContextAccess,
@@ -244,11 +285,17 @@ export {
   getById,
   deleteSession,
   deleteStop,
+  machine,
+  postMachineWake,
   getList,
   getReach,
   getSession,
   getEnds,
+  getRunsOn,
+  getStartOf,
+  putModel,
   getToken,
+  postCovered,
   postHeard,
   postMod,
   postDisk,

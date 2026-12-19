@@ -27,8 +27,10 @@ import StartProject from "./StartProject.astro";
 import ViewTabs from "./ViewTabs.astro";
 import QueryBox from "./QueryBox.astro";
 import Unset from "./Unset.astro";
+import OrderLine from "./OrderLine.astro";
+import Spent from "../spend/Spent.astro";
 import { nested } from "../../lib/nest";
-import { titleOf } from "../../lib/board-order";
+import { firstsOf, inRankOrder, titleOf } from "../../lib/board-order";
 import { CARD_FIELDS, filtering, shortcutsOf, shownFields, type BoardPage, type Group, type Lanes, type RoadmapOrder } from "../../lib/board-page";
 import { FIELDS, fieldOf, sortWords, type FieldKey } from "../../lib/table-fields";
 import { blobPath, repoPath, treePath } from "../../lib/format";
@@ -102,6 +104,15 @@ const shown = shownFields(a);
 const fieldList: FieldKey[] = [...shown, ...FIELDS.map((x) => x.key).filter((k) => !shown.includes(k))];
 const toggled = (k: FieldKey): FieldKey[] => (shown.includes(k) ? shown.filter((x) => x !== k) : [...shown, k]);
 const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.repo.name}`;
+// The order, of every open issue read (filters don't change it): its first, and how much of it is
+// ordered at all, for the order's own line (OrderLine), and what agents spent on these (Spent).
+const closedValue = board?.closed ?? null;
+const openIssues = p.all.filter((c) => (c.schema === null ? c.column === null || c.column !== closedValue : c.state === null || c.state !== c.schema.states.at(-1)));
+const ordered = inRankOrder(openIssues);
+const firsts = firstsOf(ordered);
+const top = firsts.length === 1 && firsts[0] !== undefined ? { path: firsts[0].path, title: firsts[0].title, rank: firsts[0].rank } : null;
+const tied = firsts.length > 1 ? firsts.map((c) => ({ path: c.path, title: c.title })) : [];
+const signedIn = p.me !== undefined;
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
 ---
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo, openPulls: p.openPulls }}>
@@ -124,6 +135,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         {p.line !== null && <span class="pj-status">{p.line}</span>}
         <a href={recordPath(name, project)}>Status and plan</a>
       </p>
+    )}
+    {board !== null && (top !== null || tied.length > 0) && (
+      <OrderLine server:defer repoId={p.repoId} repo={name} top={top} tied={tied} ranked={ordered.length} open={openIssues.length} />
     )}
     <ViewTabs repo={name} base={p.base} views={p.views} action={p.action} discard={p.views.href(p.views.current)} />
     <div class="pj-bar">
@@ -304,6 +318,13 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         )}
         {steer !== undefined && !roadmap && <BoardDrag />}
       </>
+    )}
+    {/* What agents spent on these issues, beside the order they're in: whether the spend went where
+        the order says it should. Money only for someone signed in, read in an island of its own. */}
+    {/* With no board here, every issue's spend is "on other issues": a repository's numbered issues
+        are counted too, so what was spent here is never only on each issue's own page. */}
+    {signedIn && (
+      <Spent server:defer repoId={p.repoId} name={name} cards={[...ordered, ...openIssues.filter((c) => !ordered.includes(c))].map((c) => ({ key: `:${c.path}`, title: c.title, path: c.path }))} />
     )}
 
     {startId !== undefined && (

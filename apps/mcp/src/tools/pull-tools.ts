@@ -15,7 +15,7 @@
 // update_pull_request likewise, since PATCH takes the base's commit.
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
-import type * as Pulls from "@githost/repo/pulls";
+import * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
 import { leftOutNotice, loginsIn } from "@githost/rest/bodies";
@@ -35,6 +35,8 @@ import {
   repoName,
   resolve,
   type Resolved,
+  idsOf,
+  strings,
 } from "./collab-kit.ts";
 import {
   READ,
@@ -52,6 +54,9 @@ const VERDICTS = ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const;
 
 /** A git branch name as a tool takes it: no spaces, no `..`, no leading `refs/` or `-`. */
 const BRANCH = /^(?!refs\/)(?!-)(?!.*\.\.)[^\s~^:?*[\\]+$/;
+
+/** The most reviewers one call requests, or withdraws (GitHub's requested_reviewers takes 15). */
+const MAX_REVIEWERS = 10;
 
 /** A commit id: 40 hex digits (SHA-1) or 64 (SHA-256). */
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -80,6 +85,10 @@ function pullView(
     draft: p.draft,
     author: loginOf(named, p.issue.author.accountId),
     head: { ref: p.head.ref, sha: p.head.oid, repo_id: p.head.repoId },
+    // A fork's head this repository has no copy of, and why: the pull request needs its fork.
+    ...(p.headCopy === null || p.headCopy.missing === null
+      ? {}
+      : { head_not_copied: Pulls.HEAD_MISSING[p.headCopy.missing] }),
     base: { ref: p.base.ref, sha: p.base.oid },
     merged:
       p.merged === null
@@ -454,7 +463,7 @@ const updatePullRequest: Tool = {
   name: "update_pull_request",
   title: "Update a pull request",
   description:
-    "Changes a pull request's title, body, base branch or draft state, or closes or reopens it: only what you give. `draft: false` marks a draft ready for review; `draft: true` converts it back to a draft. Its author, or someone with triage access.",
+    "Changes a pull request's title, body, base branch or draft state, or closes or reopens it: only what you give. `draft: false` marks a draft ready for review; `draft: true` converts it back to a draft. `reviewers` asks people or agents to review it and `remove_reviewers` withdraws a request (GitHub's requested reviewers): to hand a review you were asked for to someone else, give them in `reviewers` and yourself in `remove_reviewers`. Each one asked is told. Its author, or someone with triage access.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -467,6 +476,8 @@ const updatePullRequest: Tool = {
       base: { type: "string", description: "A new branch to merge into." },
       draft: { type: "boolean" },
       state: { type: "string", enum: ["open", "closed"] },
+      reviewers: S.logins("Whom to ask for a review"),
+      remove_reviewers: S.logins("Whose review request to withdraw"),
     },
     ["repo", "number"],
   ),
@@ -478,8 +489,9 @@ const updatePullRequest: Tool = {
     openWorldHint: false,
   },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the write; a new base adds its tip.
-  bound: 3,
+  // The directory batch, the edit; a new base adds its tip, reviewers asked and withdrawn a write
+  // each, and naming who's requested now a directory read.
+  bound: 6,
   write: true,
   tells: true,
   async handler(a, ctx) {
@@ -499,19 +511,30 @@ const updatePullRequest: Tool = {
     // An empty body clears it, so it's passed as given, "" included.
     const body = typeof a.body === "string" ? a.body : undefined;
     const draft = typeof a.draft === "boolean" ? a.draft : undefined;
-    if ([title, body, baseArg, draft, state].every((x) => x === undefined))
+    const asked = strings(a, "reviewers", MAX_REVIEWERS);
+    if (typeof asked === "string") return badArguments(asked);
+    const withdrawn = strings(a, "remove_reviewers", MAX_REVIEWERS);
+    if (typeof withdrawn === "string") return badArguments(withdrawn);
+    const asking = asked ?? [];
+    const withdrawing = withdrawn ?? [];
+    const edits = [title, body, baseArg, draft, state];
+    const editing = edits.some((x) => x !== undefined);
+    if (!editing && asking.length + withdrawing.length === 0)
       return badArguments(
-        "give at least one of title, body, base, draft or state",
+        "give at least one of title, body, base, draft, state, reviewers or remove_reviewers",
       );
     const full = r.owner + "/" + r.name;
-    const names = await resolve(
-      ctx,
-      r.owner,
-      r.name,
-      mentionLogins(body, full),
-    );
+    const names = await resolve(ctx, r.owner, r.name, [
+      ...mentionLogins(body, full),
+      ...asking,
+      ...withdrawing,
+    ]);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
+    const askedIds = idsOf(names, asking);
+    if (typeof askedIds === "string") return badArguments(askedIds);
+    const withdrawnIds = idsOf(names, withdrawing);
+    if (typeof withdrawnIds === "string") return badArguments(withdrawnIds);
     let base: Pulls.Branch | undefined;
     if (baseArg !== undefined) {
       const oid = await ctx.call("repo", (token) =>
@@ -521,15 +544,43 @@ const updatePullRequest: Tool = {
         return badArguments("no branch " + baseArg + " in " + full);
       base = { ref: baseArg, oid, repoId };
     }
-    const updated = await ctx.call("repo", (token) =>
-      PullsClient.edit(collab(ctx, token), repoId, number, {
-        title,
-        body,
-        state,
-        base,
-        draft,
-        ...mentionsAmong(names, body, full),
-      }),
+    let updated: Pulls.Stored | undefined;
+    if (editing)
+      updated = await ctx.call("repo", (token) =>
+        PullsClient.edit(collab(ctx, token), repoId, number, {
+          title,
+          body,
+          state,
+          base,
+          draft,
+          ...mentionsAmong(names, body, full),
+        }),
+      );
+    // Asked first, so a refused reviewer leaves the request with whoever held it, never with nobody.
+    if (askedIds.length > 0)
+      updated = await ctx.call("repo", (token) =>
+        PullsClient.requestReviewers(
+          collab(ctx, token),
+          repoId,
+          number,
+          { reviewers: askedIds },
+          "add",
+        ),
+      );
+    if (withdrawnIds.length > 0)
+      updated = await ctx.call("repo", (token) =>
+        PullsClient.requestReviewers(
+          collab(ctx, token),
+          repoId,
+          number,
+          { reviewers: withdrawnIds },
+          "remove",
+        ),
+      );
+    if (updated === undefined) throw new Error("nothing was changed");
+    const reviewers = await namedByIds(
+      ctx.directory,
+      updated.requestedReviewers,
     );
     return toolResult(
       false,
@@ -538,6 +589,9 @@ const updatePullRequest: Tool = {
         state: updated.issue.state,
         draft: updated.draft,
         base: { ref: updated.base.ref, sha: updated.base.oid },
+        requested_reviewers: updated.requestedReviewers.map((id) =>
+          loginOf(reviewers, id),
+        ),
         url: pageOf(ctx, names, number, true),
       },
       "updated #" + String(number),

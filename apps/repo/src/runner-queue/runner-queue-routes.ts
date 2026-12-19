@@ -58,10 +58,29 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
       service(["repo"], "dispatch"),
       service(["auth"], "session"),
       service(["auth"], "wake"),
+      service(["auth"], "machine"),
     ],
     subrequests: 1,
     summary:
       "Enqueue a job (dispatch, session start, wake, fresh, stop, retire): auth's session or wake seal (mayRun was checked there), repo's dispatch, or the row's person owner. Sends 'ready' on the channel.",
+  },
+  {
+    aspect: "machine",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 1,
+    summary:
+      "A person in a container runner's agent's machine (program#394), auth having decided they may: carried to its ContainerDomain (1). A shell is a WebSocket passed through as it comes.",
+  },
+  {
+    aspect: "machine",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 1,
+    summary:
+      "A file put into a container runner's agent's machine: its body streamed to its ContainerDomain (1).",
   },
   {
     aspect: "channel",
@@ -71,6 +90,15 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The runner's take channel: a Hibernatable WebSocket upgrade. Reconnecting sends what's ready.",
+  },
+  {
+    aspect: "link",
+    method: "GET",
+    path: "/socket",
+    accepts: [runner],
+    subrequests: 0,
+    summary:
+      "A self-hosted runner's own socket (MECHANISMS.md §8): a Hibernatable WebSocket its jobs are pushed down, held while it's connected; open is online, and its close or silence past the watch is how a silent death is seen. Connecting writes nothing but a lease per job handed. 409 for a container.",
   },
   {
     aspect: "jobs",

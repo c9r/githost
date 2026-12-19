@@ -6,6 +6,9 @@
 // only the engine opens it, as an agent's container starts. `place` ("where it may go") is githost's one
 // addition: with one, the value never goes in the environment, only through the key door toward its hosts.
 import type * as KeyPlace from "@githost/lib/key-place";
+import type * as KnownKeys from "@githost/lib/known-keys";
+import { UNKNOWN_SHAPE } from "@githost/lib/known-keys";
+import * as SecretNames from "@githost/lib/secret-names";
 
 /** Most secrets one level keeps (GitHub's 100). */
 const MAX_SECRETS = 100;
@@ -13,12 +16,23 @@ const MAX_SECRETS = 100;
 const MAX_SECRET_BYTES = 48 * 1024;
 /** Most repositories one account-level secret is selected for. */
 const MAX_SELECTED = 1000;
+/** Most agents one person's secret is selected for: as many as repositories. */
+const MAX_SELECTED_AGENTS = 1000;
+
+/**
+ * A person's own secret: all the agents they answer for, or those selected (access.md §5). An organization's
+ * and a repository's are always "all": their agents follow repository roles.
+ */
+type Agents = "all" | "selected";
+
+/** What a held-back secret's stand-in looks like: never anything of the value but its kind's prefix and length. */
+type StandInShape = KnownKeys.Shape;
 
 /**
  * The login a person's Remote Control sessions hold (`.credentials.json`'s text): a user secret handed only to
- * its lease's holder through the container door, never in a start's answer or an environment.
+ * its lease's holder through the container door, never in a start's answer or an environment. lib's name.
  */
-const LOGIN_NAME = "REMOTE_CONTROL_CREDENTIALS_JSON";
+const LOGIN_NAME = SecretNames.LOGIN_NAME;
 
 /** A level's object, by GitHub's word for it: whose secrets they are. */
 type Scope =
@@ -58,6 +72,12 @@ interface SecretVal {
   readonly visibility: Visibility;
   /** Where it may go; null: GitHub's own behavior, its value in the environment. */
   readonly place: KeyPlace.Place | null;
+  /** How many repositories are selected for it (0 at a repository, which selects none). */
+  readonly selectedCount: number;
+  /** Which of its person's agents use it; "all" but at a person's own account. */
+  readonly agents: Agents;
+  /** How many agents are selected for it. */
+  readonly selectedAgentsCount: number;
 }
 
 interface Secrets {
@@ -86,6 +106,10 @@ interface PutBody {
   readonly visibility?: Visibility;
   readonly selected?: readonly number[];
   readonly place?: KeyPlace.Place | null;
+  /** A person's own secret only (422 elsewhere): absent, kept; a new one's default is lib's (personDefaults). */
+  readonly agents?: Agents;
+  /** A person's own secret only: exactly these agents selected; giving it sets `agents` to "selected" unless it says otherwise. */
+  readonly selectedAgents?: readonly number[];
   /** Who sets it: the account the deciding claim acted for. */
   readonly by: number;
 }
@@ -106,6 +130,35 @@ interface StartQuery {
   readonly repoId: number | null;
   /** Whether that repository is private, for an organization's "private" secrets. */
   readonly private: boolean;
+  /** The agent starting, for a person's secrets selected by agent; null (or absent): only those for "all". */
+  readonly agentId?: number | null;
+}
+
+/** POST /codespaces/use: may this start use this held-back secret now (the key door, per request). */
+interface UseQuery extends StartQuery {
+  readonly name: string;
+}
+
+/** Its box and where it may go, while it still applies and is still held back; else why not. */
+type UseAnswer =
+  | { readonly may: true; readonly box: string; readonly place: KeyPlace.Place }
+  | { readonly may: false; readonly message: string };
+
+/** One of a person's secrets as an agent uses it: its name, and where it's held back to. */
+interface AgentSecret {
+  readonly name: string;
+  readonly place: KeyPlace.Place | null;
+}
+
+/** GET /codespaces/agents/:agentId: the secrets at this level the agent uses. */
+interface AgentSecrets {
+  readonly secrets: readonly AgentSecret[];
+}
+
+/** Which agents a person's secret is selected for. */
+interface SelectedAgents {
+  readonly totalCount: number;
+  readonly agentIds: readonly number[];
 }
 
 /** One secret as a start gets it: its box, or (with a place) no value at all. */
@@ -113,6 +166,8 @@ interface StartSecret {
   readonly name: string;
   readonly box: string | null;
   readonly place: KeyPlace.Place | null;
+  /** With a place: what its stand-in looks like. */
+  readonly shape: StandInShape | null;
   readonly updatedAt: number;
 }
 
@@ -121,6 +176,13 @@ interface StartAnswer {
 }
 
 export type {
+  AgentSecret,
+  AgentSecrets,
+  Agents,
+  SelectedAgents,
+  StandInShape,
+  UseAnswer,
+  UseQuery,
   PublicKey,
   PutAnswer,
   PutBody,
@@ -139,6 +201,8 @@ export {
   MAX_SECRETS,
   MAX_SECRET_BYTES,
   MAX_SELECTED,
+  MAX_SELECTED_AGENTS,
+  UNKNOWN_SHAPE,
   boxContext,
   scopeName,
   scopeOf,

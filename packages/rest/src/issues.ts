@@ -33,7 +33,13 @@ import {
   type Page,
   type PageQuery,
 } from "./page.ts";
-import { RENDER_CALLS, withBodyHtml, withOneBodyHtml } from "./rendered.ts";
+import {
+  type BodyMedia,
+  RENDER_CALLS,
+  type Rendered,
+  withBodies,
+  withOneBody,
+} from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -47,7 +53,7 @@ export const BOUNDS = {
   createMilestone: 3,
   listIssues: 3,
   listRepoComments: 3,
-  getComment: 3,
+  getComment: 3 + RENDER_CALLS,
   editComment: 3,
   deleteComment: 2,
   listReactions: 3,
@@ -60,6 +66,9 @@ export const BOUNDS = {
   getParent: 3,
   addSubIssue: 3,
   removeSubIssue: 3,
+  listDependencies: 3,
+  addBlockedBy: 3,
+  removeBlockedBy: 3,
   reprioritizeSubIssue: 3,
   importIssue: 3,
   lockIssue: 2,
@@ -225,14 +234,14 @@ export async function getIssue(
   owner: string,
   name: string,
   number: number,
-  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const issue = await IssuesClient.get(collab(deps), repo.id, number);
   const shaped = issueShape(await shaping(deps, repo, issueIds(issue)), issue);
-  return await withOneBodyHtml(deps, repo, shaped, issue.body, html);
+  return await withOneBody(deps, repo, shaped, issue.body, media);
 }
 
 const STATES = ["open", "closed"] as const;
@@ -307,9 +316,9 @@ export async function listComments(
   name: string,
   number: number,
   q: PageQuery,
-  /** GitHub's `Accept: …html+json`: each body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
-): Promise<Page<ReturnType<typeof commentShape>>> {
+  /** GitHub's `Accept` media: each body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
+): Promise<Page<Rendered<ReturnType<typeof commentShape>>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const repo = await repoByName(deps.directory, owner, name);
@@ -324,12 +333,12 @@ export async function listComments(
     ...viewerIds(deps, page.items),
   ]);
   return {
-    items: await withBodyHtml(
+    items: await withBodies(
       deps,
       repo,
       page.items.map((c) => commentFor(deps, s, c)),
       page.items.map((c) => c.body),
-      html,
+      media,
     ),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
@@ -551,21 +560,24 @@ export async function listRepoComments(
   };
 }
 
-/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls. */
+/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls, and ≤3 more for `body_html`. */
 export async function getComment(
   deps: Deps,
   owner: string,
   name: string,
   commentId: number,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
-  return commentFor(
+  const shaped = commentFor(
     deps,
     await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
     c,
   );
+  return await withOneBody(deps, repo, shaped, c.body, media);
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
@@ -937,6 +949,76 @@ export async function reprioritizeSubIssue(
   );
 }
 
+// ---- dependencies ----
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/dependencies/blocked_by` and `…/blocking`: the issues that
+ * block it, or that it blocks, the latest linked first. 3 calls.
+ */
+export async function listDependencies(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  side: "blocked_by" | "blocking",
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof issueShape>>> {
+  const span = spanOf({ ...q, cursor: undefined });
+  const skip = q.cursor === undefined ? span.skip : idKeyOf(q);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listDependencies(
+    collab(deps),
+    repo.id,
+    number,
+    side,
+    { limit: span.limit, skip },
+  );
+  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  return {
+    items: page.items.map((i) => issueShape(s, i)),
+    next: page.next === null ? null : cursorOf("id", skip + span.limit),
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/issues/:number/dependencies/blocked_by {issue_id}`: the blocked issue
+ * after. `issue_id` is the blocker's `id`, its number here, as for sub-issues. 3 calls.
+ */
+export async function addBlockedBy(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const by = issueIdOf(b, "issue_id");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.addBlockedBy(collab(deps), repo.id, number, by),
+  );
+}
+
+/** `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. */
+export async function removeBlockedBy(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  by: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.removeBlockedBy(collab(deps), repo.id, number, by),
+  );
+}
+
 const LOCK_REASONS = ["off-topic", "too heated", "resolved", "spam"] as const;
 
 /** `PUT /repos/:owner/:repo/issues/:number/lock {lock_reason?}` and `DELETE …/lock`. 2 calls. */
@@ -954,11 +1036,20 @@ export async function lockIssue(
   await IssuesClient.lock(collab(deps), repo.id, number, { locked, reason });
 }
 
-/** The ids an event names: its actor, and whom it assigned or asked to review. */
+/** The retired agent whose work an event handed on, if it was one. */
+function handedFromOf(
+  d: Issues.EventVal["data"],
+): Issues.HandedFrom | undefined {
+  return "handedFrom" in d ? d.handedFrom : undefined;
+}
+
+/** The ids an event names: its actor, whom it assigned or asked to review, and whose work it handed on. */
 function eventIds(e: Issues.EventVal): number[] {
   const d = e.data;
+  const handed = handedFromOf(d);
   return [
     ...actorIds(e.actor),
+    ...(handed === undefined ? [] : [handed.accountId]),
     ...(d.event === "assigned" || d.event === "unassigned" ? [d.assignee] : []),
     ...((d.event === "review_requested" ||
       d.event === "review_request_removed") &&
@@ -1001,6 +1092,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
 function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   const api = repoApiUrl(s.origin, s.repo);
   const d = e.data;
+  const handed = handedFromOf(d);
   const commit =
     d.event === "closed"
       ? d.commitOid
@@ -1035,6 +1127,8 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
           }),
         }
       : {}),
+    // Ours: a hand-back's events name the retired agent whose work it was (docs/api/accounts.md).
+    ...(handed === undefined ? {} : { handed_from: actor(s, handed) }),
     ...(d.event === "milestoned" || d.event === "demilestoned"
       ? { milestone: { title: d.milestone.title } }
       : {}),
@@ -1046,6 +1140,13 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
           issue_type: d.typeName === null ? null : { name: d.typeName },
           prev_issue_type: d.fromName === null ? null : { name: d.fromName },
         }
+      : {}),
+    // GitHub's REST documents no fields for these: ours, the other issue's number.
+    ...(d.event === "blocked_by_added" || d.event === "blocked_by_removed"
+      ? { blocking_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      : {}),
+    ...(d.event === "blocking_added" || d.event === "blocking_removed"
+      ? { blocked_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
       : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed"

@@ -8,6 +8,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
@@ -26,7 +27,7 @@ import type * as Protection from "../protection/protection.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import type * as Pulls from "../pulls/pulls.ts";
+import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { mostSpecific } from "../repo/patterns.ts";
@@ -215,8 +216,8 @@ function computeParams(
   readonly head: Repo.Oid;
   readonly tip: Repo.Oid;
   readonly owners: boolean;
-  /** The head is a fork's: the engine counts what a merge would carry (forks.md, "Merge"). */
-  readonly fork: boolean;
+  /** The head is a fork's, not stored here: the engine counts what a merge would carry (forks.md, "Merge"). */
+  readonly carry: boolean;
 } | null {
   const { sql } = access.context;
   MergeSql.clearCompute(sql, number);
@@ -229,8 +230,12 @@ function computeParams(
   return {
     head: pull.headOid,
     tip,
-    owners: ruleFor(sql, pull.baseRef)?.rule.reviews?.codeOwners === true,
-    fork: pull.headRepoId !== access.context.entity.repoId,
+    // Always: the pull shows its code owners and asks them to review (docs/api/pulls.md "Code
+    // owners"), whether or not the base's rule requires their approval.
+    owners: true,
+    carry:
+      pull.headRepoId !== access.context.entity.repoId &&
+      !ForksSql.holdsHead(sql, number, pull.headOid),
   };
 }
 
@@ -769,6 +774,54 @@ function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
   };
 }
 
+/**
+ * How pull `number` stands against its base's rule, the same for every reader (no bypass applied, as
+ * GitHub's mergeStateStatus): the gate's state, and what its reviews come to where it requires some.
+ */
+function standing(access: Repo.ContextAccess, number: number): Pulls.Standing {
+  const { sql } = access.context;
+  const g = gate(access, { acting: null, bypass: false }, number);
+  const row = PullsSql.selectRow(sql, number);
+  return {
+    mergeableState: g.mergeableState,
+    decision:
+      g.required === 0
+        ? null
+        : row?.decision === "changes_requested"
+          ? "changes_requested"
+          : g.approvals.length >= g.required
+            ? "approved"
+            : "review_required",
+    rule:
+      g.pattern === null ? null : { strict: g.strict, approvals: g.required },
+  };
+}
+
+/**
+ * Each listed pull's status (GET /pulls?status=true), at most Pulls.MAX_STATUS of them: its standing,
+ * auto-merge, its head's checks as counts (null without checks:read) and its reviewers' verdicts.
+ */
+function listedStatus(
+  access: Repo.ContextAccess,
+  pulls: readonly Pulls.Stored[],
+  checks: boolean,
+): Pulls.ListedStatus[] {
+  const { sql, entity } = access.context;
+  return pulls.map((p) => ({
+    ...standing(access, p.number),
+    autoMerge: MergeSql.selectAutoMerge(sql, p.number),
+    rollup: checks
+      ? CiSql.selectRollup(sql, entity.repoId, p.head.oid, null, 0)
+      : null,
+    verdicts: PullsSql.selectReviewerVerdicts(
+      sql,
+      entity.repoId,
+      p.number,
+      Pulls.STATUS_VERDICTS,
+    ),
+  }));
+}
+
 function allowedMethods(entity: Repo.Context["entity"]): Pulls.MergeMethod[] {
   const s = entity.settings;
   return [
@@ -792,7 +845,22 @@ function mergeBox(
     autoMerge: MergeSql.selectAutoMerge(access.context.sql, number),
     canMerge: writer && g.blockers.length === 0,
     canAutoMerge: writer && access.context.entity.settings.allowAutoMerge,
+    codeOwners: ownersNow(access, number),
   };
+}
+
+/** The stored owners, when they're for the pull's current head and its base's current tip. */
+function ownersNow(
+  access: Repo.ContextAccess,
+  number: number,
+): Merge.Owners | null {
+  const { sql } = access.context;
+  const pull = PullsSql.selectRow(sql, number);
+  const check = MergeSql.selectCheck(sql, number);
+  if (pull === undefined || check === undefined || check.owners === null)
+    return null;
+  const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null;
+  return check.head === pull.headOid && check.tip === tip ? check.owners : null;
 }
 
 // ---- retention ----
@@ -844,6 +912,8 @@ export {
   attemptDue,
   attemptQueued,
   mergeBox,
+  standing,
+  listedStatus,
   allowedMethods,
   pullVal,
   sweep,

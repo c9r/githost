@@ -70,6 +70,7 @@ import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
+import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -265,7 +266,10 @@ async function repository(
         }),
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async () => {},
+        wikiOf: async () => null,
         markDeleted: async () => {},
         release: async () => {},
         move: async () => "moved" as const,
@@ -2229,6 +2233,50 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("pages branches' and tags' updates alone with work, in the same order, and every ref's without it", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const refs = await sql(r.repoId, (s) => {
+      for (const ref of [
+        "refs/heads/maps",
+        "refs/landing/queue/main",
+        "refs/tags/v1",
+        "refs/locks/main",
+        "refs/heads-like",
+        "refs/heads/geo",
+      ])
+        s.exec(
+          "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES (?, ?, ?, ?, NULL, ?, ?)",
+          ref,
+          ZERO_OID,
+          C,
+          OTHER_ID,
+          Date.now(),
+          ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+        );
+      const page = (work: boolean | undefined) =>
+        RefsSql.selectLog(s, { before: null, limit: 6, work }).map(
+          (u) => u.ref,
+        );
+      return { work: page(true), all: page(undefined) };
+    });
+    expect(refs.work.slice(0, 3)).toEqual([
+      "refs/heads/geo",
+      "refs/tags/v1",
+      "refs/heads/maps",
+    ]);
+    expect(refs.work.every((ref) => /^refs\/(heads|tags)\//.test(ref))).toBe(
+      true,
+    );
+    expect(refs.all).toEqual([
+      "refs/heads/geo",
+      "refs/heads-like",
+      "refs/locks/main",
+      "refs/tags/v1",
+      "refs/landing/queue/main",
+      "refs/heads/maps",
+    ]);
+  });
+
   it("tells a push to refs/for/<branch> of other work on its paths, as a branch's push is told", async () => {
     const r = await repository("private", [
       ["refs/heads/main", A],
@@ -3503,7 +3551,6 @@ describe("push hooks on a push", () => {
       tree: GITHOST_TREE,
       bundle: REGISTER,
       hooks: [{ module: "register.ts", ...HOOK, work: false }],
-      builtins: { "keep-comments": null },
     });
     expect(stored.day.count).toBe(1);
   });
@@ -3549,7 +3596,7 @@ describe("push hooks on a push", () => {
       leaf,
     )) as { report: { refs: unknown[]; messages?: string[] } };
     expect(fe.calls[0]?.head.hooks).toEqual({
-      m: [{ p: ["**"], c: false, b: false }],
+      m: [{ p: ["**"], c: false }],
     });
     expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
@@ -3659,7 +3706,7 @@ describe("push hooks on a push", () => {
   it("takes a writer's change to the hooks as any file's, and lets a writer's .githost/-only push repair a registration that doesn't load", async () => {
     const r = await registered();
     const { leaf } = fakeLeaf({ register: { hooks: [HOOK] }, push: () => [] });
-    // register.ts unchanged, keep-comments switched on in .githost/config.
+    // register.ts unchanged, .githost/config edited.
     const fe = fakeEngine((h) =>
       stored(h, {
         paths: [{ ref: MAIN, paths: [".githost/config"] }],
@@ -3669,7 +3716,7 @@ describe("push hooks on a push", () => {
             tree: TREE,
             outside: false,
             register: { oid: REGISTER },
-            config: { keys: {}, builtins: { "keep-comments": ["issues/**"] } },
+            config: { keys: { transcripts: "off" } },
           },
         },
       }),
@@ -3689,8 +3736,8 @@ describe("push hooks on a push", () => {
     expect(writer).toContain('"ok":true');
     expect(
       (await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s)))
-        ?.registration.builtins,
-    ).toEqual({ "keep-comments": ["issues/**"] });
+        ?.registration.tree,
+    ).toBe(TREE);
     // A registration stored broken (two hooks of one name) refuses every judged update ...
     await sql(r.repoId, (s) =>
       s.exec(
@@ -3940,9 +3987,12 @@ describe("a push's hooks", () => {
         },
         inbox: {
           deliver: async (a, b) => {
-            for (const e of b.events)
-              if ("delivery" in e)
-                delivered.push({ dest: String(a), delivery: e.delivery });
+            for (const { applied } of StreamOps.parse(b).events)
+              if (applied?.kind === "delivery")
+                delivered.push({
+                  dest: String(a),
+                  delivery: applied.delivery,
+                });
             return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
           },
         },
@@ -4076,7 +4126,6 @@ describe("a stopped agent's push", () => {
           registration: {
             tree: "f".repeat(40),
             bundle: "e".repeat(40),
-            builtins: { "keep-comments": null },
             hooks: [
               {
                 module: "register.ts",

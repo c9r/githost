@@ -26,6 +26,23 @@ export async function load<T>(
   }
 }
 
+/**
+ * Why a posted form changes nothing: it came without a field it sets (`fields`, by name, each with its
+ * words), which would otherwise read as cleared. A field sent empty is there, and clears. Null when
+ * they're all there. A checkbox can't be told this way: off, it isn't sent.
+ */
+export function unsent(
+  form: FormData,
+  fields: Readonly<Record<string, string>>,
+): string | null {
+  const gone = Object.entries(fields)
+    .filter(([name]) => typeof form.get(name) !== "string")
+    .map(([, words]) => words);
+  return gone.length === 0
+    ? null
+    : `That form had no ${gone.join(" or ")}, so nothing changed.`;
+}
+
 /** The result of a form POST, carried across the redirect in the query string. */
 export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
   const ok = url.searchParams.get("done");
@@ -37,6 +54,5 @@ export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
 
 /** The Overview's read marker (PUT /api/v3/user/marks/{thing}): where the person has caught up to
  *  in the feed, kept server-side so a phone and a laptop share it, as the Record home's does. */
-// One per person, Home's and every repository's Standing alike: being caught up is the person's, not
-// a page's (design-head, program#392).
+// One per person: being caught up is the person's, not a page's (design-head, program#392).
 export const FEED_MARK = "caught-up";

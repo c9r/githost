@@ -16,15 +16,25 @@
 
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
-  /** The newest commit carrying a destructive migration that githost.ai has applied. */
-  commit: "17f0fb9baddb79b73d623043aa70116b5c666c49",
+  /** The newest commit carrying a migration that githost.ai has applied and older code can't live with. */
+  commit: "c90632e021a535563dd8580005b70913ea73aa82",
   /** The migrations that made it the floor. */
   migrations: [
-    "apps/repo/migrations/feed/0006-branches-and-tags.sql",
-    "apps/repo/migrations/views/0012-branches-and-tags.sql",
+    "packages/directory/migrations/directory/0015-agent-ids-int.sql",
   ],
   /** Who moved it here, and when. */
-  moved: "sh-branch, 2026-12-17, from STATUS's prose (sh-cfdeploy's 17f0fb9ba)",
+  moved:
+    "live-ops, 2026-12-18: live on githost.ai since the evening of 2026-12-18 PT; its auth gives new agents ids from 2^30, which code before it takes for people's",
+  /**
+   * What code from after the floor shows wrongly on data newer code has changed, with nothing lost: no
+   * reason to refuse a deploy, but worth knowing before going back.
+   */
+  shownWrongly: [
+    {
+      path: "apps/repo/migrations/projects/0007-no-issue-text.sql",
+      why: "a Project no longer keeps a copy of an issue's text, so code from before 130724550f shows those items' text as empty; the text is still in the issue",
+    },
+  ],
   /**
    * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
    * with the same columns, say), by path, each with who judged it and why. A deploy going below one

@@ -26,7 +26,7 @@ import {
   pageQueryOf,
   pageResponse,
   tellingLeftOut,
-  wantsBodyHtml,
+  bodyMediaOf,
 } from "./rest-http.ts";
 
 const notFound = (): HttpError =>
@@ -72,18 +72,21 @@ async function getIssue(
   number: string,
 ): Promise<Response> {
   const n = numberOf(number);
-  const html = wantsBodyHtml(call.request);
+  const media = bodyMediaOf(call.request);
   const issue = await Issues.getIssue(
     await depsOf(call, READ_METER),
     owner,
     name,
     n,
-    html,
+    media,
   );
   // A comment counts as a change even where Repo keeps updated_at as the issue's own; the
   // rendered answer is another representation.
   const etag = etagOf(
-    issue.updated_at + "." + String(issue.comments) + (html ? ".html" : ""),
+    issue.updated_at +
+      "." +
+      String(issue.comments) +
+      (media === "raw" ? "" : "." + media),
   );
   if (notModified(call.request, etag)) return notModifiedResponse(etag);
   return json(issue, 200, { ETag: etag });
@@ -117,7 +120,7 @@ async function listComments(
     name,
     n,
     pageQueryOf(call.url),
-    wantsBodyHtml(call.request),
+    bodyMediaOf(call.request),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -270,7 +273,15 @@ async function commentRoute(
 ): Promise<Response> {
   const n = numberOf(id);
   if (method === "GET")
-    return json(await Issues.getComment(await reading(call), owner, name, n));
+    return json(
+      await Issues.getComment(
+        await reading(call),
+        owner,
+        name,
+        n,
+        bodyMediaOf(call.request),
+      ),
+    );
   if (method === "PATCH") {
     const { deps, body } = await writing(call);
     return json(await Issues.editComment(deps, owner, name, n, body));
@@ -434,6 +445,56 @@ async function getParent(
   const n = numberOf(number);
   const deps = await depsOf(call, READ_METER);
   return json(await Issues.getParent(deps, owner, name, n));
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by
+ * @route GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking
+ */
+async function listDependencies(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  side: "blocked_by" | "blocking",
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const page = await Issues.listDependencies(
+    deps,
+    owner,
+    name,
+    n,
+    side,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by */
+async function addBlockedBy(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  return json(await Issues.addBlockedBy(deps, owner, name, n, body), 201);
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by/:issue_id */
+async function removeBlockedBy(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  by: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const m = numberOf(by);
+  const { deps } = await writing(call);
+  return json(await Issues.removeBlockedBy(deps, owner, name, n, m));
 }
 
 /**
@@ -634,6 +695,9 @@ export {
   listSubIssues,
   getParent,
   subIssueRoute,
+  listDependencies,
+  addBlockedBy,
+  removeBlockedBy,
   patchIssue,
   postComment,
   postIssue,

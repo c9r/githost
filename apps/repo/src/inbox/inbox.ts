@@ -4,6 +4,7 @@
 // gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
+import type * as Shapes from "@githost/github-shapes/notifications";
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import type { StandIn } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
@@ -85,31 +86,8 @@ interface Subject {
   readonly folded?: readonly number[] | undefined;
 }
 
-type Reason =
-  | "author"
-  | "assign"
-  | "comment"
-  | "mention"
-  | "review_requested"
-  | "team_mention"
-  | "state_change"
-  | "ci_activity"
-  | "manual"
-  | "delegated"
-  | "account"
-  | "invitation"
-  | "subscribed"
-  | "watch"
-  | "hook"
-  | "next"
-  | "goal_closed"
-  | "goal"
-  | "message"
-  | "budget"
-  /** An agent would like a key you may give it (repo's keys/asks): yours to give or decline. */
-  | "key_ask"
-  /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
-  | "watch_done";
+/** A notification reason: github-shapes' one reasons table (REASONS) names each, with its properties. */
+type Reason = Shapes.Reason;
 
 /** What a watch's notification covers. */
 interface WatchMatch {
@@ -153,6 +131,8 @@ type Referenced =
       readonly number: number;
       readonly title: string;
       readonly words: string;
+      /** The other repository's id, for a public one: its name is said with the number. */
+      readonly repoId?: number | undefined;
     }
   | { readonly from: "private" };
 
@@ -504,7 +484,7 @@ interface Mute {
    * (`<repoId>|<Type>|<id>`, as `Issue|12`), so a list can name it without another read.
    */
   readonly target: string;
-  /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
+  /** The repository it's in (a repository mute's own id); null for an account notice's subject, and in a list when its owner doesn't read it now. */
   readonly repoId: number | null;
   readonly until: number | null;
   readonly createdAt: number;
@@ -617,12 +597,12 @@ type WakeMessage =
       readonly agentId: number;
       /** ≤ 100 ids. */
       readonly authors: readonly number[];
-      /** Who asked it to look now, and can write there as it can (≤ 20 ids): each may wake it. */
-      readonly writers: readonly number[];
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number };
+  | { readonly kind: "took"; readonly agentId: number; readonly at: number }
+  /** Lines only others asked for wait: let in if a budget covers the agent. */
+  | { readonly kind: "cover"; readonly agentId: number; readonly at: number };
 
 /** What a client needs to call an Inbox (backend-client): the namespace, and the caller's seal for this call. */
 interface InboxDomainAccess {

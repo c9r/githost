@@ -6,6 +6,7 @@
 // queue entry are the merge aspect's.
 import type * as Ci from "../ci/ci.ts";
 import type * as Issues from "../issues/issues.ts";
+import type * as Merge from "../merge/merge.ts";
 import type * as MergeQueue from "../merge-queue/merge-queue.ts";
 import type * as Repo from "../repo/repo.ts";
 
@@ -77,6 +78,46 @@ interface PullHead extends PullBranch {
   readonly goneAt: Repo.Millis | null;
 }
 
+/**
+ * Why a fork's head isn't stored in the base: past the most one pull may take, or the most a repository
+ * takes from authors who can't write to it; its author can't read the fork any longer, the fork no
+ * longer has it, or it couldn't be copied. The owner's plan being full is the last: a pull's readers
+ * aren't told of the owner's plan, and the owner is (billing.md).
+ */
+type PullHeadMissing =
+  | "too-large"
+  | "repo-limit"
+  | "unreadable"
+  | "gone"
+  | "failed";
+
+/**
+ * What the base has stored of a head in another repository (forks/forks-copy.ts). Once `oid` is the
+ * head's, the pull needs nothing from the fork. Until then it's read from the fork, for its author.
+ */
+interface PullHeadCopy {
+  /** The last head stored here; null before the first. */
+  readonly oid: Repo.Oid | null;
+  /** Why the head isn't; null when it is, or its copy is on its way. */
+  readonly missing: PullHeadMissing | null;
+}
+
+/**
+ * What a person or an agent is told when the base can't keep its own copy of a fork's head, one
+ * sentence for every surface that says it: what it is, and what to do.
+ */
+const HEAD_MISSING: Readonly<Record<PullHeadMissing, string>> = {
+  "too-large":
+    "These changes are too large for this repository to keep a copy. Keep the fork until this is merged: without it, they can't be read or merged here.",
+  "repo-limit":
+    "This repository keeps copies for people who can't write to it up to a limit, and has reached it. Keep the fork until this is merged: without it, these changes can't be read or merged here.",
+  unreadable:
+    "The author can't read the fork any longer, so its latest commits couldn't be copied here. They can be read again once the author has access and pushes, or reopens this.",
+  gone: "The fork no longer has these commits, and they weren't copied here before they went. Push the branch to the fork again.",
+  failed:
+    "These commits couldn't be copied here. Keep the fork until this is merged, and push again, or close and reopen this, to retry.",
+};
+
 interface PullMerged {
   readonly at: Repo.Millis;
   readonly by: Repo.Actor;
@@ -144,6 +185,8 @@ interface PullDef extends PullRef {
 /** What the pulls aspect stores and reads: a pull without the merge aspect's parts. */
 interface PullStored extends PullDef, Repo.Versioned {
   readonly issue: Issues.Val;
+  /** Null for a head in this repository. */
+  readonly headCopy: PullHeadCopy | null;
   readonly maintainerCanModify: boolean;
   /** A merged pull is closed too (its issue part's state). */
   readonly merged: PullMerged | null;
@@ -175,7 +218,44 @@ interface PullListed extends PullStored {
   readonly queue: PullQueueEntry | null;
   /** Its head's checks, as its row marks them; null to a caller without checks:read. */
   readonly checks: PullListedChecks | null;
+  /** Where it stands (`status=true`, `gh pr status`'s); absent when it wasn't asked. */
+  readonly status?: PullListedStatus | undefined;
 }
+
+/**
+ * How a pull stands against its base's rule, the same for every reader: the merge gate's answer with
+ * no one's bypass applied.
+ */
+interface PullStanding {
+  readonly mergeableState: Merge.MergeableState;
+  /** What the reviews come to where the rule requires approvals; null where it requires none. */
+  readonly decision:
+    | "approved"
+    | "changes_requested"
+    | "review_required"
+    | null;
+  /** The base's rule: whether the head must hold the base's tip, and the approvals it requires; null without one. */
+  readonly rule: {
+    readonly strict: boolean;
+    readonly approvals: number;
+  } | null;
+}
+
+/** A listed pull's standing, and what `gh pr status` shows beside it. */
+interface PullListedStatus extends PullStanding {
+  readonly autoMerge: PullAutoMerge | null;
+  /** Its head's checks as counts, with no context listed; null to a caller without checks:read. */
+  readonly rollup: Ci.Rollup | null;
+  /** Each reviewer's standing review, the most recent first, at most STATUS_VERDICTS. */
+  readonly verdicts: PullVerdicts;
+}
+
+/** The most pulls one read answers `status` for: each is the gate's own reads. */
+const MAX_STATUS = 30;
+/** The reviewers' standing reviews a listed status carries. */
+const STATUS_VERDICTS = 20;
+/** The most pulls or issues one list read names by number. */
+const MAX_NUMBERS = 100;
 
 /**
  * A listed pull's checks at its head: every check run and status rolled up (null when none
@@ -254,6 +334,10 @@ interface PullQuery extends Repo.PageParams {
   /** A branch of this repository, or of a fork by id. */
   readonly head?: { readonly repoId: number; readonly ref: string } | undefined;
   readonly base?: string | undefined;
+  /** These pulls alone (a search's results), at most MAX_NUMBERS. */
+  readonly numbers?: readonly number[] | undefined;
+  /** Answer each pull's `status`: at most MAX_STATUS a page. */
+  readonly status?: boolean | undefined;
   readonly sort?: "created" | "updated" | undefined;
   readonly direction?: "asc" | "desc" | undefined;
 }
@@ -435,7 +519,10 @@ interface PullPageRead {
   readonly reviews: readonly ReviewVal[];
   /** The sidebar's reviewers: each one's standing review, whatever the timeline window holds. */
   readonly verdicts: PullVerdicts;
+  /** The newest PAGE_THREADS, oldest first; `next` is set when older ones are left out. */
   readonly threads: Repo.Page<ReviewThreadVal>;
+  /** Every unresolved thread, shown or not, so a reader learns of those left out. */
+  readonly unresolved: number;
   /** The caller's own pending review, if they have one. */
   readonly pending: PendingReviewVal | null;
   readonly labels: Issues.Picker<Issues.LabelVal>;
@@ -460,6 +547,7 @@ interface PullView {
   readonly commentsLast: readonly Issues.CommentVal[];
   readonly rollup: Ci.Rollup | null;
   readonly required: readonly string[];
+  readonly standing: PullStanding;
 }
 
 export type {
@@ -467,6 +555,8 @@ export type {
   PullBranch as Branch,
   PullBranchAsked as BranchAsked,
   PullHead as Head,
+  PullHeadCopy as HeadCopy,
+  PullHeadMissing as HeadMissing,
   PullMerged as Merged,
   PullMergeable as Mergeable,
   PullWaitingOn as WaitingOn,
@@ -480,6 +570,8 @@ export type {
   PullStored as Stored,
   PullListed as Listed,
   PullListedChecks as ListedChecks,
+  PullListedStatus as ListedStatus,
+  PullStanding as Standing,
   PullFailingCheck as FailingCheck,
   PullVal as Val,
   PullCreate as Create,
@@ -506,6 +598,10 @@ export type {
   ProposalTarget,
 };
 export {
+  HEAD_MISSING,
+  MAX_STATUS,
+  STATUS_VERDICTS,
+  MAX_NUMBERS,
   MAX_PROPOSALS,
   proposalRef,
   proposalTarget,

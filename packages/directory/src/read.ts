@@ -20,10 +20,24 @@ export {
 /** The most ids or names one lookup takes (a list larger than this is refused, never cut). */
 export const MAX_LOOKUP = 100;
 
-/** First id of owned agents' blocks: ids at or above it name an agent through its owner's DO. */
-export const AGENT_IDS = 2 ** 40;
+/**
+ * First id of owned agents' blocks: ids at or above it name an agent through its owner's DO. People,
+ * organizations and agents all stay under 2^31, because GitHub's GraphQL `databaseId` is an `Int`
+ * (32-bit signed), and `gh` asks it of every assignee, author and reviewer: an agent's id past it
+ * fails the whole query.
+ */
+export const AGENT_IDS = 2 ** 30;
 /** Ids in one block. */
 export const BLOCK_SIZE = 1024;
+/** The largest agent id given out: GraphQL's largest `Int`. */
+export const MAX_AGENT_ID = 2 ** 31 - 1;
+/**
+ * Where blocks started before agents' ids were kept under 2^31. Agents made then keep their ids, and
+ * their blocks (block numbers are never reused) still map back to their owners from here.
+ */
+export const LEGACY_AGENT_IDS = 2 ** 40;
+/** Block numbers there is room for under MAX_AGENT_ID. */
+export const MAX_ID_BLOCKS = (MAX_AGENT_ID + 1 - AGENT_IDS) / BLOCK_SIZE;
 
 export type AccountType = "User" | "Organization";
 
@@ -273,6 +287,40 @@ export async function reposByNamesAndIds(
   };
 }
 
+/**
+ * reposByNamesAndIds, with the accounts and owned agents `logins` name (their ids, by lower-cased
+ * login): still one batch, so a GraphQL request's searches cost nothing more to open.
+ */
+export async function reposNamesIdsAndLogins(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  ids: readonly number[],
+  logins: readonly string[],
+): Promise<{
+  byName: (DirectoryRepo | undefined)[];
+  byId: Map<number, DirectoryRepo>;
+  logins: Map<string, number>;
+}> {
+  if (logins.length === 0)
+    return { ...(await reposByNamesAndIds(r, names, ids)), logins: new Map() };
+  if (names.length + ids.length > MAX_LOOKUP)
+    throw new TooMany(names.length + ids.length);
+  const [people, agents, byIds, ...byNames] = await batch(r, [
+    accountsByLoginsQuery(logins),
+    agentsByLoginsQuery(logins),
+    reposByIdsQuery([...new Set(ids)]),
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
+  ] as const);
+  return {
+    byName: byNames.map(([row]) => (row === undefined ? undefined : repo(row))),
+    byId: new Map(byIds.map((x) => [x.id, repo(x)])),
+    logins: new Map([
+      ...agents.map((x): [string, number] => [x.asked, x.id]),
+      ...people.map((x): [string, number] => [x.asked, x.id]),
+    ]),
+  };
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {
@@ -368,7 +416,8 @@ export interface DeletedCursor {
 
 /**
  * One page of an owner's deleted repositories, newest deletion first, before `before` (a keyset on
- * repos_deleted); one more than `limit` says there's a next. These are names hidden everywhere
+ * repos_deleted); one more than `limit` says there's a next. A wiki isn't listed: it's deleted and
+ * brought back with its repository. These are names hidden everywhere
  * else: the front that calls it shows them only to the owner or an organization's admin.
  */
 export function deletedReposQuery(
@@ -383,7 +432,7 @@ export function deletedReposQuery(
     sql:
       "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
-      "WHERE r.owner_id = ? AND r.state = 'deleted' AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
+      "WHERE r.owner_id = ? AND r.state = 'deleted' AND r.wiki_of IS NULL AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
       "ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?",
     params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
   };
@@ -635,9 +684,11 @@ export async function tenantsOf(
 /** Whether an id names an owned agent (its owner's DO knows it), not a directory account. */
 export const isAgentId = (id: number): boolean => id >= AGENT_IDS;
 
-/** The block an owned agent's id falls in. */
+/** The block an owned agent's id falls in, from either range it was given out in. */
 export const blockOf = (id: number): number =>
-  Math.floor((id - AGENT_IDS) / BLOCK_SIZE);
+  Math.floor(
+    (id - (id >= LEGACY_AGENT_IDS ? LEGACY_AGENT_IDS : AGENT_IDS)) / BLOCK_SIZE,
+  );
 
 /** The owners of owned agents' ids, by id: one query. Ids below AGENT_IDS are left out. */
 export async function ownersOfAgents(
@@ -764,6 +815,16 @@ function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
 export const JOB_ID = -1;
 /** Its name, as GitHub's: workflows and actions look for it. */
 export const JOB_LOGIN = "github-actions[bot]";
+/**
+ * Who githost's own check runs are by (the `overlaps` check, MECHANISMS.md §5), as an App's are on
+ * GitHub. Like JOB_ID it's no account's: it holds no role and is told nothing, and since only its
+ * creator may update a check run, no person or agent can rewrite what githost reported.
+ */
+export const GITHOST_ID = -2;
+export const GITHOST_LOGIN = "githost[bot]";
+/** Whether `id` is one of the built-in bots (JOB_ID, GITHOST_ID): a name only, with no row. */
+export const isBuiltinBot = (id: number): boolean =>
+  id === JOB_ID || id === GITHOST_ID;
 
 /** What an id that isn't an owned agent's names: an account, or a CI job's token (JOB_ID), a Bot. */
 export interface NamedAccount extends Omit<DirectoryAccount, "type"> {
@@ -780,6 +841,21 @@ const jobAccount: NamedAccount = {
   retiredAt: undefined,
   loginV: 0,
 };
+
+const githostAccount: NamedAccount = {
+  ...jobAccount,
+  id: GITHOST_ID,
+  login: GITHOST_LOGIN,
+};
+
+const BUILTIN_BOTS: readonly NamedAccount[] = [jobAccount, githostAccount];
+
+/** The built-in bot `id` is, or undefined: for a page that names ids itself. */
+export const builtinBot = (id: number): NamedAccount | undefined =>
+  BUILTIN_BOTS.find((b) => b.id === id);
+/** Whether `login` is a built-in bot's: it has no page to link to, and is no one's agent. */
+export const isBuiltinLogin = (login: string): boolean =>
+  BUILTIN_BOTS.some((b) => b.login === login);
 
 /** Who a page's ids name: directory accounts and owned agents. */
 export interface Named {
@@ -801,7 +877,7 @@ export async function namedByIds(
 ): Promise<Named> {
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
-  const people = unique.filter((id) => !isAgentId(id) && id !== JOB_ID);
+  const people = unique.filter((id) => !isAgentId(id) && !isBuiltinBot(id));
   const owned = unique.filter(isAgentId);
   const job = jobIn(unique);
   if (people.length === 0 && owned.length === 0)
@@ -816,9 +892,9 @@ export async function namedByIds(
   };
 }
 
-/** A CI job's token, if `ids` names it: it has no row to read. */
+/** The built-in bots `ids` names (a CI job's token, githost's own checks): they have no row to read. */
 const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
-  ids.includes(JOB_ID) ? [[JOB_ID, jobAccount]] : [];
+  BUILTIN_BOTS.filter((b) => ids.includes(b.id)).map((b) => [b.id, b]);
 
 /**
  * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
@@ -832,7 +908,7 @@ export async function namedByIdsWithRepos(
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const [a, g, found] = await batch(r, [
-    accountsIn(unique.filter((id) => !isAgentId(id) && id !== JOB_ID)),
+    accountsIn(unique.filter((id) => !isAgentId(id) && !isBuiltinBot(id))),
     agentsIn(unique.filter(isAgentId)),
     reposByIdsQuery([...new Set(repoIds)]),
   ] as const);

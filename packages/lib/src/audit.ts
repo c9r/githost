@@ -39,6 +39,8 @@ type AuditWhy =
   | "repository-transferred"
   /** A deleted repository's window ended; `act` is the deletion's. */
   | "window-ended"
+  /** A wiki following the repository it belongs to, whose own log says who changed it. */
+  | "with-repository"
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
@@ -46,6 +48,8 @@ type AuditWhy =
   | "maker-left"
   /** A retired agent, leaving an organization's members. */
   | "agent-retired"
+  /** A revoked or retired agent's role on the repositories it made, taken back. */
+  | "agent-ended"
   | "revoked-above"
   /** An agent stopped because the budget it draws on ran out; `act` is whatever spent the last of it. */
   | "budget-spent"
@@ -186,12 +190,22 @@ type AuditWhat =
   | "creator"
   /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
   | "goal"
+  /** The model and effort chosen for an agent's next session, as they stood; null where nobody chose. */
+  | "model"
   /**
    * An export a backup token (`instance_export`, program#375) started, at its account: which token,
    * and the repository (its id) or the accounts (null). A read, not a change of access, written so
    * whoever sees an export can tell which token did it and revoke that one.
    */
   | "export"
+  /**
+   * Someone in an agent's machine (program#394), `on` the agent, by them: `{op}` is `open` (arriving at its
+   * files), `shell` (a shell opened), `closed` (a shell ended), `take` (a file or folder taken out) or `put`
+   * (a file put in). Never a
+   * path, which could hold a secret: what was done, and when, so the agent's next reader knows someone was
+   * in there and can tell their acts, done with the agent's own token, from the agent's.
+   */
+  | "machine"
   /**
    * An issue made from an issue file, or walked one more commit of it (issues-import.ts), `on` the
    * repository: the issue's number, the commit taken, the identity mapping relied on (its commit, and
@@ -281,6 +295,8 @@ interface AuditListed {
   readonly origin: string | null;
   readonly entry: AuditEntry;
   readonly names: readonly AuditNamedAccount[];
+  /** The teams it names (as `who` or `on`), by slug: as they were then where that's known, else as now. */
+  readonly teams: readonly AuditNamedAccount[];
   readonly repository: string | null;
 }
 

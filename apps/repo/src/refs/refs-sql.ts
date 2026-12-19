@@ -129,26 +129,54 @@ function hasBranches(sql: SqlStorage): boolean {
 /** The highest code point: `prefix + TOP` bounds every name that starts with `prefix` (BINARY order). */
 const TOP = "\u{10FFFF}";
 
-/** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
+/**
+ * Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. The
+ * range starts at the later of the two, as one bound: given both, SQLite seeks to the first and reads
+ * every earlier page again (`+name` keeps the other from being a bound). Descending, it starts at the
+ * earlier of `after` and the prefix's end, so an `after` past the prefix lists nothing outside it.
+ */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
   if (q.descending === true)
     return sql
       .exec<RefRow>(
-        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ? OFFSET ?",
+        "SELECT name, oid, peeled FROM refs WHERE name >= ?1 AND name < min(?2, ?3) ORDER BY name DESC LIMIT ?4 OFFSET ?5",
         q.prefix,
         q.after === "" ? q.prefix + TOP : q.after,
+        q.prefix + TOP,
         q.limit,
         q.skip ?? 0,
       )
       .toArray();
   return sql
     .exec<RefRow>(
-      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
+      "SELECT name, oid, peeled FROM refs WHERE name >= max(?1, ?2) AND +name > ?2 AND name < ?3 ORDER BY name LIMIT ?4 OFFSET ?5",
       q.prefix,
       q.after,
       q.prefix + TOP,
       q.limit,
       q.skip ?? 0,
+    )
+    .toArray();
+}
+
+/**
+ * The refs under `prefix` whose name past it contains `needle`, ignoring ASCII case, by name: one
+ * scan of the prefix's range, at most `limit`.
+ */
+function selectContaining(
+  sql: SqlStorage,
+  prefix: string,
+  needle: string,
+  limit: number,
+): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name >= ?1 AND name < ?2 AND instr(lower(substr(name, ?3)), lower(?4)) > 0 ORDER BY name LIMIT ?5",
+      prefix,
+      prefix + TOP,
+      prefix.length + 1,
+      needle,
+      limit,
     )
     .toArray();
 }
@@ -315,6 +343,16 @@ function applyRefCommands(
   for (const c of commands) {
     if (refusals.has(c.name)) continue;
     const peeled = keeps(c) ? (selectRef(sql, c.name)?.peeled ?? null) : null;
+    const held =
+      write.addsToHead === true && c.old !== ZERO_OID
+        ? ActsSql.put(
+            sql,
+            Acts.heldTo(
+              write.act,
+              selectPushAct(sql, c.name, c.old) ?? Acts.nobody,
+            ),
+          )
+        : act;
     if (c.new === ZERO_OID) sql.exec("DELETE FROM refs WHERE name = ?", c.name);
     else
       sql.exec(
@@ -332,7 +370,7 @@ function applyRefCommands(
         c.new,
         by?.accountId ?? null,
         by?.ownerId ?? null,
-        act,
+        held,
         c.reason ?? write.reason,
         write.session,
         now,
@@ -384,6 +422,9 @@ const LOG_COLUMNS =
 
 /** The log joined to what it kept: one primary-key probe of kept_tips per row. */
 const LOG_FROM = "ref_log l LEFT JOIN kept_tips k ON k.seq = l.seq";
+/** Branches and tags, as ranges on ref_log_ref's leading column (`0` follows `/`). */
+const WORK_REFS =
+  "((l.ref >= 'refs/heads/' AND l.ref < 'refs/heads0') OR (l.ref >= 'refs/tags/' AND l.ref < 'refs/tags0'))";
 
 function fromRefLogRow(
   r: RefLogRow,
@@ -420,20 +461,27 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
           q.limit,
           q.skip ?? 0,
         )
-      : q.ref === undefined
+      : q.ref === undefined && q.work === true
         ? sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE ${WORK_REFS} AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             before,
             q.limit,
             q.skip ?? 0,
           )
-        : sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
-            q.ref,
-            before,
-            q.limit,
-            q.skip ?? 0,
-          );
+        : q.ref === undefined
+          ? sql.exec<RefLogRow>(
+              `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
+              before,
+              q.limit,
+              q.skip ?? 0,
+            )
+          : sql.exec<RefLogRow>(
+              `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
+              q.ref,
+              before,
+              q.limit,
+              q.skip ?? 0,
+            );
   const page = rows.toArray();
   const acts = ActsSql.selectMany(
     sql,
@@ -1138,6 +1186,7 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectContaining,
   selectNamed,
   branchesAt,
   selectTargets,

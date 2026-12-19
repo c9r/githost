@@ -701,7 +701,11 @@ await api(
 for (const [name, color, description] of [
   ["bug", "d73a4a", "Something isn't working"],
   ["geocoding", "0e8a16", "Forward and reverse lookups"],
-  ["needs-human", "fbca04", "An agent is blocked on a person"],
+  [
+    "for-a-person",
+    "fbca04",
+    "Ready for a person to decide; the agent carries on meanwhile",
+  ],
   ["docs", "0075ca", null],
 ] as [string, string, string | null][])
   await api(
@@ -790,7 +794,7 @@ const i2 = await api(
 await api(
   "PATCH",
   `${AT}/issues/${i2.number}`,
-  { labels: ["needs-human"], assignees: ["ines"] },
+  { labels: ["for-a-person"], assignees: ["ines"] },
   human.token,
 );
 const i3 = await api(
@@ -1468,20 +1472,26 @@ function orbit(
   commit(O, who, msg, files, ago(m + 3));
   git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
 }
-/** An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's one. */
+/**
+ * An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's
+ * one: its words, then what it hasn't checked, in the same prose.
+ */
 async function says(
   who: Who,
   text: string,
   path: string | undefined,
-  assuming: readonly string[] = [],
+  unchecked: readonly string[] = [],
 ): Promise<void> {
   await api(
     "POST",
     "/api/v3/user/statuses",
     {
-      text,
-      ...(path === undefined ? {} : { issue: `${ORG}/orbit:${path}` }),
-      assuming,
+      // A status is just text: the issue file it names is what it's indexed by.
+      text: [
+        text,
+        ...(path === undefined ? [] : [`(${ORG}/orbit:${path})`]),
+        ...unchecked,
+      ].join(" "),
     },
     who.token,
   );
@@ -2087,7 +2097,7 @@ await says(
     "07:00 is before the morning rush everywhere we serve. I took that from the London logs alone.",
   ],
 );
-// Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.
+// Its next status says nothing of the fonts, as agents often do when a piece is done. Nobody checked them.
 await says(
   builder,
   "Finding which fonts drop the accents from street labels at zoom 16.",
@@ -2114,6 +2124,130 @@ await says(
   "Running November's usage through the new invoice line to see whether it adds up.",
   `${bill}/issues/invoice-per-thousand.md`,
 );
+// atlas's wiki (program#395), the repository geo/atlas.wiki, as a team keeps one: started by an
+// agent through MCP (save_wiki_page makes the wiki on its first page, as GitHub's first page does in
+// the browser), then written over the week with git by people and agents, with pages in folders,
+// GitHub's _Sidebar and _Footer, links between pages and one not written yet. The pushed history
+// replaces the started one, so every edit reads in the story's order; docs-writer's MCP edit is last.
+{
+  const mcp = async (who: Who, name: string, args: unknown): Promise<void> => {
+    const r = await fetch(`${BASE}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${who.token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    const t = await r.text();
+    if (!r.ok || t.includes('"isError":true'))
+      throw new Error(`mcp ${name} -> ${r.status} ${t}`);
+  };
+  await mcp(docs, "save_wiki_page", {
+    repo: `${ORG}/atlas`,
+    page: "Home",
+    content: "# atlas\n",
+    base: null,
+    message: "Start the wiki",
+  });
+  gitUrls.set(
+    "atlas.wiki",
+    must(gitUrls.get("atlas"), "atlas's git URL").replace(
+      /\.git$/,
+      ".wiki.git",
+    ),
+  );
+  const W = join(WORK, "atlas.wiki");
+  git(WORK, "clone", "-q", url("atlas.wiki", rhea), W);
+  // The branch the wiki was started on (its HEAD), begun again from nothing.
+  const branch = git(W, "rev-parse", "--abbrev-ref", "HEAD");
+  git(W, "checkout", "-q", "--orphan", "story");
+  git(W, "rm", "-rfq", ".");
+  commit(
+    W,
+    rhea,
+    "Start the wiki",
+    {
+      "Home.md":
+        "Welcome to **atlas**, the geocoding service the routing agents call. It turns a place as people write it into a point on the map, and back.\n\n## Where to start\n\n- [[Getting Started]]: run atlas on your machine and make your first lookup.\n- [[Architecture]]: how a lookup flows, from the query to the gazetteer.\n- [[Data Sources]]: where the place names come from, and how fresh they are.\n- [[Release Process]]: how a change reaches production.\n\n## Who works here\n\nines leads the launch. rhea and docs-writer keep these pages. builder-7 and planner write most of the code, and say so in their pull requests.\n\n## Writing here\n\nA page is rewritten whole when it changes; its history keeps the rest. Link a page by its name, like `[[Architecture]]`. A link to a page nobody has written yet, like [[Glossary]], starts it.\n",
+      "Getting-Started.md":
+        "# Getting Started\n\natlas needs Node 24 and pnpm.\n\n```sh\npnpm install\npnpm dev\n```\n\n## Your first lookup\n\n```sh\ncurl 'http://localhost:8787/?q=Zürich'\n```\n\nThe answer is the place's name as the gazetteer spells it, and its latitude and longitude.\n\n## Next\n\nRead [[Architecture]] before you change the parser.\n",
+      "_Sidebar.md":
+        "- [[Home]]\n- [[Getting Started]]\n\n### Design\n\n- [[Architecture]]\n  - [[Data Sources]]\n\n### Operating\n\n- [[Release Process]]\n- [[On Call|On call]]\n",
+      "_Footer.md":
+        "Kept by the geo team. Something wrong or missing? Edit the page, or open an issue in [geo/atlas](/geo/atlas/issues).\n",
+    },
+    ago(5 * D),
+  );
+  commit(
+    W,
+    builder,
+    "Describe how a lookup flows",
+    {
+      "design/Architecture.md":
+        "# Architecture\n\nA lookup is one request, answered from memory when it can be.\n\n## The parser\n\nThe query is read as people write places: a street and a number, a district, a city. The parser is quote-aware, and keeps accents as written.\n\n## The gazetteer\n\nEvery known place, by name and by tile. A lookup asks the tile cache first, then the gazetteer.\n\n## The tile cache\n\nThe busiest tiles are kept warm in each region. See [[Data Sources]] for how often they're rebuilt.\n\n## Radius search\n\nIn review: places within a distance of a point, for the routing agents' nearby stops.\n",
+    },
+    ago(4 * D),
+  );
+  commit(
+    W,
+    rhea,
+    "Where the place names come from",
+    {
+      "design/Data-Sources.md":
+        "# Data Sources\n\n| Source | What it gives | Refreshed |\n| --- | --- | --- |\n| OpenStreetMap | Streets, places, addresses | Weekly |\n| GeoNames | Alternate names, populations | Monthly |\n\nThe old gazetteer's table is being retired; nothing should read it after the launch.\n\nBack to [[Architecture]].\n",
+    },
+    ago(3 * D),
+  );
+  commit(
+    W,
+    ines,
+    "How a change reaches production",
+    {
+      "ops/Release-Process.md":
+        "# Release Process\n\n1. A pull request passes its checks and one person's review. An agent's pull request needs a person's.\n2. It joins the merge queue, which runs the checks again on main as it will be.\n3. main deploys to staging at once, and to production at 10:00 in each region, after the tiles warm.\n\nIf a release goes wrong, see [[On Call]].\n",
+      "ops/On-Call.md":
+        "# On Call\n\nOne person is on call each week, and the agents page them, never each other.\n\n## When lookups slow down\n\nCheck the tile cache first: a cold region answers in seconds, not milliseconds.\n\n## When names lose their accents\n\nThat's the fonts at zoom 16, not atlas. See the issue on diacritics.\n",
+    },
+    ago(2 * D),
+  );
+  commit(
+    W,
+    builder,
+    "Radius search is in review",
+    {
+      "design/Architecture.md":
+        "# Architecture\n\nA lookup is one request, answered from memory when it can be.\n\n## The parser\n\nThe query is read as people write places: a street and a number, a district, a city. The parser is quote-aware, and keeps accents as written.\n\n## The gazetteer\n\nEvery known place, by name and by tile. A lookup asks the tile cache first, then the gazetteer.\n\n## The tile cache\n\nThe busiest 500 tiles are kept warm in each region, from 07:00. See [[Data Sources]] for how often they're rebuilt.\n\n## Radius search\n\nIn review: places within a distance of a point, for the routing agents' nearby stops. It reads the same tiles, so a warm region answers it from memory too.\n",
+    },
+    ago(6 * H),
+  );
+  git(W, "push", "-q", "--force", "origin", `HEAD:${branch}`);
+  // docs-writer, through MCP as agents write: the blob it read is its base.
+  const tree = await api<{ tree: { path: string; sha: string }[] }>(
+    "GET",
+    `/api/v3/repos/${ORG}/atlas.wiki/git/trees/${branch}?recursive=1`,
+    undefined,
+    rhea.token,
+  );
+  await mcp(docs, "save_wiki_page", {
+    repo: `${ORG}/atlas`,
+    page: "Getting-Started",
+    content:
+      "# Getting Started\n\natlas needs Node 24 and pnpm.\n\n```sh\npnpm install\npnpm dev\n```\n\n## Your first lookup\n\n```sh\ncurl 'http://localhost:8787/?q=Zürich'\n```\n\nThe answer is the place's name as the gazetteer spells it, and its latitude and longitude. A place it can't find answers 404, with the nearest names it knows.\n\n## Next\n\nRead [[Architecture]] before you change the parser, and [[Release Process]] before your first pull request.\n",
+    base: must(
+      tree.tree.find((t) => t.path === "Getting-Started.md"),
+      "Getting-Started.md",
+    ).sha,
+    message: "Say what a miss answers, and where to read next",
+  });
+}
 // (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
 // gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
 // Last: ines's runners and her agents' sessions, one of them running with a live transcript

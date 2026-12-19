@@ -63,6 +63,9 @@ const EVENT_TYPES: ReadonlySet<string> = new Set<Ingest.AccountEvent["type"]>([
   "account/grant",
   "account/chain",
   "account/session",
+  "account/run",
+  "account/spend",
+  "account/model",
 ]);
 
 /**

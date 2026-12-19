@@ -4,7 +4,8 @@
 // speaks it (crates/githostd/src/api.rs):
 //
 //   GET  /api/runner                         → the runner, as githost has it
-//   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
+//   GET  /api/runner/channel (WebSocket)     → a computer's jobs pushed down it, {"kind":"job","job"}; "ping" → "pong"
+//   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased (a container's)
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
 //   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
 //                                                                  until: asleep on a Claude limit till then (ms)
@@ -38,8 +39,10 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
-import * as Claude from "@githost/auth/claude";
+import * as SecretsOps from "./secrets-ops.ts";
+import type * as Claude from "@githost/auth/claude";
 import * as ClaudeClient from "@githost/auth/claude-client";
+import * as CodespacesClaudeClient from "@githost/repo/codespaces-claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as Credential from "@githost/auth/credential";
@@ -49,6 +52,7 @@ import { chargeVerify } from "@githost/lib/shed";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
+import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 
 /** The longest a take waits for a job, seconds (main's WAIT_MAX_S). */
@@ -152,15 +156,209 @@ async function callOf(request: Request): Promise<Claude.Call | null> {
   return { call };
 }
 
-/** POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else. */
+/** api's claim to an account's keys object, for Claude's two paths there (repo's codespaces-claude aspect). */
+async function keysAccess(
+  call: ProtocolCall,
+): Promise<CodespacesClaudeClient.Access> {
+  return {
+    KeysDomain: call.env.KeysDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: "codespaces-claude",
+        acting: { kind: "anonymous" },
+        rid: crypto.randomUUID(),
+      },
+      Date.now(),
+    ),
+  };
+}
+
+/**
+ * POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else: auth's spend at
+ * the owner (1), then the owner's own codespace secret, CLAUDE_CODE_OAUTH_TOKEN else ANTHROPIC_API_KEY, from the
+ * owner's keys object (1), for the agent auth's answer names: asked on every call, so a rotation, or taking the agent
+ * off the secret, applies at its next call. Until cs-2b, the old Claude key (or the operator's token) is the fallback
+ * when the owner keeps neither. One that's kept but not for this agent is a refusal, never the fallback.
+ */
 async function claude(call: ProtocolCall): Promise<Response> {
   const container = containerOf(call, credentialOf(call));
   if (container === undefined) throw refuse(404, "Not Found");
   const asked = await callOf(call.request);
   try {
-    return answer(
-      await ClaudeClient.spend(container.access, container.ref, asked),
+    const spend = await ClaudeClient.spend(
+      container.access,
+      container.ref,
+      asked,
     );
+    if (!spend.may) return answer(spend);
+    if (spend.ownerId !== container.ref.accountId)
+      throw refuse(404, "Not Found");
+    const { noKey, agentId, ...may } = spend;
+    const secret = await CodespacesClaudeClient.runtime(
+      await keysAccess(call),
+      container.ref,
+      { agentId },
+    );
+    if (secret.runtime !== null)
+      return answer({
+        ...may,
+        box: secret.runtime.box,
+        name: secret.runtime.name,
+      });
+    if (secret.notChosen !== undefined)
+      return answer({
+        may: false,
+        why: "no-key",
+        message:
+          secret.notChosen +
+          " isn't for this agent: its person can choose it under the secret's agents, in their Codespaces settings",
+      });
+    if (noKey !== undefined)
+      return answer({ may: false, why: "no-key", message: noKey });
+    return answer(may);
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/** A container start's id, as the engine made it. */
+function bootIn(body: Record<string, unknown>): string {
+  const boot = body["boot"];
+  if (typeof boot !== "string" || !/^[0-9a-f-]{36}$/.test(boot))
+    throw refuse(400, "boot: the container start's id");
+  return boot;
+}
+
+function generationIn(body: Record<string, unknown>): number {
+  const g = body["generation"];
+  if (typeof g !== "number" || !Number.isSafeInteger(g) || g < 1)
+    throw refuse(400, "generation: the lease's");
+  return g;
+}
+
+function boxIn(body: Record<string, unknown>): string {
+  const box = body["box"];
+  if (typeof box !== "string" || box === "" || box.length > 65_536)
+    throw refuse(400, "box: sealed by the engine");
+  return box;
+}
+
+function expiresAtIn(body: Record<string, unknown>): number {
+  const at = body["expiresAt"];
+  if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 1)
+    throw refuse(400, "expiresAt: when the pair expires, ms");
+  return at;
+}
+
+/**
+ * The Remote Control login for a container's agent, on the engine's claim for that container alone (program
+ * projects/keys/notebooks/codespace-secrets.md, "The login"). Each is auth's standing at the owner (1: the agent may
+ * hold its person's login, and who that person is) then one call to that person's keys object (1), where the login
+ * is their REMOTE_CONTROL_CREDENTIALS_JSON and its lease is kept. An agent that may not hold it loses any lease it
+ * had there instead. Every box is sealed to the engine; nothing here opens one.
+ *
+ * The one-time carry of the login auth's old store holds (lead's live session's): when the person keeps no login yet
+ * and the old store does, the answer is `carry`, and the engine asks for the old box (`carry`), re-seals it to the
+ * person's secret and sends it back (`carried`): auth's standing again (1), the keys object's carry (1), and the
+ * old row forgotten (1).
+ */
+async function claudeLogin(
+  call: ProtocolCall,
+  action: "ask" | "put" | "renew" | "release" | "carry" | "carried",
+): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { access, ref } = container;
+  const body = await bodyOf(call.request);
+  const boot = bootIn(body);
+  try {
+    const carrying = action === "carry" || action === "carried";
+    const stands = await ClaudeClient.loginStanding(access, ref, {
+      carry: carrying,
+      boot,
+    });
+    const keys = await keysAccess(call);
+    if (!stands.may) {
+      if (stands.agent !== null)
+        await CodespacesClaudeClient.refuse(
+          keys,
+          { accountId: stands.agent.personId },
+          { agentId: stands.agent.agentId },
+        );
+      return answer({ kind: "refused" });
+    }
+    const { agentId, personId } = stands;
+    const person = { accountId: personId };
+    switch (action) {
+      case "ask": {
+        const given = await CodespacesClaudeClient.ask(keys, person, {
+          agentId,
+          boot,
+        });
+        if (given.kind === "none")
+          return answer({ kind: stands.old ? "carry" : "refused" });
+        return answer({ ...given, personId });
+      }
+      case "put":
+      case "renew": {
+        const held = await CodespacesClaudeClient.hold(keys, person, {
+          agentId,
+          boot,
+          generation: generationIn(body),
+          put:
+            action === "put"
+              ? { box: boxIn(body), expiresAt: expiresAtIn(body) }
+              : null,
+        });
+        if (held.again === true)
+          console.log(
+            JSON.stringify({
+              event: "claude-login-again",
+              agentId,
+              personId,
+            }),
+          );
+        if (held.kind === "gone" && stands.old)
+          return answer({ kind: "carry" });
+        const { again: _, ...told } = held;
+        return answer({ ...told, personId });
+      }
+      case "release":
+        await CodespacesClaudeClient.release(keys, person, { agentId, boot });
+        return new Response(null, { status: 204 });
+      case "carry":
+        if (stands.carry === null) return answer({ kind: "refused" });
+        return answer({
+          kind: "carry",
+          personId,
+          box: stands.carry.box,
+          expiresAt: stands.carry.expiresAt,
+        });
+      case "carried": {
+        if (stands.carry === null) return answer({ kind: "refused" });
+        const done = await CodespacesClaudeClient.carry(keys, person, {
+          box: boxIn(body),
+          expiresAt: stands.carry.expiresAt,
+          generation: stands.carry.generation,
+          by: personId,
+          holder: stands.carry.holder,
+        });
+        await ClaudeClient.forgetOldLogin(access, ref);
+        console.log(
+          JSON.stringify({
+            event: "claude-login-carry",
+            carried: done.carried,
+            agentId,
+            personId,
+            lease: stands.carry.holder !== null,
+          }),
+        );
+        return answer({ kind: "carried", carried: done.carried });
+      }
+    }
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -168,51 +366,42 @@ async function claude(call: ProtocolCall): Promise<Response> {
 }
 
 /**
- * The owner's Claude sign-in for a container's agent under Remote Control (auth's /claude-login routes, at the
- * owner; claude-login.md), on the engine's claim for that container alone: one call each. The bodies are boxes
- * and digests the engine made, read here as auth reads them; nothing here can open a box.
+ * POST /api/runner/secrets: the codespace secrets a container's start gets (secrets-ops.ts), on the engine's
+ * claim for that container alone. Answered no-store: boxes only the engine opens.
  */
-async function claudeLogin(
-  call: ProtocolCall,
-  action: "ask" | "put" | "renew" | "release",
-): Promise<Response> {
+async function secrets(call: ProtocolCall): Promise<Response> {
   const container = containerOf(call, credentialOf(call));
   if (container === undefined) throw refuse(404, "Not Found");
-  const { access, ref } = container;
+  await call.request.body?.cancel();
   try {
-    switch (action) {
-      case "ask":
-        return answer(
-          await ClaudeClient.askLogin(
-            access,
-            ref,
-            Claude.parseLoginAsk(await bodyOf(call.request)),
-          ),
-        );
-      case "put":
-        return answer(
-          await ClaudeClient.putLogin(
-            access,
-            ref,
-            Claude.parseLoginPut(await bodyOf(call.request)),
-          ),
-        );
-      case "renew":
-        return answer(
-          await ClaudeClient.renewLogin(
-            access,
-            ref,
-            Claude.parseLoginRenew(await bodyOf(call.request)),
-          ),
-        );
-      case "release":
-        await ClaudeClient.releaseLogin(
-          access,
-          ref,
-          Claude.parseLoginRelease(await bodyOf(call.request)),
-        );
-        return new Response(null, { status: 204 });
-    }
+    const response = answer(
+      await SecretsOps.startSecrets({ env: call.env, ...container }),
+    );
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/runner/secrets/use {secret}: the key door's ask for one use of a held-back codespace secret
+ * (secrets-ops.ts useSecret), on the engine's claim for that container alone. Answered no-store: a box only the
+ * engine opens, and a verdict that's true only now.
+ */
+async function secretUse(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { secret } = await bodyOf(call.request);
+  if (typeof secret !== "string")
+    throw refuse(400, "secret: the stand-in's id, <scope>:<NAME>");
+  try {
+    const response = answer(
+      await SecretsOps.useSecret({ env: call.env, ...container }, { secret }),
+    );
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -490,6 +679,11 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     // When it last asked for work (ms), alone: githostd's main loop asks every 25 s or so and never
     // waits on a save, a clone or a job, which a report can. Its silence with work open is a dead one.
     asked_at: v.askedAt,
+    // A computer's: whether its socket is open and heard now, and when and how it last left
+    // ("shutdown" or "failed"; MECHANISMS.md §8). A container's online is false: it takes over HTTP.
+    online: v.online,
+    left_at: v.runner.leftAt,
+    left_how: v.runner.leftHow,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}
@@ -552,9 +746,12 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
       422,
       `wait must be a number of seconds, 0 to ${String(WAIT_MAX_S)}`,
     );
+  // The container's size, as githostd says it (GITHOST_SIZE): passed on as it is, and judged there.
+  const said = b["size"];
+  const size = typeof said === "string" && said.length <= 32 ? said : undefined;
   const access = queueAccess(call, who);
   const ref = { runnerId: who.runnerId };
-  const first = await RunnerQueueClient.take(access, ref);
+  const first = await RunnerQueueClient.take(access, ref, size);
   if (first.job !== null || wait === 0) return answer(first);
   const until = Date.now() + Math.min(wait, WAIT_MAX_S) * 1000;
   const socket: { current: WebSocket | null } = { current: null };
@@ -563,13 +760,37 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
       const left = until - Date.now();
       if (left <= 0) break;
       if (!(await readyWithin(call, who, left, socket))) break;
-      const next = await RunnerQueueClient.take(access, ref);
+      const next = await RunnerQueueClient.take(access, ref, size);
       if (next.job !== null) return answer(next);
     }
   } finally {
     socket.current?.close(1000, "taken");
   }
   return answer({ job: null });
+}
+
+/**
+ * GET /api/runner/channel: a computer's own socket (MECHANISMS.md §8), passed through to its queue's
+ * `GET /socket` as it comes. Its jobs are pushed down it, so it never polls; its open socket is its
+ * being online, and its close or silence is how githost sees it gone. A Hibernatable WebSocket at the
+ * queue: this invocation ends once the socket is handed over. A container takes over HTTP (409).
+ */
+async function channel(call: ProtocolCall, who: Verified): Promise<Response> {
+  if (call.request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+    throw refuse(426, "the channel is a WebSocket: send Upgrade: websocket");
+  const stub = call.env.RunnerQueueDomain.getByName(
+    RunnerQueueClient.objectName({ runnerId: who.runnerId }),
+  );
+  const r = await stub.fetch("https://runner-queue.local/socket", {
+    headers: { ...formatAuthorization(who.seal), Upgrade: "websocket" },
+  });
+  if (r.status === 101 && r.webSocket !== null) return r;
+  const body = await r.json<unknown>().catch((): unknown => null);
+  const message: unknown = Reflect.get(Object(body), "message");
+  throw refuse(
+    r.status === 101 ? 502 : r.status,
+    typeof message === "string" ? message : "the channel couldn't be opened",
+  );
 }
 
 /** POST /api/runner/jobs/:id/ack. */
@@ -798,9 +1019,26 @@ async function dispatch(
     m === "POST"
   )
     return await claudeUsed(call);
+  if (parts.length === 1 && parts[0] === "secrets" && m === "POST")
+    return await secrets(call);
+  if (
+    parts.length === 2 &&
+    parts[0] === "secrets" &&
+    parts[1] === "use" &&
+    m === "POST"
+  )
+    return await secretUse(call);
   if (parts.length === 1 && parts[0] === "claude-login") {
     if (m === "POST") return await claudeLogin(call, "ask");
     if (m === "PUT") return await claudeLogin(call, "put");
+  }
+  if (
+    parts.length === 2 &&
+    parts[0] === "claude-login" &&
+    parts[1] === "carry"
+  ) {
+    if (m === "POST") return await claudeLogin(call, "carry");
+    if (m === "PUT") return await claudeLogin(call, "carried");
   }
   if (
     parts.length === 2 &&
@@ -822,6 +1060,8 @@ async function dispatch(
     if (m === "GET") return await view(call, who);
     throw refuse(404, "Not Found");
   }
+  if (parts.length === 1 && p0 === "channel" && m === "GET")
+    return await channel(call, who);
   if (parts.length === 3 && p0 === "sessions" && p1 !== undefined) {
     if (p2 === "transcript" && m === "PUT")
       return await transcript(call, who, p1);

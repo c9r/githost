@@ -207,6 +207,20 @@ interface AgentsListed {
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
   readonly budget: Budget.State | null;
+  /** What its live session is on (goalKey), or null. */
+  readonly goal: string | null;
+  /** The stop that stands on it, or null. */
+  readonly stop: Session.ListedStop | null;
+  /** When its run, stop or budget's state last changed (0: not since it was listed). */
+  readonly changedAt: number;
+  /** Suspended for a cause its owner can undo (a stop, a spent budget): its home Tenant's listing says. */
+  readonly readyForYou: boolean;
+  /** Its creator chain inside this owner, root first, itself last: the tree's order and a cursor. */
+  readonly path: string;
+  /** How many agents are above it here (0: made by the owner, or a person of the org). */
+  readonly depth: number;
+  /** How many live agents it made. */
+  readonly created: number;
 }
 
 /**
@@ -311,7 +325,7 @@ interface AgentsTree {
   readonly creatorId: number | null;
   /** Creator first, up to the root. */
   readonly chain: readonly number[];
-  /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
+  /** Its owner, a person or an organization. */
   readonly ownerId: number;
   readonly retired: TreeRetired | null;
   readonly cascade: TreeCascade | null;

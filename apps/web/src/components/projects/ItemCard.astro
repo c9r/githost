@@ -3,15 +3,15 @@
  * One Project item on a board, in BoardCard's look: what someone scans a column for, and nothing
  * the column already says. GitHub's meta line first, the one place for its state: the state's
  * icon, then `#n` (`owner/repo #n` where the Project spans repositories) and its type; a draft's
- * holds the icon alone. Then its title in ink, the whole card's link (a draft lives in the Project
- * alone, so its title is text, still reachable by Tab); then one footer of facts (the parent it's
+ * holds the icon alone. Then its title in ink, the whole card's link (a draft's opens the item
+ * panel, as it lives in the Project alone); then one footer of facts (the parent it's
  * part of, the visible custom fields' values, its sub-issues done of all, its labels) with its
  * assignees' marks at the end, agents square and people round.
  *
  * For someone who may write, its Move menu (⋯) at the top right, and what ProjectDrag reads to drag
  * it: its id, title and `expect`. "Saving…" shows on it while a drag's write is on its way.
  *
- * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} />
+ * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} open={paneHref(href, row.itemId)} />
  */
 import type { FieldVal, GridRow } from "@githost/repo/projects";
 import IdentityMark from "../IdentityMark.astro";
@@ -35,9 +35,11 @@ interface Props {
   steer?: Steer | undefined;
   /** The viewer's last write was about it: marked with the landing edge. */
   marked?: boolean;
+  /** Where its title opens it in the item panel: a draft's, which has no page of its own. */
+  open?: string | undefined;
 }
-const { row: r, fields, spans, omit, steer, marked = false } = Astro.props;
-const href = rowHref(r);
+const { row: r, fields, spans, omit, steer, marked = false, open } = Astro.props;
+const href = rowHref(r) ?? (r.type === "DraftIssue" ? open : undefined);
 const ref = rowRef(r, spans);
 const values = r.values.filter((v) => !omit.includes(v.fieldId) && fields.has(v.fieldId));
 const progress = r.subIssues.total > 0 ? r.subIssues : null;
@@ -92,10 +94,11 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
   @media (pointer: coarse) { .pj-card.steer > :is(.pj-card-m, .pj-card-t) { padding-inline-end: 3rem; } }
   .pj-card :global(.pj-card-move) { position: absolute; top: var(--space-1); right: var(--space-1); z-index: 2; }
   .pj-saving { margin: 0; }
-  /* Just moved or added: the landing edge, an accent bar at the start that eases out (still, under reduced motion). */
-  .pj-card.pj-landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: pj-land 2.4s ease-out 0.6s forwards; }
-  @keyframes pj-land { to { box-shadow: inset 3px 0 0 transparent; } }
-  @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; } }
+  /* Just moved or added: an accent ring all round the card that eases back to its own shadow (still, under
+     reduced motion). Never a bar on one side: on a rounded card it thins and curls away at the corners. */
+  .pj-card.pj-landed { animation: pj-land 2.4s ease-out 0.6s backwards; }
+  @keyframes pj-land { from { box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
   .pj-card-parent { min-width: 0; overflow-wrap: anywhere; }
   .pj-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   a.pj-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }

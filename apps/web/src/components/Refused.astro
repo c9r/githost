@@ -1,0 +1,32 @@
+---
+/**
+ * A refusal: the viewer's access doesn't reach this page. Said as what it is, never as an error:
+ * "Not yours to see", whom to ask, and the way back to the repository or owner in the address when
+ * the page is inside one. The service's own message isn't shown: it's written for programs, and
+ * names grants and permissions in their wire words. Used by the refusal page (pages/-/refused.astro)
+ * and the error page (pages/500.astro), for a refusal no page caught.
+ *
+ * @example <Refused />
+ */
+import Button from "./Button.astro";
+import ErrorState from "./ErrorState.astro";
+import { dashboardPath } from "../lib/format";
+import { TOP_LEVEL } from "../lib/nav";
+
+const agent = Astro.locals.me?.kind === "agent";
+// The repository, or the owner, in the address: where to go back to. Only names githost could have
+// made, so a crafted address can't put words of its own on the page.
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+// The address asked for: a refusal is a rewrite (middleware.ts refusedPage), so not Astro.url's.
+const asked = Astro.originPathname;
+const [owner, repo] = asked.split("/").slice(1);
+const ownerOk = owner !== undefined && NAME.test(owner) && !new Set<string>(TOP_LEVEL).has(owner);
+const within = !ownerOk ? undefined : repo !== undefined && NAME.test(repo) ? `${owner}/${repo}` : owner;
+const backHref = within === undefined || `/${within}` === asked ? undefined : `/${within}`;
+---
+<ErrorState status={403} title="Not yours to see" icon="lock">
+  <p>{agent
+    ? `Your access doesn’t reach this page${within !== undefined ? ` in ${within}` : ""}. Whoever started you can give you more.`
+    : `Your access doesn’t reach this page${within !== undefined ? ` in ${within}` : ""}. Someone who manages ${within ?? "it"} can give you more.`}</p>
+  <Fragment slot="actions">{backHref !== undefined && <Button variant="primary" href={backHref}>Back to {within}</Button>}<Button variant={backHref === undefined ? "primary" : "default"} href={dashboardPath()}>Go home</Button></Fragment>
+</ErrorState>

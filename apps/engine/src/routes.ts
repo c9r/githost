@@ -256,18 +256,18 @@ const JOB_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/job",
     accepts: [service(["repo"], "runner.job")],
-    subrequests: SEND,
+    subrequests: SEND + 1,
     summary:
-      "A job from repo, 202: after the answer, its own Container started and the job handed to its runner (SEND). 409 once it's over, 422 when its runner refused it for good.",
+      "A job from repo, 202: after the answer, its own Container started and the job handed to its runner (SEND). 409 once it's over, 422 when its runner refused it for good. Should the Container end while its runner has the job, the job's end is reported to githost, with why (1).",
   },
   {
     aspect: "job",
     method: "POST",
     path: "/cancel",
     accepts: [service(["repo"], "runner.job")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The job cancelled: its runner told, if it has it (1). Nothing is started for it.",
+      "The job cancelled: its runner told, if it has it (1). Nothing is started for it. An object started again by this call watches its Container again, and should it end, reports the job's end (1).",
   },
   {
     aspect: "job",
@@ -299,6 +299,24 @@ const CONTAINER_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A retired agent's Container ended for good and its saved folder deleted, by the alarm: each makes 2 at most, one R2 list and one delete of up to 1,000 objects, or the Container's end.",
+  },
+  {
+    aspect: "container",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A person in an agent's machine (machine-door.ts), repo having decided they may: one call to githostd's door in the Container. A shell is one WebSocket relayed for as long as it's open, whatever is typed.",
+  },
+  {
+    aspect: "container",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A file put into an agent's machine: its body streamed to githostd's door in one call.",
   },
 ];
 

@@ -823,22 +823,15 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
     f: ClaudeF.loginHolding,
     call: (sent) => CALLS["GET /claude-login"](ClaudeF.loginHolding, sent),
   },
-  loginAsk: {
-    f: ClaudeF.loginAsk,
-    call: (sent) => CALLS["POST /claude-login"](ClaudeF.loginAsk, sent),
-  },
-  loginPut: {
-    f: ClaudeF.loginPut,
-    call: (sent) => CALLS["PUT /claude-login"](ClaudeF.loginPut, sent),
-  },
-  loginRenew: {
-    f: ClaudeF.loginRenew,
-    call: (sent) => CALLS["POST /claude-login/lease"](ClaudeF.loginRenew, sent),
-  },
-  loginRelease: {
-    f: ClaudeF.loginRelease,
+  loginStanding: {
+    f: ClaudeF.loginStanding,
     call: (sent) =>
-      CALLS["DELETE /claude-login/lease"](ClaudeF.loginRelease, sent),
+      CALLS["POST /claude-login/standing"](ClaudeF.loginStanding, sent),
+  },
+  loginForgetOld: {
+    f: ClaudeF.loginForgetOld,
+    call: (sent) =>
+      CALLS["DELETE /claude-login/old"](ClaudeF.loginForgetOld, sent),
   },
   spend: {
     f: ClaudeF.spend,
@@ -902,6 +895,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   listed: {
     f: SessionF.listed,
     call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
+  },
+  retell: {
+    f: SessionF.retell,
+    call: (sent) => CALLS["POST /session/retell"](SessionF.retell, sent),
   },
   ends: {
     f: SessionF.ends,

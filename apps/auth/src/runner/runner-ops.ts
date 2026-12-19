@@ -418,10 +418,7 @@ async function sealLive(
     runner.revokedAt !== null
   )
     throw badCredentials();
-  if (
-    runner.lastUsedAt === null ||
-    now - runner.lastUsedAt > Credential.TOUCH_MS
-  )
+  if (runner.lastUsedAt === null || now - runner.lastUsedAt > Runner.SEEN_MS)
     RunnerSql.touch(context.sql, runner, now);
   const seal = await CredentialOps.sealRunner(context, {
     runner: runner.id,

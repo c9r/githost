@@ -3,10 +3,12 @@
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
 import type { Response as WorkersResponse } from "@cloudflare/workers-types";
+import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
+import { objectName as accountObjectName } from "../account/account.ts";
 import type * as Session from "./session.ts";
 
 /** `POST /session`: start the agent's session. */
@@ -193,6 +195,52 @@ async function getEnds(
   return response.json<Session.Ends>();
 }
 
+/** `PUT /session/model`: choose the model and effort its next session starts on. */
+async function setSessionModel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.ModelBody,
+): Promise<ModelChoice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/session/model",
+    { json: body },
+  );
+  return response.json<ModelChoice>();
+}
+
+/** `GET /session/runs-on`: what the agent runs on, null where githost doesn't know, for one it made (auth `session`). */
+async function getRunsOn(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<ModelChoice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/runs-on",
+    null,
+  );
+  return response.json<ModelChoice>();
+}
+
+/** `GET /session/start-of`: what an agent's container start's codespace secrets are chosen by (auth `start-secrets`). */
+async function getStartOf(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.StartOf> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/start-of",
+    null,
+  );
+  return response.json<Session.StartOf>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -256,7 +304,7 @@ async function startByMod(
   return response.json<Session.ModStart>();
 }
 
-/** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
+/** `POST /session/wake-check`: whether what waits for the agent wakes it (auth `inbox/wake`). */
 async function wakeCheck(
   access: Client.AccountAccess,
   ref: Account.Ref,
@@ -270,6 +318,21 @@ async function wakeCheck(
     { json: body },
   );
   return response.json<Session.WakeCheck>();
+}
+
+/** `POST /session/covered`: whether a budget covers the agent (auth `inbox/wake`). */
+async function covered(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Covered> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/covered",
+    { json: {} },
+  );
+  return response.json<Session.Covered>();
 }
 
 /** `POST /session/heard`: the agent took its inbox (auth `inbox/wake`). */
@@ -292,6 +355,14 @@ async function putSessionListed(
   await Client.callAccount(access, ref, "PUT", "/session/listed", {
     json: body,
   });
+}
+
+/** `POST /session/retell`: at the agent, its owner asks it to tell its listing row again (auth `retell`). */
+async function retell(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/retell", null);
 }
 
 /** `POST /session/usage`: the agent reports its turns' usage. */
@@ -404,8 +475,6 @@ async function getWholeTranscript(
   access: Client.AccountStreamAccess,
   ref: Account.Ref,
   session: string,
-  /** A download link's key (POST …/whole/link), the authority in place of the caller. */
-  key?: string,
 ): Promise<
   | {
       readonly ready: true;
@@ -416,35 +485,13 @@ async function getWholeTranscript(
   const response = await Client.callAccountStream(
     access,
     ref,
-    "/transcripts/" +
-      segment(session) +
-      "/whole" +
-      (key === undefined ? "" : query({ key })),
+    "/transcripts/" + segment(session) + "/whole",
   );
   if (response.status === 202)
     return await response.json<
       Extract<Session.TranscriptWholeState, { readonly ready: false }>
     >();
   return { ready: true, response };
-}
-
-/**
- * `POST /transcripts/:session/whole/link`: a key that opens the session's whole transcript, for a
- * while, to whoever holds it (program#390).
- */
-async function linkWholeTranscript(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  session: string,
-): Promise<Session.TranscriptWholeLink> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "POST",
-    "/transcripts/" + segment(session) + "/whole/link",
-    null,
-  );
-  return response.json<Session.TranscriptWholeLink>();
 }
 
 /** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
@@ -465,9 +512,83 @@ async function appendTranscript(
   return response.json<Session.TranscriptAppended>();
 }
 
+/**
+ * `POST /transcripts/:session` with the part as text (the plugin's, whole JSON lines): the agent
+ * itself, for its own session on a machine. `start` counts bytes, as the text's UTF-8 does.
+ */
+async function appendTranscriptText(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+  text: string,
+  q: { readonly start: number; readonly final: boolean },
+): Promise<Session.TranscriptAppended> {
+  const response = await Client.callAccountText(
+    access,
+    ref,
+    "POST",
+    "/transcripts/" + segment(session) + query(q),
+    text,
+  );
+  return response.json<Session.TranscriptAppended>();
+}
+
+/** What a machine call reaches: the Account namespace, with a fetch that takes and gives a WebSocket. */
+interface MachineAccess {
+  readonly AccountDomain: {
+    getByName(name: string): {
+      fetch(input: string, init?: RequestInit): Promise<Response>;
+    };
+  };
+  readonly token: string;
+}
+
+/**
+ * `GET /machine/:op` or `PUT /machine/file` (program#394): a person's call into the agent's machine, its
+ * query carried, and the answer returned as it is, a refusal included: a shell's WebSocket (101) and a file's
+ * body pass through untouched, and the caller reads a refusal's status. One subrequest.
+ */
+async function machine(
+  access: MachineAccess,
+  ref: Account.Ref,
+  op: string,
+  request: Request,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const headers = new Headers({ authorization: "Bearer " + access.token });
+  for (const name of [
+    "upgrade",
+    "content-type",
+    "content-length",
+    "if-none-match",
+  ]) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  const put = request.method === "PUT";
+  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch(
+    "https://account.local/machine/" + segment(op) + url.search,
+    {
+      method: put ? "PUT" : "GET",
+      headers,
+      ...(put ? { body: request.body } : {}),
+    },
+  );
+}
+
+/** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
+async function wakeMachine(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/machine/wake", null);
+}
+
 export {
+  appendTranscriptText,
+  machine,
+  wakeMachine,
   getWholeTranscript,
-  linkWholeTranscript,
   getSessionById,
   startSession,
   liftStop,
@@ -482,14 +603,19 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  getRunsOn,
+  getStartOf,
+  setSessionModel,
   removeFolder,
   runnerDisk,
   runnerRemoved,
   sessionMoved,
   startByMod,
   wakeCheck,
+  covered,
   sessionHeard,
   putSessionListed,
+  retell,
   reportUsage,
   claudeUsed,
   getUsageGoals,

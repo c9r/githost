@@ -28,6 +28,8 @@ import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
 import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import migration0019 from "../../../migrations/reach/0019-maker-only.sql";
 import migration0020 from "../../../migrations/reach/0020-chain-roles.sql";
+import migration0021 from "../../../migrations/reach/0021-askers-in-memory.sql";
+import roleGivers0001 from "../../../migrations/role-givers/0001-role-givers.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -64,6 +66,19 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
   { aspect: "reach", version: 19, name: "maker-only", sql: migration0019 },
   { aspect: "reach", version: 20, name: "chain-roles", sql: migration0020 },
+  {
+    aspect: "reach",
+    version: 21,
+    name: "askers-in-memory",
+    sql: migration0021,
+  },
+  // After the audit log's and reach's own: it adds to `access` and reads the log.
+  {
+    aspect: "role-givers",
+    version: 1,
+    name: "role-givers",
+    sql: roleGivers0001,
+  },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -1083,11 +1098,13 @@ type AccessRow = {
 const ACCESS_COLUMNS =
   "repo_id AS repoId, account_id AS accountId, role, refs, paths";
 
+/** `giverRoot`: where an agent gave it, the first agent of its tree (the one a person made); else null. */
 function putAccess(
   sql: SqlStorage,
   repoId: number,
   accountId: number,
   grant: Reach.GrantPut,
+  giverRoot: number | null = null,
 ): AccessRow {
   sql
     .exec(
@@ -1098,17 +1115,50 @@ function putAccess(
     .toArray();
   return sql
     .exec<AccessRow>(
-      "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, ?, ?) " +
+      "INSERT INTO access (repo_id, account_id, role, refs, paths, giver_root) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (repo_id, account_id) DO UPDATE SET role = excluded.role, " +
-        "refs = excluded.refs, paths = excluded.paths RETURNING " +
+        "refs = excluded.refs, paths = excluded.paths, giver_root = excluded.giver_root RETURNING " +
         ACCESS_COLUMNS,
       repoId,
       accountId,
       grant.role,
       grant.refs === null ? null : JSON.stringify(grant.refs),
       grant.paths === null ? null : JSON.stringify(grant.paths),
+      giverRoot,
     )
     .one();
+}
+
+/**
+ * Whether link `i` of `accounts` (a principal, then its chain) counts as itself on `repoId` in a
+ * required review: a person, an agent a person made, one that owns the repository, or one given a role
+ * there by someone outside its own tree of agents, directly or as a member or through a team. A role
+ * from that tree isn't one, and neither is an organization's agent's grant, which its maker sets.
+ */
+function countsItself(
+  sql: SqlStorage,
+  repoId: number,
+  accounts: readonly number[],
+  i: number,
+): boolean {
+  const id = accounts[i] ?? 0;
+  if (!inherits(accounts, i)) return true;
+  const standing = reachRank({ public: false, direct: false });
+  return (
+    sql
+      .exec<{ readonly own: number }>(
+        "SELECT (" +
+          standing.sql +
+          " > 0 OR EXISTS (SELECT 1 FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?" +
+          " AND (a.giver_root IS NULL OR a.giver_root NOT IN (SELECT value FROM json_each(?)))))" +
+          " AS own FROM repos r WHERE r.repo_id = ?",
+        ...standing.args(id),
+        id,
+        JSON.stringify(accounts),
+        repoId,
+      )
+      .toArray()[0]?.own === 1
+  );
 }
 
 function removeAccess(
@@ -1414,6 +1464,7 @@ function peopleByLogin(
     " > 0)";
   const terms: string[] = [direct, made];
   const args: (string | number)[] = [repoId, repoId];
+
   if (scope === "outside")
     terms[0] =
       direct +
@@ -1438,6 +1489,17 @@ function peopleByLogin(
     args.push(repoId, repoId);
   }
   const where = ["(" + terms.join(" OR ") + ")"];
+  // An organization's own agent here holds its grant's role, whatever else names it (peopleOf ranks it
+  // so, a direct grant or a maker's role notwithstanding). Off the "all" scope it isn't direct, and as
+  // a candidate it ranked to nothing: a page of them read "1+" over an empty list on Settings › Access.
+  if (scope !== "all") {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE.replace("?", "l.account_id") +
+        ")",
+    );
+    args.push(repoId);
+  }
   if (after !== null) {
     where.push(LOGIN_KEY + " > (?, ?)");
     args.push(after.login, after.accountId);
@@ -1757,74 +1819,6 @@ function noteInvitationMade(sql: SqlStorage, scope: number, now: number): void {
   );
 }
 
-/** The epoch a repository last asked a role at, and when nothing it holds is left. */
-interface AskerRow {
-  readonly [column: string]: number;
-  readonly epoch: number;
-  readonly until: number;
-}
-
-function selectAsker(sql: SqlStorage, repoId: number): AskerRow | undefined {
-  return sql
-    .exec<AskerRow>(
-      "SELECT epoch, until FROM role_askers WHERE repo_id = ?",
-      repoId,
-    )
-    .toArray()[0];
-}
-
-function putAsker(
-  sql: SqlStorage,
-  repoId: number,
-  epoch: number,
-  until: number,
-): void {
-  sql.exec(
-    "INSERT INTO role_askers (repo_id, epoch, until) VALUES (?, ?, ?) " +
-      "ON CONFLICT (repo_id) DO UPDATE SET epoch = excluded.epoch, until = excluded.until",
-    repoId,
-    epoch,
-    until,
-  );
-}
-
-/** The repositories that last asked before `epoch` and may still hold the answer, `first` first. */
-function selectUntold(
-  sql: SqlStorage,
-  epoch: number,
-  now: number,
-  first: number | null,
-  limit: number,
-): readonly number[] {
-  return sql
-    .exec<{ readonly repoId: number }>(
-      "SELECT repo_id AS repoId FROM role_askers WHERE epoch < ? AND until > ? " +
-        "ORDER BY repo_id IS NOT ?, repo_id LIMIT ?",
-      epoch,
-      now,
-      first,
-      limit,
-    )
-    .toArray()
-    .map((r) => r.repoId);
-}
-
-/** `repoIds` were told of `epoch` (one that asked again since stays), and the lapsed go too. */
-function dropAskers(
-  sql: SqlStorage,
-  repoIds: readonly number[],
-  epoch: number,
-  now: number,
-): void {
-  sql.exec(
-    "DELETE FROM role_askers WHERE until <= ? OR " +
-      "(epoch < ? AND repo_id IN (SELECT value FROM json_each(?)))",
-    now,
-    epoch,
-    JSON.stringify(repoIds),
-  );
-}
-
 function selectInvitation(
   sql: SqlStorage,
   inviteId: number,
@@ -2054,7 +2048,7 @@ function insertAgentKeys(
 
 /** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
 /**
- * `repoId` was made by `agentIds` (the maker and its chain's agents homed here): recorded for each,
+ * `repoId` was made by `agentIds` (the maker, when it's an agent homed here): recorded for each,
  * and added to the list of each whose grant makes repositories and names its repositories, its
  * grant as auth sent it kept beside (given). Two statements however long the chain.
  */
@@ -2083,8 +2077,18 @@ function insertMadeRepo(
     .toArray();
 }
 
-/** The repositories here `agentId` made, or an agent it started did, go: revoked or retired. */
+/**
+ * The repositories here `agentId` made go, and the admin role making them gave it on each: revoked or
+ * retired, it holds nothing of them if it's restored. Two statements however many it made.
+ */
 function deleteMadeRepos(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM access WHERE account_id = ? AND repo_id IN (SELECT repo_id FROM agent_made_repos WHERE agent_id = ?) RETURNING repo_id",
+      agentId,
+      agentId,
+    )
+    .toArray();
   sql
     .exec(
       "DELETE FROM agent_made_repos WHERE agent_id = ? RETURNING repo_id",
@@ -2224,10 +2228,6 @@ export {
   limitsInForce,
   listAccess,
   reachMigrations as migrations,
-  selectAsker,
-  putAsker,
-  selectUntold,
-  dropAskers,
   selectAgentHome,
   repoWindowEnd,
   rankedRepos,
@@ -2285,6 +2285,7 @@ export {
   removeTeamGrant,
   repoTeams,
   teamRepos,
+  countsItself,
   putAccess,
   removeAccess,
   selectAccess,

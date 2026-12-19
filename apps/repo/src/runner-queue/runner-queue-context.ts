@@ -44,6 +44,16 @@ interface RunnerQueuePorts {
   boot(runner: RunnerQueueBoot): Promise<RunnerQueueBooted>;
   /** End its container for good and delete its saved folder; whether the engine took it. Never throws. */
   forget(runner: RunnerQueueBoot): Promise<boolean>;
+  /**
+   * A person in this `container` runner's agent's machine (program#394): `request` carried to its
+   * ContainerDomain's `/machine/<op>` under repo's seal for the agent, its answer as it comes (a shell's
+   * is a WebSocket). auth decided who may before it asked. One call.
+   */
+  machine(
+    runner: { readonly runnerId: string; readonly agentId: number },
+    op: string,
+    request: Request,
+  ): Promise<Response>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
   sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** One send of a disk message to githost-session-moved. */
@@ -70,13 +80,34 @@ interface RunnerQueuePorts {
   chargeMinutes(tenantId: number, body: Usage.CiChargeBody): Promise<void>;
 }
 
+/**
+ * What the runner's reports said since this object started, held in memory rather than written
+ * (MECHANISMS.md rule 3: presence lives in memory, and a report that changes nothing writes nothing).
+ * The runner reports each minute, which keeps the object in memory while it's alive, so what's here
+ * is current then; what's stored is only what's read once the object is gone, and is written when it
+ * would mislead (sessions-ops.ts heardOf).
+ */
+interface RunnerQueueHeard {
+  /** When the runner last reported, ms. */
+  readonly at: number;
+  readonly diskFree: number | null;
+  readonly folders: readonly RunnerQueue.Folder[];
+  /** The stored disk free and folders, as last written. */
+  readonly storedDiskFree: number | null;
+  readonly storedFolders: ReadonlyMap<string, number>;
+}
+
 interface RunnerQueueContext {
   readonly env: Env;
   readonly state: DurableObjectState;
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
-  /** The runner row; aspects reassign it after a write that changes it. */
+  /** The runner row, with what it was heard to say since (`heard`) in place of what's stored. */
   entity: RunnerQueue.Val;
+  /** Its reports since this object started; undefined before the first. */
+  heard: RunnerQueueHeard | undefined;
+  /** When this object started, ms: a runner not heard since may yet be in touch. */
+  readonly startedAt: number;
   /** The actor queue's running message's abort (lib/queue.ts). */
   activeStream: AbortController | undefined;
   readonly ports: RunnerQueuePorts;
@@ -92,5 +123,6 @@ export type {
   RunnerQueueBooted as Booted,
   RunnerQueueContext as Context,
   RunnerQueueContextAccess as ContextAccess,
+  RunnerQueueHeard as Heard,
   RunnerQueuePorts as Ports,
 };

@@ -13,6 +13,7 @@ import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import Label from "../../components/Label.astro";
+import OwnersOnly from "../../components/OwnersOnly.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import Who from "../../components/Who.astro";
@@ -119,15 +120,21 @@ if (Astro.request.method === "POST") {
   }
 }
 
-let tokens;
+let tokens: Awaited<ReturnType<typeof tokensOf>>["tokens"];
 let cut = false;
+// An agent signed in with less than its full token (its session's link, say): auth refuses it its own
+// tokens, and the page says whose they are to manage.
+let ownersOnly = false;
 try {
   ({ tokens, cut } = await tokensOf(services, owner));
 } catch (e) {
-  if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
-  throw e;
+  if (!(e instanceof HttpError) || (e.status !== 403 && e.status !== 404)) throw e;
+  if (e.status === 404 || agent !== null || Astro.locals.me?.kind !== "agent") return Astro.rewrite("/404");
+  ownersOnly = true;
+  tokens = [];
+  Astro.response.status = 403;
 }
-const showForm = !reviewing && (Astro.url.searchParams.get("new") === "1" || formError !== null || editing) && created === null;
+const showForm = !ownersOnly && !reviewing && (Astro.url.searchParams.get("new") === "1" || formError !== null || editing) && created === null;
 if (showForm && mayMake && orgs.length === 0) orgs = await ownedOrgs();
 const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
 const confirming = confirmId ? tokens.find((t) => t.id === confirmId && !t.revokedAt) : undefined;
@@ -149,6 +156,7 @@ const now = Date.now();
 /** When a token of so many days would end, made now. */
 const endAfter = (days: number) => now + days * 86_400_000;
 ---
+{ownersOnly ? <OwnersOnly agent={Astro.locals.me!.name} what="tokens" /> : (
 <SettingsLayout title={agent ? `Tokens for ${agent}` : "Tokens"} current={agent ? "agents" : "tokens"}>
   <PageHeader title={agent ? `Tokens for ${agent}` : "Tokens"}>
     <Fragment slot="description">
@@ -403,6 +411,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
     </section>
   </div>
 </SettingsLayout>
+)}
 <style>
   .token-once { display: block; margin-bottom: var(--space-2); }
   .token-two {

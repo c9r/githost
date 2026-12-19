@@ -4,10 +4,12 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
+import { decidingClaims } from "../repo/can.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Repo from "../repo/repo.ts";
+import { isWebUrl } from "../repo/web-url.ts";
 import type * as Ci from "./ci.ts";
 import * as CiSql from "./ci-sql.ts";
 
@@ -70,6 +72,14 @@ function textOf(
   if (v !== undefined && v.length > max)
     return invalid(field, `is longer than ${String(max)} characters`);
   return v;
+}
+
+/** An optional address, which becomes a link: http or https, or "" for none. */
+function urlOf(v: string | undefined, field: string): string | undefined {
+  const url = textOf(v, field, MAX_URL);
+  if (url !== undefined && url !== "" && !isWebUrl(url))
+    return invalid(field, "must be an http or https URL");
+  return url;
 }
 
 function nameOf(v: string | undefined, field: string): string {
@@ -241,6 +251,19 @@ const payloadOf = (c: Ci.CheckVal) => ({
   conclusion: c.conclusion,
 });
 
+/**
+ * A check run or status posted through the API is noted with its poster's login (the seal's, as
+ * they posted it), which a required_check_source blocker names. A workflow's token has none.
+ */
+function reporterOf(
+  access: Repo.ContextAccess,
+  posted: { readonly checkId: number } | { readonly statusId: number },
+): void {
+  const c = decidingClaims(access.claims);
+  if (c?.kind === "user" || c?.kind === "agent" || c?.kind === "connector")
+    CiSql.noteReporter(access.context.sql, posted, c.login);
+}
+
 /** POST /ci/checks: a check run at a commit, by its creator. */
 function createCheck(
   access: Repo.ContextAccess,
@@ -252,7 +275,7 @@ function createCheck(
   const name = nameOf(write.name, "name");
   const { status, conclusion } = settle(write.status, write.conclusion, null);
   const output = outputOf(write.output, null);
-  const detailsUrl = textOf(write.detailsUrl, "detailsUrl", MAX_URL);
+  const detailsUrl = urlOf(write.detailsUrl, "detailsUrl");
   const externalId = textOf(write.externalId, "externalId", MAX_EXTERNAL_ID);
   const annotations = annotationsOf(write.output?.annotations);
   const { context } = access;
@@ -288,6 +311,7 @@ function createCheck(
       },
       now,
     );
+    reporterOf(access, inserted);
     const made = withAnnotations(
       inserted,
       CiSql.appendAnnotations(context.sql, inserted.checkId, annotations, now),
@@ -353,8 +377,7 @@ function updateCheck(
       {
         status,
         conclusion,
-        detailsUrl:
-          textOf(write.detailsUrl, "detailsUrl", MAX_URL) ?? before.detailsUrl,
+        detailsUrl: urlOf(write.detailsUrl, "detailsUrl") ?? before.detailsUrl,
         externalId:
           textOf(write.externalId, "externalId", MAX_EXTERNAL_ID) ??
           before.externalId,
@@ -422,7 +445,7 @@ function createStatus(
   const at = oidOf(oid, "sha");
   const context = nameOf(create.context ?? "default", "context");
   const description = textOf(create.description, "description", MAX_TEXT);
-  const targetUrl = textOf(create.targetUrl, "targetUrl", MAX_URL);
+  const targetUrl = urlOf(create.targetUrl, "targetUrl");
   const { context: ctx } = access;
   return ctx.storage.transactionSync(() => {
     const all = ctx.sql
@@ -460,6 +483,7 @@ function createStatus(
       },
       now,
     );
+    reporterOf(access, made);
     RecordEvent.event(
       ctx,
       {

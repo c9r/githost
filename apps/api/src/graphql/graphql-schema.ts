@@ -18,9 +18,18 @@ type Query {
   "An account by login: null, with a NOT_FOUND error, for none (gh asks user and organization at once)."
   user(login: String!): User
   organization(login: String!): Organization
+  "An account by login, as the owner of repositories: null, with a NOT_FOUND error, for none."
+  repositoryOwner(login: String!): RepositoryOwner
   "An issue's or a pull request's URL on this host."
   resource(url: URI!): UniformResourceLocatable
+  "Issues and pull requests of the one repository the query's repo: qualifier names, newest update first."
+  search(query: String!, type: SearchType!, first: Int, after: String, last: Int, before: String): SearchResultItemConnection!
 }
+
+enum SearchType { ISSUE }
+union SearchResultItem = Issue | PullRequest
+type SearchResultItemEdge { cursor: String!, node: SearchResultItem }
+type SearchResultItemConnection { nodes: [SearchResultItem], edges: [SearchResultItemEdge], issueCount: Int!, pageInfo: PageInfo! }
 
 interface UniformResourceLocatable { resourcePath: URI!, url: URI! }
 
@@ -34,11 +43,14 @@ type Mutation {
   createPullRequest(input: CreatePullRequestInput!): CreatePullRequestPayload
   addPullRequestReview(input: AddPullRequestReviewInput!): AddPullRequestReviewPayload
   mergePullRequest(input: MergePullRequestInput!): MergePullRequestPayload
+  updatePullRequestBranch(input: UpdatePullRequestBranchInput!): UpdatePullRequestBranchPayload
   enablePullRequestAutoMerge(input: EnablePullRequestAutoMergeInput!): EnablePullRequestAutoMergePayload
   disablePullRequestAutoMerge(input: DisablePullRequestAutoMergeInput!): DisablePullRequestAutoMergePayload
   enqueuePullRequest(input: EnqueuePullRequestInput!): EnqueuePullRequestPayload
   dequeuePullRequest(input: DequeuePullRequestInput!): DequeuePullRequestPayload
   updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
+  addBlockedBy(input: AddBlockedByInput!): AddBlockedByPayload
+  removeBlockedBy(input: RemoveBlockedByInput!): RemoveBlockedByPayload
   updateIssueIssueType(input: UpdateIssueIssueTypeInput!): UpdateIssueIssueTypePayload
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
@@ -53,12 +65,18 @@ type Mutation {
   createProjectV2(input: CreateProjectV2Input!): CreateProjectV2Payload
   updateProjectV2(input: UpdateProjectV2Input!): UpdateProjectV2Payload
   deleteProjectV2(input: DeleteProjectV2Input!): DeleteProjectV2Payload
+  copyProjectV2(input: CopyProjectV2Input!): CopyProjectV2Payload
+  markProjectV2AsTemplate(input: MarkProjectV2AsTemplateInput!): MarkProjectV2AsTemplatePayload
+  unmarkProjectV2AsTemplate(input: UnmarkProjectV2AsTemplateInput!): UnmarkProjectV2AsTemplatePayload
+  convertProjectV2DraftIssueItemToIssue(input: ConvertProjectV2DraftIssueItemToIssueInput!): ConvertProjectV2DraftIssueItemToIssuePayload
   createProjectV2Field(input: CreateProjectV2FieldInput!): CreateProjectV2FieldPayload
   updateProjectV2Field(input: UpdateProjectV2FieldInput!): UpdateProjectV2FieldPayload
   deleteProjectV2Field(input: DeleteProjectV2FieldInput!): DeleteProjectV2FieldPayload
   createProjectV2View(input: CreateProjectV2ViewInput!): CreateProjectV2ViewPayload
   updateProjectV2View(input: UpdateProjectV2ViewInput!): UpdateProjectV2ViewPayload
   deleteProjectV2View(input: DeleteProjectV2ViewInput!): DeleteProjectV2ViewPayload
+  "githost's: moves a view among the Project's tabs, as updateProjectV2ItemPosition moves an item (afterId null: first)."
+  updateProjectV2ViewPosition(input: UpdateProjectV2ViewPositionInput!): UpdateProjectV2ViewPositionPayload
   updateProjectV2Collaborators(input: UpdateProjectV2CollaboratorsInput!): UpdateProjectV2CollaboratorsPayload
   addProjectV2ItemById(input: AddProjectV2ItemByIdInput!): AddProjectV2ItemByIdPayload
   addProjectV2DraftIssue(input: AddProjectV2DraftIssueInput!): AddProjectV2DraftIssuePayload
@@ -79,6 +97,14 @@ input UpdateProjectV2Input { projectId: ID!, title: String, shortDescription: St
 type UpdateProjectV2Payload { projectV2: ProjectV2, clientMutationId: String }
 input DeleteProjectV2Input { projectId: ID!, clientMutationId: String }
 type DeleteProjectV2Payload { projectV2: ProjectV2, clientMutationId: String }
+input CopyProjectV2Input { projectId: ID!, ownerId: ID!, title: String!, includeDraftIssues: Boolean = false, clientMutationId: String }
+type CopyProjectV2Payload { projectV2: ProjectV2, clientMutationId: String }
+input MarkProjectV2AsTemplateInput { projectId: ID!, clientMutationId: String }
+type MarkProjectV2AsTemplatePayload { projectV2: ProjectV2, clientMutationId: String }
+input UnmarkProjectV2AsTemplateInput { projectId: ID!, clientMutationId: String }
+type UnmarkProjectV2AsTemplatePayload { projectV2: ProjectV2, clientMutationId: String }
+input ConvertProjectV2DraftIssueItemToIssueInput { itemId: ID!, repositoryId: ID!, clientMutationId: String }
+type ConvertProjectV2DraftIssueItemToIssuePayload { item: ProjectV2Item, clientMutationId: String }
 input ProjectV2SingleSelectFieldOptionInput { name: String!, color: ProjectV2SingleSelectFieldOptionColor!, description: String, id: String }
 input ProjectV2Iteration { title: String!, startDate: Date!, duration: Int!, id: String }
 input ProjectV2IterationFieldConfigurationInput { startDate: Date!, duration: Int!, iterations: [ProjectV2Iteration!]! }
@@ -101,6 +127,8 @@ type ProjectV2ActorEdge { cursor: String!, node: ProjectV2Actor }
 type ProjectV2ActorConnection { edges: [ProjectV2ActorEdge], nodes: [ProjectV2Actor], pageInfo: PageInfo!, totalCount: Int! }
 type UpdateProjectV2CollaboratorsPayload { collaborators(first: Int, after: String, last: Int, before: String): ProjectV2ActorConnection, clientMutationId: String }
 type DeleteProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
+input UpdateProjectV2ViewPositionInput { projectId: ID!, viewId: ID!, afterId: ID, clientMutationId: String }
+type UpdateProjectV2ViewPositionPayload { projectV2View: ProjectV2View, clientMutationId: String }
 input AddProjectV2ItemByIdInput { projectId: ID!, contentId: ID!, clientMutationId: String }
 type AddProjectV2ItemByIdPayload { item: ProjectV2Item, clientMutationId: String }
 input AddProjectV2DraftIssueInput { projectId: ID!, title: String!, body: String, assigneeIds: [ID!], clientMutationId: String }
@@ -140,7 +168,15 @@ interface RepositoryOwner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
 }
+
+enum RepositoryPrivacy { PUBLIC PRIVATE }
+enum RepositoryAffiliation { OWNER COLLABORATOR ORGANIZATION_MEMBER }
+enum RepositoryOrderField { CREATED_AT UPDATED_AT PUSHED_AT NAME STARGAZERS }
+input RepositoryOrder { field: RepositoryOrderField!, direction: OrderDirection! }
+type RepositoryEdge { cursor: String!, node: Repository }
+type RepositoryConnection { nodes: [Repository], edges: [RepositoryEdge], totalCount: Int!, pageInfo: PageInfo! }
 
 type User implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   id: ID!
@@ -150,6 +186,7 @@ type User implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
   projectV2(number: Int!): ProjectV2
   projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
 }
@@ -163,6 +200,8 @@ type Bot implements Node & Actor & RepositoryOwner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  "An agent owns none: what it makes is its owner's."
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
 }
 
 type Organization implements Node & Actor & RepositoryOwner & ProjectV2Owner {
@@ -173,6 +212,7 @@ type Organization implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
   projectV2(number: Int!): ProjectV2
   projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
   "githost: whether the viewer may make Projects here (an org's members may)."
@@ -200,10 +240,20 @@ type Ref implements Node {
   id: ID!
   name: String!
   prefix: String!
+  "The rule that protects it: asked of a pull request's baseRef."
+  branchProtectionRule: BranchProtectionRule
+  "This branch, as the base, compared with another of the repository's branches."
+  compare(headRef: String!): Comparison
 }
+type BranchProtectionRule { requiresStrictStatusChecks: Boolean!, requiredApprovingReviewCount: Int }
+
+enum ComparisonStatus { DIVERGED AHEAD BEHIND IDENTICAL }
+type Comparison { aheadBy: Int!, behindBy: Int!, status: ComparisonStatus! }
 
 type Repository implements Node {
   mergeQueue(branch: String): MergeQueue
+  "The Projects linked to it that the caller may see."
+  projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
   id: ID!
   databaseId: Int
   name: String!
@@ -233,9 +283,32 @@ type Repository implements Node {
   issueOrPullRequest(number: Int!): IssueOrPullRequest
   issues(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [IssueState!], labels: [String!], filterBy: IssueFilters): IssueConnection!
   pullRequests(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [PullRequestState!], labels: [String!], headRefName: String, baseRefName: String): PullRequestConnection!
-  labels(first: Int, after: String, last: Int, before: String, orderBy: LabelOrder): LabelConnection
+  labels(first: Int, after: String, last: Int, before: String, orderBy: LabelOrder, query: String): LabelConnection
   milestones(first: Int, after: String, last: Int, before: String, states: [MilestoneState!]): MilestoneConnection
+  "Newest first (CREATED_AT DESC): drafts only to a writer."
+  releases(first: Int, after: String, last: Int, before: String, orderBy: ReleaseOrder): ReleaseConnection!
+  release(tagName: String!): Release
+  latestRelease: Release
 }
+
+enum ReleaseOrderField { CREATED_AT NAME }
+input ReleaseOrder { field: ReleaseOrderField!, direction: OrderDirection! }
+type Release implements Node {
+  id: ID!
+  databaseId: Int
+  name: String
+  tagName: String!
+  description: String
+  isDraft: Boolean!
+  isPrerelease: Boolean!
+  isLatest: Boolean!
+  createdAt: DateTime!
+  publishedAt: DateTime
+  url: URI!
+  resourcePath: URI!
+}
+type ReleaseEdge { cursor: String!, node: Release }
+type ReleaseConnection { nodes: [Release], edges: [ReleaseEdge], totalCount: Int!, pageInfo: PageInfo! }
 
 union IssueOrPullRequest = Issue | PullRequest
 
@@ -294,6 +367,9 @@ union Assignee = User | Bot | Organization
 type AssigneeConnection { nodes: [Assignee], totalCount: Int!, pageInfo: PageInfo! }
 
 type IssueType implements Node { id: ID!, name: String!, description: String, color: String!, isEnabled: Boolean! }
+type IssueDependenciesSummary { blockedBy: Int!, blocking: Int!, totalBlockedBy: Int!, totalBlocking: Int! }
+enum IssueDependencyOrderField { CREATED_AT DEPENDENCY_ADDED_AT }
+input IssueDependencyOrder { direction: OrderDirection!, field: IssueDependencyOrderField! }
 type SubIssuesSummary { total: Int!, completed: Int!, percentCompleted: Int! }
 
 # ---- Projects (GitHub's Projects v2: docs.github.com/graphql, ProjectV2 and its parts) ----
@@ -331,7 +407,24 @@ type ProjectV2 implements Node & Closable & Updatable {
   items(first: Int, after: String, last: Int, before: String, archivedStates: [ProjectV2ItemArchivedState!] = [NOT_ARCHIVED], orderBy: ProjectV2ItemOrder, query: String = ""): ProjectV2ItemConnection!
   view(number: Int!): ProjectV2View
   views(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2ViewOrder = {field: POSITION, direction: ASC}): ProjectV2ViewConnection!
+  workflow(number: Int!): ProjectV2Workflow
+  workflows(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2WorkflowOrder = {field: NAME, direction: ASC}): ProjectV2WorkflowConnection!
 }
+enum ProjectV2WorkflowsOrderField { CREATED_AT NAME NUMBER UPDATED_AT }
+input ProjectV2WorkflowOrder { field: ProjectV2WorkflowsOrderField!, direction: OrderDirection! }
+type ProjectV2Workflow implements Node {
+  id: ID!
+  databaseId: Int
+  fullDatabaseId: String
+  number: Int!
+  name: String!
+  enabled: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  project: ProjectV2!
+}
+type ProjectV2WorkflowEdge { cursor: String!, node: ProjectV2Workflow }
+type ProjectV2WorkflowConnection { nodes: [ProjectV2Workflow], edges: [ProjectV2WorkflowEdge], totalCount: Int!, pageInfo: PageInfo! }
 enum ProjectV2ViewLayout { BOARD_LAYOUT ROADMAP_LAYOUT TABLE_LAYOUT }
 enum ProjectV2ViewOrderField { CREATED_AT NAME POSITION }
 input ProjectV2ViewOrder { field: ProjectV2ViewOrderField!, direction: OrderDirection! }
@@ -339,7 +432,37 @@ type ProjectV2SortByField { field: ProjectV2FieldConfiguration!, direction: Orde
 type ProjectV2SortByFieldEdge { cursor: String!, node: ProjectV2SortByField }
 type ProjectV2SortByFieldConnection { nodes: [ProjectV2SortByField], edges: [ProjectV2SortByFieldEdge], totalCount: Int!, pageInfo: PageInfo! }
 type ProjectV2ViewConfiguration { visibleFields(first: Int, after: String, last: Int, before: String): ProjectV2FieldConfigurationConnection! }
-input ProjectV2ViewConfigurationInput { visibleFieldIds: [ID!] }
+"""
+GitHub's visibleFieldIds, and what GitHub's view keeps that its API can't set: grouping, columns
+and sort under the names ProjectV2View reads them by, and githost's slice, sums, roadmap and board
+columns. Each omitted leaves it (create: the layout's default); [] clears a list, null the slice.
+"""
+input ProjectV2ViewConfigurationInput {
+  visibleFieldIds: [ID!]
+  groupByFieldIds: [ID!]
+  verticalGroupByFieldIds: [ID!]
+  sortByFields: [ProjectV2SortByFieldInput!]
+  sliceByFieldId: ID
+  fieldSums: ProjectV2FieldSumsInput
+  roadmap: ProjectV2RoadmapInput
+  columns: ProjectV2ColumnsInput
+}
+input ProjectV2SortByFieldInput { fieldId: ID!, direction: OrderDirection! }
+"A group head's sums: these number fields' totals, and the item count when count is true."
+input ProjectV2FieldSumsInput { fieldIds: [ID!]!, count: Boolean! }
+type ProjectV2FieldSums { fields: [ProjectV2FieldConfiguration!]!, count: Boolean! }
+enum ProjectV2RoadmapZoom { MONTH QUARTER YEAR }
+enum ProjectV2RoadmapMarkerKind { ITERATION MILESTONE DATE }
+"A roadmap's settings: its start and target fields (date or iteration), zoom and marker lines (a field for ITERATION and DATE)."
+input ProjectV2RoadmapInput { startFieldId: ID, targetFieldId: ID, zoom: ProjectV2RoadmapZoom!, markers: [ProjectV2RoadmapMarkerInput!] }
+input ProjectV2RoadmapMarkerInput { kind: ProjectV2RoadmapMarkerKind!, fieldId: ID }
+type ProjectV2RoadmapMarker { kind: ProjectV2RoadmapMarkerKind!, field: ProjectV2FieldConfiguration }
+type ProjectV2Roadmap { startField: ProjectV2FieldConfiguration, targetField: ProjectV2FieldConfiguration, zoom: ProjectV2RoadmapZoom!, markers: [ProjectV2RoadmapMarker!]! }
+"A board's columns: advisory limits by option id, and the columns hidden (none: the No <field> column)."
+input ProjectV2ColumnsInput { limits: [ProjectV2ColumnLimitInput!], hidden: [String!] }
+input ProjectV2ColumnLimitInput { optionId: String!, limit: Int! }
+type ProjectV2ColumnLimit { optionId: String!, limit: Int! }
+type ProjectV2Columns { limits: [ProjectV2ColumnLimit!]!, hidden: [String!]! }
 type ProjectV2View implements Node {
   id: ID!
   databaseId: Int
@@ -356,6 +479,14 @@ type ProjectV2View implements Node {
   groupByFields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
   verticalGroupByFields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
   sortByFields(first: Int, after: String, last: Int, before: String): ProjectV2SortByFieldConnection
+  "githost's: the field it's sliced by, or null."
+  sliceByField: ProjectV2FieldConfiguration
+  "githost's: what its group heads sum."
+  fieldSums: ProjectV2FieldSums!
+  "githost's: a roadmap's settings (any layout keeps them)."
+  roadmap: ProjectV2Roadmap!
+  "githost's: a board's column limits and hidden columns."
+  columns: ProjectV2Columns!
 }
 type ProjectV2ViewEdge { cursor: String!, node: ProjectV2View }
 type ProjectV2ViewConnection { nodes: [ProjectV2View], edges: [ProjectV2ViewEdge], totalCount: Int!, pageInfo: PageInfo! }
@@ -508,8 +639,9 @@ type Issue implements Node & UniformResourceLocatable {
   parent: Issue
   subIssues(first: Int, after: String, last: Int, before: String): IssueConnection!
   subIssuesSummary: SubIssuesSummary!
-  blockedBy(first: Int, after: String, last: Int, before: String): IssueConnection!
-  blocking(first: Int, after: String, last: Int, before: String): IssueConnection!
+  blockedBy(first: Int, after: String, last: Int, before: String, orderBy: IssueDependencyOrder = {field: DEPENDENCY_ADDED_AT, direction: DESC}): IssueConnection!
+  blocking(first: Int, after: String, last: Int, before: String, orderBy: IssueDependencyOrder = {field: DEPENDENCY_ADDED_AT, direction: DESC}): IssueConnection!
+  issueDependenciesSummary: IssueDependenciesSummary!
   projectItems(first: Int, after: String, last: Int, before: String, includeArchived: Boolean = true): ProjectV2ItemConnection!
   viewerDidAuthor: Boolean!
 }
@@ -557,6 +689,8 @@ type PullRequestReviewConnection { nodes: [PullRequestReview], totalCount: Int!,
 
 enum StatusState { EXPECTED ERROR FAILURE PENDING SUCCESS }
 enum CheckStatusState { REQUESTED QUEUED IN_PROGRESS COMPLETED WAITING PENDING }
+"A check run's conclusion once it has one, else its status."
+enum CheckRunState { ACTION_REQUIRED CANCELLED COMPLETED FAILURE IN_PROGRESS NEUTRAL PENDING QUEUED SKIPPED STALE STARTUP_FAILURE SUCCESS TIMED_OUT WAITING }
 enum CheckConclusionState { ACTION_REQUIRED TIMED_OUT CANCELLED FAILURE SUCCESS NEUTRAL SKIPPED STARTUP_FAILURE STALE }
 
 type Workflow implements Node { id: ID!, name: String! }
@@ -592,7 +726,7 @@ type StatusContext implements Node {
   isRequired(pullRequestId: ID, pullRequestNumber: Int): Boolean!
 }
 union StatusCheckRollupContext = CheckRun | StatusContext
-type CheckRunCountByState { state: CheckStatusState!, count: Int! }
+type CheckRunCountByState { state: CheckRunState!, count: Int! }
 type StatusContextCountByState { state: StatusState!, count: Int! }
 type StatusCheckRollupContextConnection {
   nodes: [StatusCheckRollupContext]
@@ -649,6 +783,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   viewerDidAuthor: Boolean!
   isDraft: Boolean!
   maintainerCanModify: Boolean!
+  baseRef: Ref
   baseRefName: String!
   headRefName: String!
   headRefOid: GitObjectID!
@@ -671,7 +806,13 @@ type PullRequest implements Node & UniformResourceLocatable {
   reviewRequests(first: Int, after: String, last: Int, before: String): ReviewRequestConnection
   reviews(first: Int, after: String, last: Int, before: String): PullRequestReviewConnection
   latestReviews(first: Int, after: String, last: Int, before: String): PullRequestReviewConnection
+  "Its head against its merge base with its base: at most 3,000."
+  files(first: Int, after: String, last: Int, before: String): PullRequestChangedFileConnection
 }
+enum PatchStatus { ADDED CHANGED COPIED DELETED MODIFIED RENAMED }
+type PullRequestChangedFile { path: String!, additions: Int!, deletions: Int!, changeType: PatchStatus! }
+type PullRequestChangedFileEdge { cursor: String!, node: PullRequestChangedFile }
+type PullRequestChangedFileConnection { nodes: [PullRequestChangedFile], edges: [PullRequestChangedFileEdge], totalCount: Int!, pageInfo: PageInfo! }
 enum PullRequestReviewDecision { CHANGES_REQUESTED APPROVED REVIEW_REQUIRED }
 type PullRequestEdge { cursor: String!, node: PullRequest }
 type PullRequestConnection { nodes: [PullRequest], edges: [PullRequestEdge], totalCount: Int!, pageInfo: PageInfo! }
@@ -724,6 +865,10 @@ input UpdateIssueInput {
   clientMutationId: String
 }
 type UpdateIssuePayload { clientMutationId: String, issue: Issue }
+input AddBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
+type AddBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
+input RemoveBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
+type RemoveBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
 input UpdateIssueIssueTypeInput { issueId: ID!, issueTypeId: ID, clientMutationId: String }
 type UpdateIssueIssueTypePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }
@@ -808,6 +953,15 @@ input MergePullRequestInput {
   clientMutationId: String
 }
 type MergePullRequestPayload { clientMutationId: String, pullRequest: PullRequest }
+
+enum PullRequestBranchUpdateMethod { MERGE REBASE }
+input UpdatePullRequestBranchInput {
+  pullRequestId: ID!
+  expectedHeadOid: GitObjectID
+  updateMethod: PullRequestBranchUpdateMethod = MERGE
+  clientMutationId: String
+}
+type UpdatePullRequestBranchPayload { clientMutationId: String, pullRequest: PullRequest }
 
 input EnablePullRequestAutoMergeInput {
   pullRequestId: ID!

@@ -2,6 +2,7 @@
 // matches the table, can() runs once with the token action, and one op runs. A pull's title, body,
 // labels and conversation are its issue part's, served by the issues routes.
 import * as CiSql from "../ci/ci-sql.ts";
+import * as ForksCopy from "../forks/forks-copy.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
@@ -11,7 +12,7 @@ import type { Env } from "../cloudflare.ts";
 import {
   DEFAULT_LIMIT,
   json,
-  mustAssign,
+  mustReach,
   noContent,
   openedOf,
   readBody,
@@ -107,13 +108,23 @@ async function reviewer(
   access: Repo.ContextAccess,
   number: number,
   event: Pulls.ReviewVerdict | undefined,
-): Promise<Issues.Acting> {
+): Promise<{
+  readonly acting: Issues.Acting;
+  /**
+   * The reviewer's teams in the organization that owns the repository, as can() was answered just
+   * now: an approval keeps them, and meets a code-owner set that names one (docs/api/pulls.md "Code
+   * owners"). Empty for anything but a verdict.
+   */
+  readonly teams: readonly number[];
+}> {
   // A CI job comments, and never approves or asks for changes: its own change would pass its own gate.
-  if (event === "COMMENT") return writerOrJob(access, "pulls:write");
+  if (event === "COMMENT")
+    return { acting: await writerOrJob(access, "pulls:write"), teams: [] };
   if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
-    return writer(access, "pulls:write");
+    return { acting: await writer(access, "pulls:write"), teams: [] };
   const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
-  return actingOf(access, await can(access, "pulls:review", { ref }));
+  const answer = await can(access, "pulls:review", { ref });
+  return { acting: actingOf(access, answer), teams: answer.teams };
 }
 
 /** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */
@@ -194,6 +205,7 @@ async function pullView(
         )
       : null,
     required: PullsChecks.requiredContexts(sql, stored.base.ref),
+    standing: MergeOps.standing(access, number),
   };
 }
 
@@ -221,13 +233,15 @@ async function routePulls(
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
       await allows(access, "pulls:read");
-      const page = PullsSql.list(
-        sql,
-        repoId,
-        PullsParse.parsePullQuery(url, repoId),
-        Parse.queryLimit(url, DEFAULT_LIMIT),
-        skipParam(url),
-      );
+      const query = PullsParse.parsePullQuery(url, repoId);
+      const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
+      if (query.status === true && limit > Pulls.MAX_STATUS)
+        return Parse.contract(
+          "status answers at most " +
+            String(Pulls.MAX_STATUS) +
+            " pulls a page",
+        );
+      const page = PullsSql.list(sql, repoId, query, limit, skipParam(url));
       const queued = MergeQueueOps.listedEntries(
         access,
         page.items.map((p) => p.issue.number),
@@ -241,12 +255,17 @@ async function routePulls(
             })),
           )
         : null;
+      const status =
+        query.status === true
+          ? MergeOps.listedStatus(access, page.items, checks !== null)
+          : null;
       const listed: Issues.List<Pulls.Listed> = {
         ...page,
         items: page.items.map((p, i) => ({
           ...p,
           queue: queued.get(p.issue.number) ?? null,
           checks: checks?.[i] ?? null,
+          ...(status === null ? {} : { status: status[i] }),
         })),
       };
       return json(listed);
@@ -298,6 +317,8 @@ async function routePulls(
       const pull = tx(() => {
         const p = PullsOps.openPull(access, acting, open, now);
         MergeOps.opened(access, p.number, p.base.ref, now);
+        // A fork's head is stored here next, so the pull outlives its author's access to the fork.
+        ForksCopy.askCopy(access.context, p.number, now);
         return p;
       });
       return json(pull, 201);
@@ -390,6 +411,8 @@ async function routePulls(
           e.base.ref,
           now,
         );
+        if (patch.state === "open")
+          ForksCopy.askCopy(access.context, e.number, now);
         // Closed: its open decisions are withdrawn (decisions-ops).
         if (patch.state === "closed")
           DecisionsOps.withdraw(access, acting, e.number, null, now);
@@ -404,7 +427,8 @@ async function routePulls(
       );
       const acting = await writerOrJob(access, "pulls:write");
       const mode = route.method === "POST" ? "add" : "remove";
-      if (mode === "add") await mustAssign(access, "reviewers", accounts);
+      if (mode === "add")
+        await mustReach(access, "reviewers", accounts, "reviewers");
       return json(
         tx(() => {
           const p = PullsOps.requestReviewers(
@@ -439,7 +463,7 @@ async function routePulls(
     }
     case "POST /pulls/:number(\\d+)/reviews": {
       const asked = PullsParse.parseReview(await readBody(request));
-      const acting = await reviewer(access, number(), asked.event);
+      const { acting, teams } = await reviewer(access, number(), asked.event);
       // A pending review tells nobody yet: its mentions are asked when it's submitted. Before
       // the hunks, after which nothing may wait (withHunks).
       const teamMentions =
@@ -452,6 +476,8 @@ async function routePulls(
             );
       const review = {
         ...asked,
+        // The route resolves the reviewer's teams; a body's own say nothing.
+        teams,
         comments: await withHunks(
           access,
           number(),
@@ -567,7 +593,11 @@ async function routePulls(
       const { event, body, mentions, teams } = PullsParse.parseSubmit(
         await readBody(request),
       );
-      const acting = await reviewer(access, number(), event);
+      const { acting, teams: reviewerTeams } = await reviewer(
+        access,
+        number(),
+        event,
+      );
       const teamMentions = await NotifyTeams.expand(
         access.context,
         teams,
@@ -583,6 +613,7 @@ async function routePulls(
             body,
             now,
             { mentions, teamMentions },
+            reviewerTeams,
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
