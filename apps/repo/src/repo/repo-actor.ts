@@ -49,6 +49,8 @@ interface RepoBeaconPurgeMessage {
   readonly type: "repo/beacon-purge";
   readonly since: number;
   readonly attempt: number;
+  /** Whose answers: its wiki's, or its own when there's none. */
+  readonly repoId?: number;
 }
 
 type RepoMessage =
@@ -367,7 +369,7 @@ async function receiveBeaconPurge(
   context: Repo.Context,
   message: RepoBeaconPurgeMessage,
 ): Promise<void> {
-  const repoId = context.entity.repoId;
+  const repoId = message.repoId ?? context.entity.repoId;
   let ok: boolean;
   try {
     ok = await context.ports.beacon.purge(repoId);

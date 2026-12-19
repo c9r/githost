@@ -207,8 +207,9 @@ function split(f: Feature): { head: string[]; tail: string[] } {
   .fl-lines a { color: var(--fg-default); text-decoration: none; }
   .fl-lines a:hover > span, .fl-lines a:focus-visible > span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
   .fl-lines a:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; border-radius: var(--radius-control); }
-  .fl-go { flex: none; color: var(--fg-muted); transform: translateY(0.1em); }
-  .fl-lines a:hover .fl-go { color: var(--fg-default); }
+  /* The arrow is Icon's own element, which a scoped rule can't reach: without this it shrinks beside a line that wraps. */
+  .fl-lines :global(.fl-go) { flex: none; color: var(--fg-muted); transform: translateY(0.1em); }
+  .fl-lines a:hover :global(.fl-go) { color: var(--fg-default); }
   .fl-lines code { font-size: 0.9em; }
   .fl-lines .soon > span { color: var(--fg-muted); }
   .fl-end { white-space: nowrap; }
