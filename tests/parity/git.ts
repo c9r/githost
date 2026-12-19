@@ -3033,7 +3033,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:306",
     check:
       "transcript append: offset is required digits; ≤ MAX_PIECE (4 MiB) by both Content-Length and bytes read.",
-    system: "apps/auth/src/transcript/transcript-domain.ts:116",
+    system: "apps/auth/src/transcript/transcript-domain.ts:126",
     anchor: "const bytes = await readCapped(request, Transcript.MAX_PIECE);",
     status: "same",
     how: "[G-ci-86] ",
@@ -3045,7 +3045,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/transcripts-sql.ts:131",
     check:
       "only the session's runner appends; refused once closed; offset must equal the end; MAX_PARTS.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:124",
+    system: "apps/auth/src/transcript/transcript-ops.ts:132",
     anchor: "async function appendersSession(",
     status: "different",
     how: "[G-ci-87] The same for a runner's session. Besides it, an agent appends to its own session on a person's own machine, which no runner holds: to no other session, and only while that person says the machine's transcripts go to githost, asked of their own object at every check and append (refused not-chosen otherwise).",
@@ -3057,7 +3057,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:342",
+    system: "apps/auth/src/transcript/transcript-ops.ts:375",
     anchor: "if (!own && !(await AccountOps.isChainMember(access, chain)))",
     status: "different",
     how: "Narrower than main's, since a transcript holds everything an agent saw and was told: the transcript read admits the agent itself, its person owner and its chain (still a member, and each for the sessions started since they came to be above it), with a full credential, and no one else: not a site administrator, nor a fine-grained token. Anyone else gets the 404 a missing session gets. The route's bound is 2 (chain, R2). Tested in transcript.test.ts, and on every surface in tests/system/transcript-private.test.ts.",
@@ -3406,7 +3406,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:179",
     check: "A connector (`ghu_`) token verifies only inside /mcp.",
-    system: "apps/auth/src/credential/credential-ops.ts:921",
+    system: "apps/auth/src/credential/credential-ops.ts:940",
     anchor: 'params.via !== "mcp" ||',
     status: "same",
     how: "[G-rest-6] It must come via mcp with mcp in aud, else 401.",
@@ -3453,7 +3453,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1449",
+    system: "apps/auth/src/credential/credential-ops.ts:1468",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
