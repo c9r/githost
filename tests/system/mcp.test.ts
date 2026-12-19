@@ -324,6 +324,17 @@ void describe("mcp on serve:system", () => {
       `- [x] Plan\n- Write the notes (#${String(child)})\n`,
     );
 
+    strictEqual(field(made, "parent"), parent);
+    strictEqual(
+      field(
+        await tool("issue", { repo, number: child }),
+        "issue",
+        "parent",
+        "number",
+      ),
+      parent,
+    );
+
     const path = "issues/launch.md";
     await tool("commit_files", {
       repo,

@@ -1214,6 +1214,7 @@ function repoAnswer(s: Sent): Answer {
         number: 12,
         path: null,
         commit: null,
+        parentRefused: null,
       } satisfies Issues.Promoted,
     };
   if (s.path === "/issues/8/promote")
@@ -1223,6 +1224,17 @@ function repoAnswer(s: Sent): Answer {
         number: 13,
         path: "issues/do-it.md",
         commit: "c".repeat(40),
+        parentRefused: null,
+      } satisfies Issues.Promoted,
+    };
+  if (s.path === "/issues/9/promote")
+    return {
+      status: 201,
+      body: {
+        number: 14,
+        path: null,
+        commit: null,
+        parentRefused: "#9 has 100 sub-issues, the most an issue can have",
       } satisfies Issues.Promoted,
     };
   if (s.path.startsWith("/overlaps?"))
@@ -6571,6 +6583,13 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(result, "structuredContent", "page")).toMatch(
       /\/mona\/kiosk\/issues\/12$/,
     );
+    expect(at(result, "structuredContent", "parent")).toBe(7);
+    const full = at((await promoted(9)).result, "structuredContent");
+    expect([
+      at(full, "number"),
+      at(full, "parent"),
+      at(full, "parent_refused"),
+    ]).toEqual([14, null, "#9 has 100 sub-issues, the most an issue can have"]);
     const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,

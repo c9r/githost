@@ -296,6 +296,11 @@ interface IssuePromoted {
   readonly number: number | null;
   readonly path: string | null;
   readonly commit: string | null;
+  /**
+   * Why it isn't the issue's sub-issue, when it couldn't be made one; null when it is. Null for a file
+   * too, whose front matter names its parent.
+   */
+  readonly parentRefused: string | null;
 }
 
 /** PUT/DELETE /issues/:n/lock. */

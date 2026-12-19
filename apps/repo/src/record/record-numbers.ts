@@ -1086,12 +1086,13 @@ async function promote(
         type: "validation",
         message: `${name} is 1 to ${String(max)} characters`,
       });
-  return RecordWrites.promote(
+  const made = await RecordWrites.promote(
     access,
     { ...answer, few: true },
     { path: f.path, base: row.oid, item, title, body: promotion.body ?? "" },
     now,
   );
+  return { ...made, parentRefused: null };
 }
 
 async function editComment(
