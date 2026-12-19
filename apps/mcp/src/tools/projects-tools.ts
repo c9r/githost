@@ -539,6 +539,79 @@ const projectSetItem: Tool = {
   },
 };
 
+// ---- project_add_field ----
+
+const FIELD_TYPES: ReadonlyMap<string, Projects.CustomFieldType> = new Map([
+  ["text", "TEXT"],
+  ["number", "NUMBER"],
+  ["date", "DATE"],
+  ["single_select", "SINGLE_SELECT"],
+]);
+
+const projectAddField: Tool = {
+  name: "project_add_field",
+  title: "Add a Project field",
+  description:
+    'Give a Project a field of its own, which every item can then hold a value for: `type` text, number, date, or single_select with its `options` in order, e.g. {"name": "Target date", "type": "date"}. A roadmap draws its bars from date fields. project_set_item sets a value by the field\'s name.',
+  inputSchema: object(
+    {
+      owner: S.owner,
+      number: S.number,
+      name: { type: "string", description: "The field's name." },
+      type: { type: "string", enum: [...FIELD_TYPES.keys()] },
+      options: {
+        type: "array",
+        items: { type: "string" },
+        maxItems: 50,
+        description: "A single select's options, by name.",
+      },
+    },
+    ["owner", "number", "name", "type"],
+  ),
+  annotations: { title: "Add a Project field", ...WRITE_ONCE },
+  purpose: PROJECTS_PURPOSE,
+  // The directory (1), the Project's write (1).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const name = str(a, "name");
+    if (name === undefined) return badArguments("give the field's name");
+    const dataType = FIELD_TYPES.get(str(a, "type") ?? "");
+    if (dataType === undefined)
+      return badArguments("type is " + [...FIELD_TYPES.keys()].join(", "));
+    const options = a["options"] ?? [];
+    if (
+      !Array.isArray(options) ||
+      !options.every((o): o is string => typeof o === "string")
+    )
+      return badArguments("options is a list of names");
+    if ((dataType === "SINGLE_SELECT") !== options.length > 0)
+      return badArguments(
+        "a single_select takes its options, and no other type does",
+      );
+    const found = await located(ctx, a);
+    if (isResult(found)) return found;
+    const got = await ctx.call("repo", (token) =>
+      ProjectsClient.createField(access(ctx, token), found.id, {
+        name,
+        dataType,
+        options: options.map((o) => ({
+          id: null,
+          name: o,
+          color: "GRAY",
+          description: "",
+        })),
+        iteration: null,
+      }),
+    );
+    return toolResult(
+      false,
+      { field: fieldBrief(got.field), url: projectPage(ctx, got.project) },
+      "Added " + got.field.name + " to " + got.project.title + ".",
+    );
+  },
+};
+
 // ---- project_save_view ----
 
 const LAYOUT_LIST: readonly Projects.ViewLayout[] = [
@@ -742,6 +815,7 @@ const projectSaveView: Tool = {
 };
 
 export {
+  projectAddField,
   projectAddItem,
   projectSaveView,
   projectSetItem,

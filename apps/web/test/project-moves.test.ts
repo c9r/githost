@@ -267,6 +267,23 @@ void test("a view's write is read from its form, and a bad one says why", () => 
   assert.deepEqual(writeFormOf(form([["op", "view-save"]])), {
     op: "view-save",
   });
+  const move = (view: string, after: string) =>
+    writeFormOf(
+      form([
+        ["op", "view-move"],
+        ["view", view],
+        ["after", after],
+      ]),
+    );
+  assert.deepEqual(move("3", "1"), { op: "view-move", view: 3, after: 1 });
+  assert.deepEqual(move("3", "0"), { op: "view-move", view: 3, after: null });
+  for (const [view, after] of [
+    ["0", "1"],
+    ["3", ""],
+    ["3", "3"],
+    ["x", "1"],
+  ])
+    assert.ok("bad" in move(view ?? "", after ?? ""), `${view} ${after}`);
   assert.deepEqual(writeFormOf(form([["op", "view-delete"]])), {
     op: "view-delete",
   });
@@ -334,6 +351,29 @@ void test("a view's outcome rides the address back", () => {
     outcomeOf(new URLSearchParams({ done: outcomeParam(o) })),
     o,
   );
+});
+
+void test("a roadmap's date fields are made together: a start and a target, or the one that's named", () => {
+  const names = (...given: string[]) =>
+    writeFormOf(
+      form([
+        ["op", "field"],
+        ...given.map((n): [string, string] => ["name", n]),
+      ]),
+    );
+  assert.deepEqual(names("Start date", " Target date "), {
+    op: "field",
+    names: ["Start date", "Target date"],
+  });
+  assert.deepEqual(names("", "Target date"), {
+    op: "field",
+    names: ["Target date"],
+  });
+  assert.deepEqual(names("", " "), { bad: "a field needs a name" });
+  assert.deepEqual(names("Due", "due"), {
+    bad: "the two fields need different names",
+  });
+  assert.ok("bad" in names("One", "Two", "Three"));
 });
 
 void test("Add item names an issue or pull request by owner/repo#n or its address, else it's a draft", () => {

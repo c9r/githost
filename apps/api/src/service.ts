@@ -63,6 +63,7 @@ import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as GoalOps from "./rest/goal-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
+import * as RepoAgentsOps from "./rest/repo-agents-ops.ts";
 import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TimelineOps from "./rest/timeline-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
@@ -1260,6 +1261,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => WatchesOps.overlaps(call, b, c));
     // What agents said about the issues here (rest/statuses-ops.ts). An agent's login is one segment
     // (%2F) or two.
+    if (tail.length === 2 && tail[0] === "agents" && tail[1] === "now")
+      return await get(() => RepoAgentsOps.getAgentsNow(call, b, c));
     if (tail[0] === "agent-statuses") {
       if (tail.length === 1)
         return await get(() => StatusesOps.getRepoStatuses(call, b, c));
