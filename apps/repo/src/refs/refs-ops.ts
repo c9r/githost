@@ -6,6 +6,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -23,6 +24,7 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as WikiIndexNote from "../wiki/wiki-index-note.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
@@ -234,8 +236,11 @@ function applyRefs(
     head !== undefined &&
     !head.startsWith(QUEUE_REFS) &&
     results.some((r) => r.ok && r.name === head)
-  )
+  ) {
     SearchOps.noteTip(access.context.sql, now);
+    if (access.context.entity.wikiOf !== null)
+      WikiIndexNote.noteTip(access.context.sql, now);
+  }
   // The default branch or a v* tag moved: the mirror follows it (MirrorOps.noteRefs, a push a little later).
   MirrorOps.noteRefs(
     access.context.sql,
@@ -244,6 +249,9 @@ function applyRefs(
     now,
   );
   const defaultRef = HEADS + access.context.entity.defaultBranch;
+  // Whether the default branch passes is its newest checked commit's answer (Home).
+  if (results.some((r) => r.ok && r.name === defaultRef))
+    DefaultChecksOps.tipMoved(access.context, now);
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
   const by = pusherOf(access, write);

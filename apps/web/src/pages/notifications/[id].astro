@@ -34,6 +34,16 @@ const here = Astro.url.pathname;
 const got = await load(Astro, () => Inbox.thread(s, id));
 if (got instanceof Response) return got;
 if (got.subject.type !== "Message") {
+  // Nothing to open in a repository they can't read: back to the list, which says so. One that
+  // couldn't be checked stays unread, to open in a moment.
+  if (got.repository_hidden !== undefined) {
+    const unchecked = got.repository_hidden === "unchecked";
+    if (got.unread && !unchecked) await Inbox.markRead(s, id);
+    const failed = unchecked
+      ? `Couldn't check whether you can read the repository “${got.subject.title}” is in. Try again in a moment.`
+      : `“${got.subject.title}” is in a repository you can't read now, so there's nothing to open.`;
+    return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ failed })}`, 303);
+  }
   // Not a message: opening it reads it, and it opens where its one act is (Inbox.actOf).
   if (got.unread) await Inbox.markRead(s, id);
   return Astro.redirect(Inbox.actOf(got), 303);

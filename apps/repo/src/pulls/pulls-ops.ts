@@ -34,7 +34,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -947,7 +947,7 @@ function recordMerged(
   if (row.mergedAt !== null)
     conflict("pull request " + String(number) + " is already merged");
   PullsSql.update(access.context.sql, { number, merged });
-  OverlapOps.pullMerged(access, row, merged);
+  OverlapsOps.pullMerged(access.context, number, row.baseRef, merged);
   IssuesSql.update(access.context.sql, {
     number,
     mergedAt: merged.at,
@@ -2869,10 +2869,22 @@ function readPullPage(
   const page = readIssuePage(access, acting, number, params);
   const own =
     acting === null ? undefined : pendingReview(access, acting, number);
+  const threads = newestThreads(access, number);
   return {
     pull,
     viewer: {
       ...page.viewer,
+      reacted: [
+        ...(page.viewer.reacted ?? []),
+        ...(acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              access.context.sql,
+              "review-comment",
+              threads.items.flatMap((t) => t.comments.map((c) => c.commentId)),
+              acting.actor.accountId,
+            )),
+      ],
       pull: pullAllowances(
         access.context.sql,
         acting,
@@ -2889,7 +2901,7 @@ function readPullPage(
       number,
       Pulls.PAGE_VERDICTS,
     ),
-    threads: newestThreads(access, number),
+    threads,
     unresolved: PullsSql.countUnresolvedThreads(access.context.sql, number),
     pending: own ?? null,
     labels: page.labels,

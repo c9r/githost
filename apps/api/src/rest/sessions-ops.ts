@@ -754,11 +754,18 @@ async function suspendedRoute(
 
 /**
  * Choose the model and effort the agent's next session starts on, `{model?, effort?}`, null choosing
- * none. Nothing is started, and a live session goes on with what it has. auth decides who may.
+ * none; or read what's chosen. Nothing is started, and a live session goes on with what it has. auth
+ * decides who may.
  *
+ * @route GET /api/v3/users/:agent/model
  * @route PUT /api/v3/users/:agent/model
  */
 async function modelRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method === "GET") {
+    const r = await resolve(call, login, false);
+    const chosen = await SessionClient.getSessionModel(access(call, r), ref(r));
+    return json({ model: chosen.model, effort: chosen.effort });
+  }
   if (call.request.method !== "PUT") throw notAllowed();
   const b = await bodyOf(call.request);
   const r = await resolve(call, login, true);

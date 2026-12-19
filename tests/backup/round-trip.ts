@@ -31,6 +31,7 @@ import {
   verifyExport,
 } from "../../scripts/backup.ts";
 import type { Manifest, SeedPrincipal } from "./seed.ts";
+import { makeProject, projectFacts } from "./project.ts";
 import { compare, snapshot } from "./snapshot.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { signInByLink } from "../signin/claim.ts";
@@ -737,11 +738,32 @@ export async function exportRestoreCheck({
 
   await makeWikis(base, c, halC, hal.token);
 
-  // The instance backup: every repository, one bounded request at a time, each export whole.
+  // A Project of uporg's, private, with issues of three repositories and a draft (project.ts). One is
+  // hal/wiki-public's, which is published after the restore: that's refused once anyone has acted in a
+  // repository, so bringing its item back must record nothing there (restore-sql.ts publishable).
+  const crash = manifest.issues?.upa?.crash;
+  const port = manifest.issues?.svc?.port;
+  if (crash === undefined || port === undefined)
+    throw new Error("the manifest lacks the issues a Project is made of");
+  const shown = await halC.json<{ number: number }>(
+    "POST",
+    "/api/v3/repos/hal/wiki-public/issues",
+    { body: { title: "On a board", body: "In a public repository." } },
+  );
+  const project = await makeProject(halC, [
+    { owner: "acceptance", repo: "upa", number: crash },
+    { owner: "uporg", repo: "svc", number: port },
+    { owner: "hal", repo: "wiki-public", number: shown.number },
+  ]);
+  const projectWas = await projectFacts(halC, project);
+
+  // The instance backup: every repository and Project, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
   for (const f of b.failed)
-    problems.push(`backup: ${f.repo} failed: ${f.error}`);
+    problems.push(`backup: ${f.repo ?? f.project} failed: ${f.error}`);
+  if (b.projects?.includes(project) !== true)
+    problems.push(`backup: Project ${project} not backed up`);
   for (const name of ["acceptance/upa", "uporg/svc", "acceptance/upa-copy"]) {
     if (!b.done.includes(name))
       problems.push(
@@ -962,10 +984,25 @@ export async function exportRestoreCheck({
     problems.push(
       ...restoredKeys("restored on another instance", want, thereUpa),
     );
+    if (!r.projects.includes(project))
+      problems.push(`restore-all: Project ${project} not restored`);
+
     // An org repository's team grant came back by slug (regrant).
     // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
     const halThere = principals.hal;
     if (halThere === undefined) throw new Error("no restored principal hal");
+    // The Project, read by its owner, is as it was: fields, views, items, values and draft.
+    if (r.projects.includes(project)) {
+      const is = await projectFacts(
+        client(other.base, halThere.token),
+        project,
+      );
+      for (const [k, was] of Object.entries(projectWas))
+        if (JSON.stringify(was) !== JSON.stringify(is[k]))
+          problems.push(
+            `Project ${project}: ${k} differs:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is[k])}`,
+          );
+    }
     const adaThere = principals.ada;
     if (adaThere === undefined) throw new Error("no restored principal ada");
     for (const p of await wikisBack(

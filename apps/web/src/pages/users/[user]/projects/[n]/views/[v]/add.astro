@@ -1,0 +1,11 @@
+---
+// GitHub's "Add item from repository" for a view of a Project (target URL `/users/<user>/projects/<n>/views/<v>/add`):
+// a repository's issues and pull requests to check and add, posted to the view (lib/projects/add-from-repo.ts).
+import AddFromRepo from "../../../../../../../components/projects/AddFromRepo.astro";
+import { addFromRepo } from "../../../../../../../lib/projects/add-from-repo";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+const page = await addFromRepo(Astro.locals.services, route, Astro.params.v ?? "", Astro.url);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<AddFromRepo page={page} />

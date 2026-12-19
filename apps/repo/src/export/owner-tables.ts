@@ -163,18 +163,19 @@ const TENANT_TABLES: OwnerTables = {
     ci_notices: "which warnings about its CI limit were sent",
     places: "what is running now",
     place_waits: "what is waiting to run now",
-    agent_spend:
-      "what each agent spent here, told by its account: the source's, and shown only to whoever may read that agent's budget",
-    agent_spend_total: "derived, with agent_spend",
+    agent_spend_total:
+      "the team's money left and what it spent over the last nine days: derived from its agents' listing rows, and started afresh on the target as they spend",
   },
 };
 
-/** The Project's (projects-domain.ts): one object for each Project. */
+/**
+ * The Project's (projects-domain.ts): one object for each Project. Its own export holds them
+ * (projects/projects-export.ts, whose EXPORTED names the same tables with their id columns).
+ */
 const PROJECT_TABLES: OwnerTables = {
-  carried: {},
-  missing: {
+  carried: {
     project:
-      "the Project: its title, description, README, who sees it, and its base role",
+      "the Project: its title, description, README and base role. It comes back private",
     fields: "its fields",
     field_options: "the options of its single-select fields",
     field_iterations: "the iterations of its iteration fields",
@@ -187,16 +188,19 @@ const PROJECT_TABLES: OwnerTables = {
     workflows: "its workflows: which are on, and what each sets",
     charts: "its insights charts: what each counts, by what, and its filter",
     auto_adds:
-      "its auto-adds: which repositories' new issues and pulls it takes, by what filter, and who set each up",
+      "its auto-adds: which repositories' new issues and pulls it takes, by what filter, and who set each up. One for a repository that didn't come back is left out",
     auto_archive: "its auto-archive: whether it's on, and its filter",
     auto_archive_kept:
       "the items somebody restored that auto-archive leaves alone until its filter stops matching them",
-    ...AUDIT.missing,
   },
+  missing: AUDIT.missing,
   leftOut: {
     ...INTERNAL,
     ...AUDIT.leftOut,
     audit_send: "how the sending of audit entries to other Tenants is going",
+    exports: "the export's own: the one open",
+    export_pins: "the export's own, for a repository's packs",
+    export_people: "the export's own: who its rows name",
   },
 };
 

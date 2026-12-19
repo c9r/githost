@@ -5,7 +5,9 @@
  */
 import Layout from "../../layouts/Layout.astro";
 import PageHeader from "../../components/PageHeader.astro";
+import DocsNav from "../../components/docs/DocsNav.astro";
 import DocsSearch from "../../components/docs/DocsSearch.astro";
+import Icon from "../../components/Icon.astro";
 import index from "virtual:docs-search";
 import { search } from "../../lib/docs/search";
 import { SECTIONS, docsHref } from "../../lib/docs/sections";
@@ -16,32 +18,47 @@ export const prerender = false;
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 200).trim();
 const result = q === "" ? undefined : search(index, q, 30);
 Astro.response.headers.set("cache-control", "public, max-age=300");
+// The docs' own nav, from the index: the content collection isn't there at run time.
+const home = index.pages.find((p) => p.href === "/docs")?.title ?? "Docs";
+const groups = SECTIONS.map((section) => ({
+  section,
+  pages: index.pages.filter((p) => p.section === section.label).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title)),
+})).filter((g) => g.pages.length > 0);
 // The sections that have pages, for the empty state.
 const start = SECTIONS.filter((s) => index.pages.some((p) => p.href === docsHref(s.key)));
 ---
 <Layout readerHeader="Docs" title={q === "" ? "Search the docs" : `${q} · Search the docs`} crumbs={[{ label: "Docs", href: "/docs" }, { label: "Search" }]}>
-  <div class="docs-searchpage" data-docs-search-page>
-    <PageHeader title="Search the docs" description={result !== undefined ? (result.total === 0 ? `Nothing in the docs matches “${q}”.` : `${result.total} ${result.total === 1 ? "section" : "sections"} ${result.partial ? "match some of" : "match"} “${q}”.`) : "Every page of githost's documentation."} />
-    <DocsSearch q={q} id="docs-q-page" />
-    {result !== undefined && result.hits.length > 0 && (
-      <ol class="docs-hits">
-        {result.hits.map((h) => (
-          <li>
-            <a href={h.href}>
-              <span class="docs-hit-title">{h.heading === "" ? h.page : h.heading}</span>
-              <span class="docs-hit-where">{[h.section, h.page].filter((s) => s !== "").join(" › ")}</span>
-            </a>
-            <p class="docs-hit-snippet">{h.snippet.map(([t, m]) => (m ? <mark>{t}</mark> : t))}</p>
-          </li>
-        ))}
-      </ol>
-    )}
-    {result !== undefined && result.total > result.hits.length && <p class="docs-hits-more">Showing the best {result.hits.length}. Add a word to narrow it down.</p>}
-    {(result === undefined || result.hits.length === 0) && (
-      <p class="docs-hits-start">
-        Try “push refused”, “token” or “merge queue”, or start from <a href="/docs">the docs home</a>
-        {start.length > 0 && <>{" "}or {start.map((s, i) => <>{i > 0 && (i === start.length - 1 ? " or " : ", ")}<a href={docsHref(s.key)}>{s.label}</a></>)}</>}.
-      </p>
-    )}
+  <div class="docs">
+    <aside class="docs-side">
+      <DocsNav groups={groups} home={home} current="/docs/search" id="side" />
+    </aside>
+    <details class="docs-contents">
+      <summary><Icon name="book" />Contents</summary>
+      <DocsNav groups={groups} home={home} current="/docs/search" id="phone" />
+    </details>
+    <div class="docs-searchpage" data-docs-search-page>
+      <PageHeader title="Search the docs" description={result !== undefined ? (result.total === 0 ? `Nothing in the docs matches “${q}”.` : `${result.total} ${result.total === 1 ? "section" : "sections"} ${result.partial ? "match some of" : "match"} “${q}”.`) : "Every page of githost's documentation."} />
+      <DocsSearch q={q} id="docs-q-page" />
+      {result !== undefined && result.hits.length > 0 && (
+        <ol class="docs-hits">
+          {result.hits.map((h) => (
+            <li>
+              <a href={h.href}>
+                <span class="docs-hit-title">{h.heading === "" ? h.page : h.heading}</span>
+                <span class="docs-hit-where">{[h.section, h.page].filter((s) => s !== "").join(" › ")}</span>
+              </a>
+              <p class="docs-hit-snippet">{h.snippet.map(([t, m]) => (m ? <mark>{t}</mark> : t))}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+      {result !== undefined && result.total > result.hits.length && <p class="docs-hits-more">Showing the best {result.hits.length}. Add a word to narrow it down.</p>}
+      {(result === undefined || result.hits.length === 0) && (
+        <p class="docs-hits-start">
+          Try “push refused”, “token” or “merge queue”, or start from <a href="/docs">the docs home</a>
+          {start.length > 0 && <>{" "}or {start.map((s, i) => <>{i > 0 && (i === start.length - 1 ? " or " : ", ")}<a href={docsHref(s.key)}>{s.label}</a></>)}</>}.
+        </p>
+      )}
+    </div>
   </div>
 </Layout>
