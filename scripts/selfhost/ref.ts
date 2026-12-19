@@ -123,41 +123,94 @@ export function floorProblem(
 }
 
 /**
- * A migration that drops or renames a table or column, rebuilds one (a rebuild drops the old), or
- * deletes rows: code from before it may read what's gone. The deploy guide's definition, as a pattern
- * over the SQL, case-insensitive (`git grep -i -E`).
+ * Whether a migration only adds: new tables, views, indexes and columns, rows for a table it makes itself,
+ * and triggers that refuse nothing. Code from before it runs on as it did. Anything else (a drop, a rename, a
+ * rewritten or deleted row, a row in a table that was there) may leave that code reading what it
+ * doesn't expect, and counts as one it can't go back past until someone has judged it
+ * (config/rollback-floor.ts, `readable`): a guess that's wrong this way stops a rollback, and never
+ * allows one that does harm. A statement this doesn't know counts too.
  */
-export const DESTRUCTIVE_SQL =
-  "drop[[:space:]]+(table|column)|rename[[:space:]]+(to|column)|delete[[:space:]]+from";
+export function onlyAdds(sql: string): boolean {
+  // Comments and strings in one pass, in order: an apostrophe in a comment opens no string, and two
+  // dashes in a string no comment.
+  const bare = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, (t) =>
+    t.startsWith("'") ? "''" : " ",
+  );
+  const triggers =
+    /\bCREATE\s+TRIGGER\b[\s\S]*?\bBEGIN\b[\s\S]*?;\s*END\s*(?:;|$)/gi;
+  if ((bare.match(triggers) ?? []).some((t) => /\bRAISE\s*\(/i.test(t)))
+    return false;
+  const statements = bare
+    .replace(triggers, "")
+    .split(";")
+    .map((t) => t.trim())
+    .filter((t) => t !== "");
+  const made = new Set(
+    statements.flatMap((t) => {
+      const m =
+        /^CREATE\s+(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)/i.exec(
+          t,
+        );
+      return m?.[1] === undefined ? [] : [m[1].toLowerCase()];
+    }),
+  );
+  return statements.every((t) => {
+    if (
+      /^CREATE\s+(?:(?:VIRTUAL\s+)?TABLE|VIEW|INDEX)\b/i.test(t) ||
+      /^DROP\s+INDEX\b/i.test(t) ||
+      /^ALTER\s+TABLE\s+\S+\s+ADD\b/i.test(t)
+    )
+      return true;
+    const unique = /^CREATE\s+UNIQUE\s+INDEX\b[\s\S]*?\bON\s+"?(\w+)/i.exec(
+      t,
+    )?.[1];
+    if (unique !== undefined) return made.has(unique.toLowerCase());
+    const into = /^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+"?(\w+)/i.exec(t)?.[1];
+    return into !== undefined && made.has(into.toLowerCase());
+  });
+}
 
-/** The Workers' migrations, where the destructive ones are looked for. */
-const MIGRATIONS = "apps/*/migrations/*.sql";
+/** The migrations in `sha`'s tree, by path: the Workers' own, and those of the packages they share. */
+function migrationsIn(git: Git, sha: string): string[] {
+  return [...pathsIn(git, sha)].filter((p) =>
+    /^(?:apps|packages)\/[^/]+\/migrations\/.+\.sql$/.test(p),
+  );
+}
 
-/** The destructive migrations in `sha`'s tree, by path. */
-export function destructiveMigrations(git: Git, sha: string): string[] {
-  const r = git([
-    "grep",
-    "-l",
-    "-i",
-    "-E",
-    DESTRUCTIVE_SQL,
-    sha,
-    "--",
-    MIGRATIONS,
-  ]);
-  if (r.code === 1) return [];
-  if (r.code !== 0)
-    throw new Error(`git grep at ${sha.slice(0, 12)} failed: ${r.err}`);
-  return r.out
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => l.slice(l.indexOf(":") + 1))
+/**
+ * The migrations `sha` has, `without` doesn't, and code without them can't be trusted to run after:
+ * each that does more than add and isn't in `readable`. By path, since a fix cherry-picked onto what's
+ * live carries its migration under the same one.
+ */
+export function oneWayMigrations(
+  git: Git,
+  sha: string,
+  without: string,
+  readable: readonly { path: string; why: string }[] = [],
+): string[] {
+  const have = pathsIn(git, without);
+  return migrationsIn(git, sha)
+    .filter((p) => !have.has(p) && !readable.some((r) => r.path === p))
+    .filter((p) => {
+      const r = git(["show", `${sha}:${p}`]);
+      if (r.code !== 0)
+        throw new Error(`git show ${sha.slice(0, 12)}:${p} failed: ${r.err}`);
+      return !onlyAdds(r.out);
+    })
     .sort();
 }
 
 /** Every path in `sha`'s tree under apps/. */
 function pathsIn(git: Git, sha: string): Set<string> {
-  const r = git(["ls-tree", "-r", "--name-only", sha, "--", "apps"]);
+  const r = git([
+    "ls-tree",
+    "-r",
+    "--name-only",
+    sha,
+    "--",
+    "apps",
+    "packages",
+  ]);
   if (r.code !== 0)
     throw new Error(`git ls-tree at ${sha.slice(0, 12)} failed: ${r.err}`);
   return new Set(r.out.split("\n"));
@@ -209,16 +262,50 @@ export function liveFloorProblems(
       continue;
     }
     if (contains(git, commit, sha) === true) continue;
-    const have = pathsIn(git, sha);
-    const missing = destructiveMigrations(git, commit).filter(
-      (p) => !have.has(p) && !readable.some((r) => r.path === p),
-    );
+    const missing = oneWayMigrations(git, commit, sha, readable);
     if (missing.length > 0)
       problems.push(
         `${workers.join(", ")} ${workers.length === 1 ? "runs" : "run"} ${tag}, which has applied ${missing.join(", ")}; ${sha.slice(0, 12)} has none of ${missing.length === 1 ? "it" : "them"}, and would read tables ${missing.length === 1 ? "it" : "they"} changed.`,
       );
   }
   return problems;
+}
+
+/**
+ * The Workers a rollback has to leave on `sha`, each with the migrations that keep it there
+ * (oneWayMigrations): its objects run them as they wake, nothing undoes one, and the code it served before
+ * would run on what they changed. `folders` are the Workers' own (`apps/repo`). A package's migration keeps
+ * every Worker: they share the directory's database, and any may hold the tables a package makes. `unknown` are Workers whose live
+ * commit can't be read: what going back would meet isn't known, so they stay too.
+ */
+export function cantGoBack(
+  git: Git,
+  sha: string,
+  live: readonly LiveTag[],
+  folders: ReadonlyMap<string, string>,
+  readable: readonly { path: string; why: string }[] = [],
+): Map<string, readonly string[]> {
+  const stays = new Map<string, readonly string[]>();
+  const since = new Map<string, readonly string[]>();
+  for (const { worker, tag } of live) {
+    const folder = folders.get(worker);
+    if (folder === undefined) continue;
+    const commit =
+      tag === null ? undefined : commitOf(git, tag.replace(/-dirty$/, ""));
+    if (commit === undefined) {
+      stays.set(worker, []);
+      continue;
+    }
+    const all =
+      since.get(commit) ?? oneWayMigrations(git, sha, commit, readable);
+    since.set(commit, all);
+    const own = all.filter(
+      (p) => p.startsWith(`${folder}/`) || p.startsWith("packages/"),
+    );
+    if (own.length > 0)
+      stays.set(worker, [...new Set([...(stays.get(worker) ?? []), ...own])]);
+  }
+  return stays;
 }
 
 /**

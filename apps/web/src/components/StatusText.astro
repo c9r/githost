@@ -14,13 +14,15 @@ interface Props {
   home?: string | null | undefined;
   /** What the page's references point to (lib/status-links.ts): one with nothing to see stays words. */
   links?: RefsNow | undefined;
+  /** Where an agent it names leads; its page, unless said. */
+  agentHref?: ((login: string) => string) | undefined;
   /** Only the words from this character, and only up to that one: one status drawn in two parts. */
   from?: number;
   to?: number;
   /** The repository the page belongs to, `owner/name`: its own references are `#12` alone. */
   within?: string | undefined;
 }
-const { text, home = null, links, from = 0, to = text.length, within } = Astro.props;
-const parts = partsBetween(statusParts(text, home, links), from, to);
+const { text, home = null, links, agentHref, from = 0, to = text.length, within } = Astro.props;
+const parts = partsBetween(statusParts(text, home, links, agentHref), from, to);
 ---
 {parts.map((p) => (p.href === undefined ? p.text : <a href={p.href}>{shortRef(p.text, within)}</a>))}

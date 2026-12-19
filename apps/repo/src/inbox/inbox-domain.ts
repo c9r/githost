@@ -89,6 +89,7 @@ import * as InboxTimelineSql from "./timeline/timeline-sql.ts";
 import * as InboxMentionsSql from "./mentions/mentions-sql.ts";
 import * as HeldOps from "./held/held-ops.ts";
 import * as WakeSql from "./wake/wake-sql.ts";
+import * as SubscriptionsSql from "./subscriptions/subscriptions-sql.ts";
 import * as WatchesSql from "./watches/watches-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
 import { isNamed, noteUnnamed } from "@githost/lib/object-name";
@@ -102,6 +103,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...AsksSql.migrations,
   ...WakeSql.migrations,
   ...WatchesSql.migrations,
+  ...SubscriptionsSql.migrations,
   ...DecisionsSql.migrations,
   ...InvolvedSql.migrations,
   ...MutesSql.migrations,
@@ -634,6 +636,10 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "watches":
         return this.watches(context, key, url, scope);
+      case "subscriptions":
+        return key === "GET /subscriptions"
+          ? this.subscriptions(context, url, scope)
+          : notFound();
       case "involved":
         return this.involved(context, key, url);
       case "mutes":
@@ -1024,6 +1030,41 @@ class InboxDomain extends DurableObject<Env> {
     server.send(JSON.stringify(hello));
     SlotsOps.offer(context, now);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async subscriptions(
+    context: Ctx.Context,
+    url: URL,
+    scope: Inbox.Scope | null,
+  ): Promise<Response> {
+    const limit = limitParam(url, PAGE);
+    const raw = url.searchParams.get("cursor") ?? "";
+    const after = raw === "" ? 0 : Number(raw);
+    if (!Number.isSafeInteger(after) || after < 0)
+      contract("cursor is not one this list gave");
+    const page = SubscriptionsSql.list(
+      context.sql,
+      after,
+      limit,
+      skipParam(url),
+    );
+    // As GET /watches: a narrowed token lists only its repositories, and everyone only those they
+    // read, so a page may come out short.
+    const readable = await readableAmong(
+      context,
+      page.map((s) => (reaches(scope, s.repoId) ? s.repoId : null)),
+    );
+    const taken = page.slice(0, readable.taken);
+    const last = taken.at(-1);
+    const answer: Inbox.SubscriptionsAnswer = {
+      subscriptions: taken.filter((s) => readable.repos.has(s.repoId)),
+      next:
+        (page.length === limit || taken.length < page.length) &&
+        last !== undefined
+          ? String(last.repoId)
+          : null,
+    };
+    return json(answer);
   }
 
   async watches(

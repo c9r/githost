@@ -197,7 +197,7 @@ export async function issueAction(
       const c = await w.comment(body);
       // Posted by the merge box's "Ask … to rebase": back to where it was pressed.
       return {
-        done: "Comment posted.",
+        done: COMMENT_POSTED,
         anchor:
           formText(form, "at") === "merge" ? "merge" : `issuecomment-${c.id}`,
       };
@@ -668,6 +668,9 @@ export function failure(e: unknown): string {
 }
 
 /** The actions whose forms are in the merge box. */
+/** A comment's outcome. Where it was the merge box's "Ask … to rebase", the box's "You asked …" says it instead. */
+export const COMMENT_POSTED = "Comment posted.";
+
 export const MERGE_BOX: ReadonlySet<string> = new Set([
   "merge",
   "enqueue",

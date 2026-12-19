@@ -138,10 +138,13 @@ const refs = [
   { name: "refs/tags/v0.1", oid: oid(0x9f), peeled: null },
 ];
 
-/** Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. */
+/**
+ * Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. The
+ * first has a commit of its own, so there's something in it to propose; the rest are where main is.
+ */
 const topics = Array.from({ length: 100 }, (_, i) => ({
   name: `refs/heads/topic/${String(i).padStart(3, "0")}`,
-  oid: oid(0xa0),
+  oid: oid(i === 0 ? 0xa4 : 0xa0),
   peeled: null,
 }));
 
@@ -337,7 +340,15 @@ function code(action: string, p: Record<string, unknown>): Response {
           deletions: 0,
           binary: false,
         };
-        const alone = text(p.path) === big.path;
+        // One whose lines arrive but are more than a page opens with: folded, its lines left out.
+        const long = {
+          ...big,
+          path: "data/long.txt",
+          additions: 300,
+          patch: `@@ -0,0 +1,300 @@\n${Array.from({ length: 300 }, (_, i) => `+long row ${String(i + 1)}\n`).join("")}`,
+          omitted: null,
+        };
+        const alone = text(p.path) === big.path || text(p.path) === long.path;
         return answered({
           base: oid(0xa0),
           head: oid(0xa1),
@@ -353,8 +364,16 @@ function code(action: string, p: Record<string, unknown>): Response {
           perPage: 250,
           commits: commits.slice(0, 2).reverse(),
           files: alone
-            ? [{ ...big, patch: "@@ -0,0 +1,1 @@\n+id,name\n", omitted: null }]
-            : [...pullDiff, { ...big, patch: null, omitted: "budget" }],
+            ? text(p.path) === long.path
+              ? [long]
+              : [
+                  {
+                    ...big,
+                    patch: "@@ -0,0 +1,1 @@\n+id,name\n",
+                    omitted: null,
+                  },
+                ]
+            : [...pullDiff, long, { ...big, patch: null, omitted: "budget" }],
           filesTruncated: !alone,
           totalFiles: alone ? 1 : 3000,
           totalFilesCapped: !alone,
@@ -1446,6 +1465,40 @@ export default {
 // ada (101) and her agent builder-1.
 const ADA = 101;
 const BUILDER = 2 ** 40 + 1;
+
+/** An agent builder-1 made, as its home lists it: `said` its newest status, an hour or more ago. */
+const started = (
+  accountId: number,
+  login: string,
+  saidAt: number,
+  more: Partial<Listing.Listed>,
+): Listing.Listed => ({
+  accountId,
+  login,
+  name: login,
+  createdAt: saidAt,
+  path: "",
+  depth: 1,
+  creatorId: BUILDER,
+  headId: 101,
+  created: 0,
+  revokedAt: null,
+  retiredAt: null,
+  run: { state: "none", since: null, session: null },
+  goal: null,
+  stop: null,
+  incident: null,
+  spend: null,
+  choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  status: null,
+  changedAt: 0,
+  saidAt,
+  readyForYou: false,
+  statusWithheld: false,
+  goalWithheld: false,
+  creatorLeft: false,
+  ...more,
+});
 const label = (labelId: number, name: string, color: string) => ({
   repoId: 7,
   labelId,
@@ -2244,7 +2297,7 @@ function atlasLog() {
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
-    update(s + 6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
+    update(s + 6, "refs/heads/topic/000", zero, oid(0xa4), ADA, "push", t - H),
     update(
       s + 5,
       "refs/reviews/3",
@@ -2991,7 +3044,7 @@ export class RepoDomain {
         {
           type: "conflict",
           message:
-            "other pushes to main kept landing first, so nothing was committed; try again",
+            "other pushes to main kept arriving first, so nothing was committed; try again",
         },
         409,
       );
@@ -3068,7 +3121,13 @@ export class RepoDomain {
         kind: string,
         title: string,
         body: string,
-        added: ReturnType<typeof by>,
+        added: Omit<ReturnType<typeof by>, "author"> & {
+          author: {
+            accountId: number;
+            name: string;
+            claimed?: { accountId: number | null; name: string };
+          };
+        },
         blob: string,
       ) => ({
         path,
@@ -3104,7 +3163,25 @@ export class RepoDomain {
           "issue",
           roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
-          by(ADA, "Ada", now - 4 * H),
+          roadmap
+            ? {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada pushed it; its commit names someone else.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Lin Q." },
+                },
+              }
+            : {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada's own login, which its page doesn't say again as a claim.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Ada" },
+                },
+              },
           oid(0xc1),
         ),
         decision: null,
@@ -3117,9 +3194,22 @@ export class RepoDomain {
             by(BUILDER, "Builder One", now - 2 * H),
             oid(0xc2),
           ),
+          // A CI job pushed this one.
+          ...(roadmap
+            ? [
+                file(
+                  "issues/roadmap/1.md",
+                  "comment",
+                  "",
+                  "The nightly build passed.",
+                  by(-1, "github-actions[bot]", now - H),
+                  oid(0xc3),
+                ),
+              ]
+            : []),
         ],
         commentsMore: false,
-        commentsTotal: 1,
+        commentsTotal: roadmap ? 2 : 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -3694,6 +3784,10 @@ export class RepoDomain {
                 path,
                 branch: null,
                 author: null,
+                // One's commit names someone other than Ada, who pushed it.
+                ...(card.text.includes("title: Backslash escapes")
+                  ? { claimed: "Lin Q." }
+                  : {}),
                 assignees: [],
                 column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
                 truncated: false,
@@ -4729,7 +4823,11 @@ const TENANTS: Record<
   },
   t101: (method, url) => {
     // Her agents as they started one another (/agents/tree), or those below one.
-    if (method === "GET" && url.pathname === "/agents/listing")
+    if (
+      method === "GET" &&
+      url.pathname === "/agents/listing" &&
+      url.searchParams.get("creator") === null
+    )
       return json({
         // Or by when each last spoke (/agents), with what stopped one of them.
         agents:
@@ -4744,16 +4842,26 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/agents/incidents")
       return json({
         incidents: [
+          // What would put a stop right, not the agent that stopped: ada funds ledger-bot, and
+          // builder-1 funds another of hers, so her agents out of budget come as two.
           {
             cause: "budget",
-            about: `account:${String(LEDGER)}`,
+            about: `account:${String(ADA)}`,
             since: now - 2 * H,
             until: null,
             agents: 1,
-            login: "ada/ledger-bot",
+            login: "ada",
+          },
+          {
+            cause: "budget",
+            about: `account:${String(BUILDER)}`,
+            since: now - 3 * H,
+            until: null,
+            agents: 1,
+            login: "ada/builder-1",
           },
         ],
-        total: { incidents: 1, agents: 1 },
+        total: { incidents: 2, agents: 2 },
         filling: false,
       } satisfies Listing.Incidents);
     // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
@@ -4809,6 +4917,45 @@ const TENANTS: Record<
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
       });
+    // The agents builder-1 made, whoever spoke last first: ledger-bot, at work, on atlas#3; helper,
+    // which ada stopped, its last words withheld.
+    if (
+      method === "GET" &&
+      url.pathname === "/agents/listing" &&
+      url.searchParams.get("sort") === "status" &&
+      url.searchParams.get("creator") !== null
+    ) {
+      const mine = url.searchParams.get("creator") === String(BUILDER);
+      const at = Date.now() - 3_600_000;
+      const page: Listing.Page = {
+        agents: !mine
+          ? []
+          : [
+              started(BUILDER + 4, "ledger-bot", at, {
+                run: { state: "running", since: at, session: "s9" },
+                spend: {
+                  spent: 4_500_000,
+                  budget: 20_000_000,
+                  allotted: 0,
+                  exhaustedAt: null,
+                },
+                status: {
+                  id: 90,
+                  text: "Adding up the month for #3",
+                  issue: { repo: "acceptance/atlas", repoId: 7, number: 3 },
+                  at,
+                },
+              }),
+              started(BUILDER + 3, "helper", at - 3_600_000, {
+                stop: { at, by: "ada", why: "" },
+                statusWithheld: true,
+              }),
+            ],
+        next: null,
+        total: mine ? 2 : 0,
+      };
+      return json(page);
+    }
     // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
     // atlas#3; back at work after waiting on its limit; an

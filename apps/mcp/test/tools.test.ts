@@ -39,6 +39,7 @@ import {
   AGENT,
   claimAt,
   DIRECTORY,
+  NO_CONTENT,
   fakeWorld,
   PERSON,
   type Answer,
@@ -114,6 +115,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     project: { repo: "mona/kiosk", path: "web" },
     projects: { owner: "mona" },
     project_view: { owner: "mona", number: 1, view: 1 },
+    project_archived: { owner: "mona", number: 1, query: "plan" },
     project_add_item: {
       owner: "mona",
       number: 1,
@@ -159,6 +161,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     end_session: { session: "0123456789abcdef0123", how: "away" },
     append_transcript: { session: "0123456789abcdef0123", offset: 0, text: "" },
     status_since: {},
+    turn_end: {},
+    turn_rest: { version: 1, as: "idle" },
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
     unwatch: { repo: "mona/kiosk", id: "agents" },
@@ -488,6 +492,7 @@ const WHO: Account.WhoAmI = {
     effort: null,
     modelFrom: null,
     effortFrom: null,
+    ran: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -549,6 +554,7 @@ const SCOUT_SESSION: Session.View = {
   effort: null,
   modelFrom: null,
   effortFrom: null,
+  ran: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -644,6 +650,19 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 };
 
 function accountAnswer(s: Sent): Answer {
+  if (s.path === "/goal/turn")
+    return {
+      status: 200,
+      body: {
+        goal: {
+          sentence: "Index the field notes",
+          issue: null,
+          version: 1,
+          state: "working",
+        },
+      },
+    };
+  if (s.path === "/goal/rest") return { status: 204, body: null };
   if (s.path === "/whoami") return { status: 200, body: WHO };
   if (s.path === "/session/machine")
     return {
@@ -1701,6 +1720,8 @@ function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
   if (s.path === "/projects/standing")
     return { status: 200, body: { standing: "owner", cap: null, repos: [] } };
+  if (s.path === "/waiting")
+    return { status: 200, body: { waiting: [{ on: "check", person: false }] } };
   if (s.path.startsWith("/feed/agents/now?"))
     return {
       status: 200,
@@ -2022,7 +2043,12 @@ function codeAnswer(action: string): Answer {
 /** Whose token a tool runs with here: only an agent says what it's on. */
 function callerOf(t: (typeof ALL_TOOLS)[number]) {
   if (CONNECTOR_TOOLS.includes(t) || VIEW_TOOLS.includes(t)) return "connector";
-  return t.name === "status" || t.name === "status_since" ? "agent" : "person";
+  return t.name === "status" ||
+    t.name === "status_since" ||
+    t.name === "turn_end" ||
+    t.name === "turn_rest"
+    ? "agent"
+    : "person";
 }
 
 /**
@@ -2091,7 +2117,7 @@ describe("the tool table", () => {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
         expect([claim.iss, claim.on.id], t.name).toEqual([
           "mcp",
-          t.name === "status" || t.name === "status_since" ? SCOUT : PERSON.id,
+          callerOf(t) === "agent" ? SCOUT : PERSON.id,
         ]);
         expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
           claim.purpose,
@@ -3118,7 +3144,8 @@ describe("the issue tools", () => {
     const file = {
       path: "issues/flaky.md",
       branch: null,
-      author: "Mona L.",
+      author: "ghost",
+      claimed: "Mona L.",
       assignees: ["scout", "someone-else"],
       truncated: true,
     };
@@ -3148,8 +3175,10 @@ describe("the issue tools", () => {
       number: 7,
       file: "issues/flaky.md",
       truncated: true,
-      // Neither the author nor one assignee has an account here: they're named as git and the file do.
-      author: "Mona L.",
+      // githost saw no push of it: nobody's, with the name its commit gives as a claim.
+      author: "ghost",
+      claimed_author: "Mona L.",
+      // One assignee has no account here: named as the file does.
       assignees: ["scout", "someone-else"],
     });
     // What agents said, by its number or its path: an agent may name it either way.
@@ -4960,6 +4989,8 @@ describe("the supervisor tools", () => {
     await callTool(w, token, "renew_agent", {
       agent: "scout",
       message: "again",
+      model: null,
+      effort: "high",
     });
     const starts = w
       .repoCalls()
@@ -4990,6 +5021,8 @@ describe("the supervisor tools", () => {
         role: null,
         fresh: true,
         resume: false,
+        model: null,
+        effort: "high",
       },
     ]);
     const noGoal = await callTool(w, token, "set_goal", { agent: "scout" });
@@ -6040,6 +6073,116 @@ describe("a session on a person's own machine (begin_session, append_transcript,
   });
 });
 
+describe("turn_end and turn_rest", () => {
+  const goal = {
+    sentence: "Index the field notes",
+    issue: { repository: "mona/kiosk", number: 7 },
+    version: 3,
+    state: "working",
+  };
+  const facts = [{ on: "review", person: true }];
+  const answers = (
+    turn: object | null,
+    waiting: { status: number; body: unknown },
+  ) => ({
+    account: (s: { path: string }) =>
+      s.path === "/goal/turn"
+        ? { status: 200, body: { goal: turn } }
+        : { status: 204, body: null },
+    tenant: (s: { path: string }) =>
+      s.path === "/waiting" ? waiting : NO_CONTENT,
+  });
+
+  it("gives the goal with its page and what the agent waits on, and counts a nudge", async () => {
+    const w = fakeWorld(
+      answers(goal, { status: 200, body: { waiting: facts } }),
+    );
+    const r = await callTool(w, w.accounts.agent.token, "turn_end", {
+      nudged: { used_tool: true },
+    });
+    expect(
+      String(at(r.body, "result", "structuredContent", "goal", "url")),
+    ).toMatch(/^https?:\/\/[^/]+\/mona\/kiosk\/issues\/7$/);
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      goal: {
+        sentence: "Index the field notes",
+        version: 3,
+        state: "working",
+      },
+      waiting: facts,
+    });
+    const sent = w.repoCalls().filter((s) => s.to !== "directory");
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/goal/turn"],
+      ["tenant", "GET", "/waiting"],
+    ]);
+    expect(sent[0]?.body).toEqual({ nudged: { usedTool: true } });
+  });
+
+  it("with no goal, asks the home nothing; with the home failing, fails rather than say nothing is pending", async () => {
+    const none = fakeWorld(
+      answers(null, { status: 200, body: { waiting: [] } }),
+    );
+    const r = await callTool(none, none.accounts.agent.token, "turn_end", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      goal: null,
+      waiting: [],
+    });
+    expect(none.repoCalls().map((s) => s.path)).toEqual(["/goal/turn"]);
+    const down = fakeWorld(
+      answers(goal, {
+        status: 503,
+        body: { type: "unavailable", message: "down" },
+      }),
+    );
+    const failed = await callTool(
+      down,
+      down.accounts.agent.token,
+      "turn_end",
+      {},
+    );
+    expect(at(failed.body, "result", "isError")).toBe(true);
+  });
+
+  it("says a rest in auth's terms, its wake-up in ms", async () => {
+    const w = fakeWorld(answers(goal, NO_CONTENT));
+    const r = await callTool(w, w.accounts.agent.token, "turn_rest", {
+      version: 3,
+      as: "waiting",
+      on: ["review", "wake"],
+      person_only: false,
+      wake_at: "2026-12-18T09:00:00Z",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      rested: "waiting",
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/goal/rest"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      version: 3,
+      as: "waiting",
+      on: ["review", "wake"],
+      personOnly: false,
+      wakeAt: Date.UTC(2026, 11, 18, 9),
+    });
+    for (const bad of [
+      { version: 3, as: "asleep" },
+      { version: 3, as: "idle", on: ["Not a kind!"] },
+      { version: 3, as: "idle", wake_at: "soon" },
+    ]) {
+      const refused = await callTool(
+        w,
+        w.accounts.agent.token,
+        "turn_rest",
+        bad,
+      );
+      expect(at(refused.body, "result", "isError")).toBe(true);
+    }
+  });
+});
+
 describe("report_usage", () => {
   it("sends the plugin's turns in auth's terms with S(mcp, session), and says a spent budget", async () => {
     const w = fakeWorld({ account: accountAnswer });
@@ -6996,6 +7139,10 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(s, "id")).toBe(SCOUT_SESSION.id);
     expect(at(s, "goal", "number")).toBe(7);
     expect(typeof at(s, "goal", "title")).toBe("string");
+    // Whose it is, for the goal check: a person's never asks.
+    expect(at(r.body, "result", "structuredContent", "agent")).toBe(true);
+    const person = await callTool(w, w.accounts.person.token, "session", {});
+    expect(at(person.body, "result", "structuredContent", "agent")).toBe(false);
     expect(
       w.repoCalls().some((c) => c.path === "/session" && c.method === "GET"),
     ).toBe(true);
@@ -7256,6 +7403,15 @@ function projectAnswer(s: Sent): Answer {
         views: [P_VIEW],
       } satisfies Projects.FramedViewItems,
     };
+  if (s.path.startsWith("/archive"))
+    return {
+      status: 200,
+      body: {
+        ...framed,
+        role: "write",
+        page: { rows: [{ ...P_ITEM, archivedAt: 2 }], total: 4, after: "a1" },
+      } satisfies Projects.FramedArchive,
+    };
   if (s.path.startsWith("/views"))
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -7300,6 +7456,40 @@ describe("the Projects tools", () => {
     expect(at(patch?.body, "position")).toEqual({ after: null });
     // No read of the fields first: the Project resolves the names in its write.
     expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
+  });
+
+  it("project_archived lists archived items, and project_set_item says how one comes back", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_archived", {
+      owner: "mona",
+      number: 1,
+      query: "plan",
+      limit: 10,
+      after: "a0",
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const asked = w.sent.find((c) => c.to === "project");
+    expect(asked?.method).toBe("GET");
+    expect(asked?.path).toBe("/archive?query=plan&first=10&after=a0");
+    expect(at(r.body, "result", "structuredContent", "items")).toEqual([
+      {
+        item: 3,
+        type: "draft",
+        title: "Plan",
+        archived: true,
+        values: { Status: "Done" },
+      },
+    ]);
+    expect(at(r.body, "result", "structuredContent", "next")).toBe("a1");
+    const archived = await callTool(
+      w,
+      w.accounts.person.token,
+      "project_set_item",
+      { owner: "mona", number: 1, item: 3, archived: true },
+    );
+    expect(String(at(archived.body, "result", "content", 0, "text"))).toContain(
+      "until project_set_item with archived false brings it back",
+    );
   });
 
   it("project_add_field makes a date field, and a single select only with its options", async () => {

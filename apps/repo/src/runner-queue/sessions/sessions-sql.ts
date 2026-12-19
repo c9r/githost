@@ -5,6 +5,8 @@ import migration0001 from "../../../migrations/runner-queue/sessions/0001-sessio
 import migration0002 from "../../../migrations/runner-queue/sessions/0002-cuts.sql";
 import migration0003 from "../../../migrations/runner-queue/sessions/0003-limit-waits.sql";
 import migration0004 from "../../../migrations/runner-queue/sessions/0004-remote-control.sql";
+import ran0001 from "../../../migrations/runner-queue/ran/0001-ran.sql";
+import { ranOnOf, type RanOn } from "@githost/lib/agent-model";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 
@@ -23,6 +25,11 @@ const sessionsMigrations: readonly Migration[] = [
     name: "remote-control",
     sql: migration0004,
   },
+];
+
+/** Columns of sessions and of the outbox's table: an aspect of its own, after both. */
+const ranMigrations: readonly Migration[] = [
+  { aspect: "ran", version: 1, name: "ran", sql: ran0001 },
 ];
 
 /** Most sessions not ended on one runner (live ones, and those starting or stopping). */
@@ -45,12 +52,14 @@ type SessionRow = {
   readonly limitWaits: number;
   /** Its Remote Control link as its runner last said it; null without one. */
   readonly remoteControlUrl: string | null;
+  /** What its newest answer really ran on, as kept (a RanOn's JSON); null until a turn said. */
+  readonly ran: string | null;
 };
 
 const COLUMNS =
   "session_id AS id, agent_id AS agentId, agent_login AS agentLogin, state, " +
   "native_id AS nativeId, since, why, cuts, limit_waits AS limitWaits, " +
-  "remote_control_url AS remoteControlUrl";
+  "remote_control_url AS remoteControlUrl, ran";
 
 const view = (r: SessionRow): RunnerQueue.QueueSession => ({
   id: r.id,
@@ -140,6 +149,29 @@ function setRemoteControlUrl(
       url,
     )
     .toArray()[0];
+}
+
+/** Note what its newest answer ran on: the session, only when that's new to it. */
+function setRan(
+  sql: SqlStorage,
+  id: string,
+  ran: RanOn,
+): SessionRow | undefined {
+  const said = JSON.stringify({ model: ran.model, effort: ran.effort });
+  return sql
+    .exec<SessionRow>(
+      "UPDATE sessions SET ran = ? WHERE session_id = ? AND ran IS NOT ? RETURNING " +
+        COLUMNS,
+      said,
+      id,
+      said,
+    )
+    .toArray()[0];
+}
+
+/** What ran, as a row keeps it. */
+function ranOfRow(ran: string | null): RanOn | null {
+  return ran === null ? null : (ranOnOf(JSON.parse(ran)) ?? null);
 }
 
 /** Set how many times in a row it slept on the usage limit. */
@@ -252,6 +284,9 @@ function selectFolders(sql: SqlStorage): FolderRow[] {
 
 export type { SessionRow };
 export {
+  ranMigrations,
+  ranOfRow,
+  setRan,
   ENDED_KEEP_MS,
   MAX_LIVE_SESSIONS,
   sessionsMigrations as migrations,

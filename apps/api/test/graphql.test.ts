@@ -499,6 +499,8 @@ function graphqlProject(s: Sent): Answer | undefined {
           updatedAt: null,
         },
       ],
+      autoArchive: { enabled: false, filter: "", updatedAt: null },
+      autoAdds: [],
     } satisfies Projects.FramedWorkflows);
   if (path.endsWith("/convert")) return ok({ ...FRAMED, item: ITEM }, 201);
   if (path.startsWith("/links/")) return { status: 204, body: null };
