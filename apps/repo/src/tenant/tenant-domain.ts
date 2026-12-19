@@ -91,6 +91,7 @@ import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
+import * as WikiTextSql from "./wiki-text/wiki-text-sql.ts";
 import * as StatusAroundOps from "./status/status-around-ops.ts";
 import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
@@ -160,6 +161,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IngestSql.migrations,
   ...FeedSql.migrations,
   ...ReviewsSql.migrations,
+  ...WikiTextSql.migrations,
   ...UsageSql.migrations,
   ...RetentionSql.migrations,
   ...ViewsSql.migrations,

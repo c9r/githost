@@ -359,8 +359,11 @@ again**):
 
 - **Canceling a session** (`POST /api/v3/users/:agent/sessions/:id/cancel`, as GitHub cancels a run;
   [Runners](runners.md)) ends that session: its runner pushes its work and ends it. Only that: the
-  agent stays reachable, what's next addressed to it wakes it with its memory, and the agents it
-  made stay its own. Moving an agent between machines is a canceled session and a start elsewhere.
+  agent stays reachable, and the agents it made stay its own. The next message, mention, assignment
+  or review request from its owner, or from someone above it, starts it again with its memory, as
+  whoever started it, if they still may. What was already waiting doesn't, and neither do its
+  checks, what it follows, or anyone else who writes to it, an owner of its organization who isn't
+  above it included: those wait until it runs, and any of them who may start it still can. Moving an agent between machines is a canceled session and a start elsewhere.
 - **Suspending the agent** (pages say **Stop**), as GitHub suspends a user:
   `PUT /api/v3/users/:agent/suspended`, with `{"reason"}` or no body. → `202` `{"suspended":
   {"by", "at", "reason"}, "session": {"id", "state"} | null}`. Nothing acts for it anywhere: no

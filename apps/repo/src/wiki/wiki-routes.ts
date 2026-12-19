@@ -54,10 +54,10 @@ const WIKI_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, COLLAB],
     subrequests: 5,
     summary:
-      "In a wiki: the pages that say ?q= (Wiki.Found), best first, each with the lines that do and where in them, for a reader (contents:read). ?page= from 1, ?per_page= 30 unless given, at most 50. Words in any of their forms, \"a phrase\", NOT, OR, a word's start with *. Its repository asked 1, can() ≤2, and when the index is behind the branch one step of it: the engine's tree 1, its blobs 1 (at most 100 pages). `state` says whether pages are left to read. 422 without a word to look for. Rows: the search reads its matches, at most a page of them, and their files; a step reads a row a page of the wiki (at most MAX_WIKI_FILES), deletes what changed and writes about 10 rows a page it indexes, FTS5's own included, at most 100 (on 400 pages, two changed: 417 read, 25 written; 100 pages of 16 KiB: 1,027 written, 4,053 before FTS5's pages were 64,000 bytes, 0002-page-size.sql). Declared for a step over a few changed pages of a small wiki, as the rows suite's is (14 written there, and a fifth): a change queues one 10 s on (wiki/index), so a search seldom takes one, and on a wiki of thousands of pages one that does reads thousands of rows, never more than MAX_WIKI_FILES and nothing of its history.",
+      "In a wiki: the pages that say ?q= (Wiki.Found), best first, each with the lines that do and where in them, for a reader (contents:read). ?page= from 1, ?per_page= 30 unless given, at most 50. Words in any of their forms, \"a phrase\", NOT, OR, a word's start with *. Its repository asked 1, can() ≤2, and when the index is behind the branch one step of it: the engine's tree 1, its blobs 1 (at most 100 pages). `state` says whether pages are left to read. 422 without a word to look for. Rows: the search reads its matches, at most a page of them, and their files; a step reads a row a page of the wiki (at most MAX_WIKI_FILES), deletes what changed and writes about 10 rows a page it indexes, FTS5's own included, at most 100 (on 400 pages, two changed: 417 read, 25 written; 100 pages of 16 KiB: 1,027 written, 4,053 before FTS5's pages were 64,000 bytes, 0002-page-size.sql). Declared for a step over a few changed pages of a small wiki, as the rows suite's is (21 written there, the marks to hand its repository and their wiki/share included, and a fifth): a change queues one 10 s on (wiki/index), so a search seldom takes one, and on a wiki of thousands of pages one that does reads thousands of rows, never more than MAX_WIKI_FILES and nothing of its history.",
     // FTS5's own rows count as written too (MECHANISMS.md rule 1): the rows suite's step wrote 14,
     // 8 of them FTS5's, where the cursors alone said 6.
-    rows: { read: 40, written: 17 },
+    rows: { read: 40, written: 26 },
   },
   {
     aspect: "wiki",
@@ -86,6 +86,16 @@ const WIKI_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "In a wiki, from its parent as the parent is purged ({parentId}): the wiki's own purge begins, its storage, packs and object going from its queue. 202, a repeat too, and 410 once it's gone. 422 in a repository that isn't this parent's wiki.",
+  },
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki/shared",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a repository, from its wiki (Wiki.Shared, at most MAX_SHARED pages): each page as it stands now, or gone, recorded in the repository's stream to its Tenant (wiki/page, wiki/page-removed) for searches across wikis. 204; nothing is recorded for a repository that doesn't stream. 422 from a wiki that isn't this repository's. Rows: the cursor and an event a page, and the delivery's queue row.",
+    rows: { read: 4, written: 24 },
   },
 ];
 

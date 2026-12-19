@@ -27,9 +27,12 @@ import type * as Repo from "../repo/repo.ts";
 import { files, headOf } from "./wiki-files.ts";
 import { titleOf, WikiIndex } from "./wiki-links.ts";
 import * as WikiIndexSql from "./wiki-index-sql.ts";
+import { noteShare } from "./wiki-index-note.ts";
+import { wikiPort } from "./wiki-port.ts";
+import * as Wiki from "./wiki.ts";
+import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
 import { linesOf, matchOf, showing, unmarked } from "./wiki-query.ts";
 import type { IndexMessage } from "./wiki-index-note.ts";
-import type * as Wiki from "./wiki.ts";
 
 /** Pages one step reads, and their bytes: the engine's own limits for one read (code.rs MAX_BLOBS). */
 const STEP_PAGES = 100;
@@ -154,11 +157,56 @@ function enqueue(sql: SqlStorage, at: number): void {
 async function advance(context: Repo.Context): Promise<void> {
   try {
     if (!(await step(context))) enqueue(context.sql, Date.now());
+    else if (WikiIndexSql.selectToShare(context.sql, 1).length > 0)
+      noteShare(context.sql, Date.now());
   } catch (error) {
     console.warn(
       `wiki index of r${String(context.entity.repoId)}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+/** A share that failed tries again this long after. */
+const SHARE_RETRY_MS = 60_000;
+
+/**
+ * wiki/share: at most MAX_SHARED pages the repository hasn't had, handed to it for its stream to its
+ * Tenant (searches across wikis, program#442), and another queued while more are left. Never throws:
+ * a failure leaves the marks, and tries again a minute on, so it never holds up wiki/sync or wiki/index.
+ */
+async function share(context: Repo.Context): Promise<void> {
+  const { entity, sql, storage } = context;
+  if (entity.state !== "live" || entity.wikiOf === null) return;
+  const parentId = entity.wikiOf;
+  const sending = WikiIndexSql.selectToShare(sql, Wiki.MAX_SHARED);
+  if (sending.length === 0) return;
+  try {
+    await (context.ports.wikis ?? wikiPort(context.env)).share(parentId, {
+      wikiId: entity.repoId,
+      pages: sending.map(({ path, page }) => ({
+        path,
+        page:
+          page === undefined
+            ? null
+            : {
+                title: page.title,
+                text: page.body.slice(0, SEARCH_TEXT),
+                updatedAt: null,
+                updatedBy: null,
+              },
+      })),
+    });
+  } catch (error) {
+    console.warn(
+      `wiki share of r${String(entity.repoId)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    noteShare(sql, Date.now() + SHARE_RETRY_MS);
+    return;
+  }
+  storage.transactionSync(() => {
+    WikiIndexSql.clearShared(sql, sending);
+    if (sending.length === Wiki.MAX_SHARED) noteShare(sql, Date.now());
+  });
 }
 
 /** wiki/index: one step. */
@@ -225,4 +273,4 @@ async function search(
   };
 }
 
-export { receive, search, step };
+export { receive, search, share, step };

@@ -101,6 +101,7 @@ impl Store {
         Store {
             url: format!("{}/claude-login", door.trim_end_matches('/')),
             http: ureq::Agent::config_builder()
+                .user_agent(crate::util::USER_AGENT)
                 .timeout_global(Some(Duration::from_secs(30)))
                 .http_status_as_error(false)
                 .build()
