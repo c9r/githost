@@ -88,6 +88,10 @@
       "read": 10,
       "written": 0
     },
+    "RepoDomain GET /wiki/search": {
+      "read": 28,
+      "written": 6
+    },
     "RepoDomain GET /wiki/state": {
       "read": 1,
       "written": 0
