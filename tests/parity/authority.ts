@@ -1722,7 +1722,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1477",
       check:
         "Token exchange: the code is single-use, unexpired, bound to client, redirect, PKCE S256 verifier and resource; refresh tokens rotate; only a live person can hold a connection (account.ts:1447).",
-      system: "apps/auth/src/connector/connector-ops.ts:222",
+      system: "apps/auth/src/connector/connector-ops.ts:228",
       anchor: "function exchangeCode(",
       status: "same",
       how: "",
