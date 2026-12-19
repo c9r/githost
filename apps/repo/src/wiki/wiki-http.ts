@@ -9,7 +9,7 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as WikiIndexOps from "./wiki-index-ops.ts";
 import * as WikiOps from "./wiki-ops.ts";
-import { parsePurge, parseSync } from "./wiki-parse.ts";
+import { parsePurge, parseShared, parseSync } from "./wiki-parse.ts";
 import { WIKI_ROUTES } from "./wiki-routes.ts";
 import * as WikiTell from "./wiki-tell.ts";
 import type * as Wiki from "./wiki.ts";
@@ -83,6 +83,9 @@ async function routeWiki(
         parseSync(await readBody(request)),
         Date.now(),
       );
+      return new Response(null, { status: 204 });
+    case "POST /wiki/shared":
+      WikiOps.shared(access.context, parseShared(await readBody(request)));
       return new Response(null, { status: 204 });
     case "POST /wiki/purge":
       WikiOps.purge(

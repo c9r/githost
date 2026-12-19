@@ -182,6 +182,27 @@ interface WikiSync {
   readonly hasWiki: boolean;
 }
 
+/** One page a wiki hands its repository: as it stands now, or null for gone (wiki-index-ops.ts share). */
+interface WikiSharedPage {
+  readonly path: string;
+  readonly page: {
+    readonly title: string;
+    /** At most Ingest.SEARCH_TEXT characters of its words. */
+    readonly text: string;
+    readonly updatedAt: number | null;
+    readonly updatedBy: number | null;
+  } | null;
+}
+
+/** `POST /wiki/shared`'s body: from wiki `wikiId`, at most MAX_SHARED pages. */
+interface WikiShared {
+  readonly wikiId: number;
+  readonly pages: readonly WikiSharedPage[];
+}
+
+/** At most this many pages a call: 16,000 characters each stays well under a request's size. */
+const MAX_SHARED = 20;
+
 /** What the wiki aspect calls in other repositories' objects (wiki-port.ts has the Worker's). Here, with
  * the types alone, so repo.ts names it without reaching wiki-port.ts's imports. */
 interface WikiPort {
@@ -193,6 +214,8 @@ interface WikiPort {
   state(parentId: number): Promise<WikiSync | null>;
   /** `POST /wiki/purge` in wiki `wikiId`: repository `parentId` is being purged. Done if it's gone already. */
   purge(wikiId: number, parentId: number): Promise<void>;
+  /** `POST /wiki/shared` in repository `parentId`: pages its wiki changed, for its stream (WikiShared). */
+  share(parentId: number, shared: WikiShared): Promise<void>;
 }
 
 /** The name a repository's wiki takes. */
@@ -210,8 +233,10 @@ export type {
   WikiSearch as Search,
   WikiSaved as Saved,
   WikiSync as Sync,
+  WikiShared as Shared,
+  WikiSharedPage as SharedPage,
   WikiPage as Page,
   WikiPages as Pages,
   WikiPort as Port,
 };
-export { MAX_PAGE_BYTES, MAX_WIKI_FILES, wikiName };
+export { MAX_PAGE_BYTES, MAX_SHARED, MAX_WIKI_FILES, wikiName };

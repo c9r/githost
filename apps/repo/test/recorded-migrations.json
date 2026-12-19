@@ -11,6 +11,7 @@
     "wiki/1",
     "wiki-index/1",
     "wiki-index/2",
+    "wiki-index/3",
     "acts/1",
     "events/1",
     "events/2",
@@ -224,6 +225,7 @@
     "repo-retention/1",
     "mirror/1",
     "secret-scanning/1",
-    "review-via/1"
+    "review-via/1",
+    "approvers/1"
   ]
 }

@@ -58,6 +58,8 @@ pub struct State {
     pub tokens: BTreeMap<String, String>,
     /// Jobs to hand out, in order.
     pub jobs: VecDeque<serde_json::Value>,
+    /// What each request made with the runner's own token said it came from (`User-Agent`).
+    pub user_agents: BTreeSet<String>,
     /// Every API call: (method, path, body).
     pub calls: Vec<(String, String, serde_json::Value)>,
     /// Transcript bytes by session.
@@ -379,6 +381,14 @@ fn handle(
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let path = path.to_string();
     let method = rq.method().to_string();
+    if bearer(&rq).as_deref() == Some(runner_token) {
+        let said = rq
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("User-Agent"))
+            .map_or_else(|| "(none)".to_string(), |h| h.value.to_string());
+        st.0.lock().unwrap().user_agents.insert(said);
+    }
     let mut body = Vec::new();
     // An upgrade's body is the whole connection, which ends only when the socket does.
     if path != "/api/runner/channel" {
