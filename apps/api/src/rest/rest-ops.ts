@@ -306,6 +306,15 @@ function refuseFineGrainedWrite(
   if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
     return;
   if (path === "/api/graphql") return;
+  // An agent's own browser link: a fine-grained token's opens pages narrowed as the token is. Only an
+  // agent's: a person's is refused here, and again by auth (notPersonsToken), so neither refusal
+  // stands alone on the path that turns a token into a browser.
+  if (
+    principal.kind === "agent" &&
+    request.method === "POST" &&
+    /^\/api\/v3\/user\/web-session\/?$/.test(path)
+  )
+    return;
   if (
     token.agentsOrg !== null &&
     (request.method === "POST"
@@ -326,7 +335,7 @@ function refuseFineGrainedWrite(
     status: 403,
     type: "forbidden",
     message:
-      "fine-grained tokens can't change accounts or organizations; use a session or a full-access token",
+      "this token can't change accounts or organizations: sign in on the web, or use a full-access token from Settings › Tokens",
   });
 }
 

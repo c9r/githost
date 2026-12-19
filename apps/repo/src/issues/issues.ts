@@ -278,6 +278,14 @@ interface BlockedByChange {
 interface IssueDependencies {
   readonly blockedBy: readonly IssueDependency[];
   readonly blocking: readonly IssueDependency[];
+  /**
+   * Those in other repositories, the latest linked first (issues-deps-away.ts): ids only, for a reader
+   * to read as themselves. Absent where a read doesn't give them.
+   */
+  readonly away?: {
+    readonly blockedBy: readonly IssueElsewhere[];
+    readonly blocking: readonly IssueElsewhere[];
+  };
 }
 
 /** An issue in another repository, as a link to it keeps it: its repository's id and its number, nothing else. */
@@ -775,6 +783,8 @@ type IssueEventData =
         | "parent_issue_added"
         | "parent_issue_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-subs.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /**
@@ -788,6 +798,8 @@ type IssueEventData =
         | "blocking_added"
         | "blocking_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-deps-away.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /** A prior version was restored from the history (undo). */

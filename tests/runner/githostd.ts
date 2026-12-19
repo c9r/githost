@@ -30,6 +30,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { request } from "node:http";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -461,6 +462,8 @@ async function main(): Promise<void> {
     return proc;
   };
   const runnerProc = startGithostd();
+  // The githostd running now: the last check before `leave` starts it again.
+  let current = runnerProc;
   // The computer's page in settings, as the person sees it signed in.
   const computerPage = async (): Promise<string> => {
     const r = await fetch(new URL(`/settings/runners/${runner.id}`, BASE), {
@@ -937,7 +940,7 @@ async function main(): Promise<void> {
       ) as Record<string, unknown>;
       delete cfgNow.permission_mode;
       writeFileSync(join(home, "config.json"), JSON.stringify(cfgNow, null, 2));
-      startGithostd();
+      current = startGithostd();
       await until("back online", 60, async () =>
         (await runnerView()).online ? true : undefined,
       );
@@ -947,11 +950,226 @@ async function main(): Promise<void> {
     },
   );
 
+  // `githostd leave`, last, since it takes the computer off. A second agent, since the first is
+  // retired, with a session at work and something not committed in its folder.
+  const made2 = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    person.token,
+    {
+      name: `second-${R}`,
+      display_name: "Second",
+      grant: {
+        permissions: { contents: "write", metadata: "read" },
+        repositories: [repo.full_name],
+        refs: ["refs/heads/second"],
+      },
+    },
+  );
+  await ok(
+    "PUT",
+    `/api/v3/repos/${repo.full_name}/collaborators/${encodeURIComponent(made2.login)}`,
+    person.token,
+    { permission: "push" },
+  );
+  const second: Agent = { login: made2.login };
+  // The first agent is retired by now, and its token with it: the person reads the repository.
+  const owner: Agent = { login: person.name, token: person.token };
+  const secondPath = `/api/v3/users/${second.login}/sessions`;
+  const secondFolder = join(home, "agents", second.login);
+  mkdirSync(secondFolder, { recursive: true });
+  writeFileSync(
+    join(secondFolder, ".fake-claude.json"),
+    JSON.stringify({
+      sh: [
+        `[ -d ${dir} ] || git clone -q ${url} ${dir}`,
+        `echo left behind > ${dir}/unsaved.txt`,
+      ],
+      leave: ["sleep", "600"],
+      idleMs: 600_000,
+    }),
+  );
+  const leaveEnv = {
+    ...process.env,
+    CLAUDE_CONFIG_DIR: join(home, "claude"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  const leave = (...more: string[]) =>
+    spawnSync(githostd, ["leave", "--home", home, ...more], {
+      env: leaveEnv,
+      encoding: "utf8",
+      timeout: 180_000,
+    });
+  let secondSession = "";
+
+  await check(
+    "leave: refused while githostd runs with the same folder, and nothing changes",
+    async () => {
+      const s = await ok<Session>("POST", secondPath, person.token, {
+        runner: runner.id,
+        repos: [repo.full_name],
+        message: "Leave something behind.",
+      });
+      secondSession = s.id;
+      await until("running", 120, async () =>
+        (await ok<Sessions>("GET", secondPath, person.token)).sessions[0]
+          ?.state === "running"
+          ? true
+          : undefined,
+      );
+      await until("its file", 60, async () => {
+        try {
+          return readFileSync(
+            join(secondFolder, dir, "unsaved.txt"),
+            "utf8",
+          ) !== ""
+            ? true
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      });
+      const r = leave();
+      must(
+        r.status === 2 && r.stderr.includes("githostd is running with"),
+        `leave beside a running githostd: ${String(r.status)} ${r.stderr}`,
+      );
+      must(
+        (await runnerView()).online,
+        "the computer went offline after a refused leave",
+      );
+    },
+  );
+
+  await check(
+    "leave: the session ended with its work saved, the computer removed itself, and what githostd put here is gone",
+    async () => {
+      await stopGroup(current);
+      const r = leave();
+      must(
+        r.status === 0 && r.stdout.includes(`took this computer off ${BASE}`),
+        `leave: ${String(r.status)}\n${r.stdout}\n${r.stderr}`,
+      );
+      must(
+        r.stdout.includes(`ended ${second.login}'s session, and saved`),
+        `leave didn't say it saved the work: ${r.stdout}`,
+      );
+      // githost: the session ended, saying why.
+      const ended = (
+        await ok<Sessions>("GET", secondPath, person.token)
+      ).sessions.find((x) => x.id === secondSession);
+      must(
+        ended?.state === "ended" &&
+          (ended.ended_why ?? "").includes("its computer left githost"),
+        `the session: ${JSON.stringify(ended)}`,
+      );
+      // Its work, on its ended branch.
+      const refs = git(
+        tmp,
+        "ls-remote",
+        authed(url, owner),
+        `refs/heads/ended/${second.login}/*`,
+      );
+      const ref = refs.split(/\s+/)[1] ?? "";
+      must(ref !== "", "no ended branch for the second agent");
+      const look = join(tmp, "check-leave");
+      git(tmp, "clone", "-q", authed(url, owner), look);
+      git(look, "fetch", "-q", "origin", `${ref}:refs/e2e/left`);
+      must(
+        git(look, "show", "refs/e2e/left:unsaved.txt") === "left behind",
+        "unsaved.txt isn't on the ended branch",
+      );
+      // The computer: removed, by itself, and its credential refused.
+      const list = await ok<{
+        runners: Runner[];
+        removed: { id: string; removed_by: string }[];
+      }>("GET", "/api/v3/user/runners", person.token);
+      must(
+        !list.runners.some((x) => x.id === runner.id),
+        "the computer is still listed",
+      );
+      must(
+        list.removed.some((x) => x.id === runner.id && x.removed_by === "self"),
+        `not removed by itself: ${JSON.stringify(list.removed)}`,
+      );
+      const view = await call("GET", "/api/runner", runnerToken);
+      must(view.status === 401, `its credential → ${view.status}`);
+      const sock = await upgrade(BASE, runnerToken);
+      must(sock !== 101, "its socket opened after it left");
+      // Nothing more is handed to it: a start on it is refused.
+      const again = await call("POST", secondPath, person.token, {
+        runner: runner.id,
+        message: "Again.",
+      });
+      must(
+        again.status >= 400 && again.status < 500,
+        `a start on the removed computer → ${again.status} ${again.text}`,
+      );
+      // What githostd put here: its credential and settings, and Claude Code's trust of the folder.
+      for (const f of ["runner-token", "config.json", "state.json"]) {
+        let there = true;
+        try {
+          readFileSync(join(home, f));
+        } catch {
+          there = false;
+        }
+        must(!there, `${f} is still there`);
+      }
+      const claude = JSON.parse(
+        readFileSync(join(home, "claude", ".claude.json"), "utf8"),
+      ) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> };
+      must(
+        !Object.values(claude.projects ?? {}).some(
+          (p) => p.hasTrustDialogAccepted === true,
+        ),
+        "Claude Code still trusts the agents' folder",
+      );
+      // The agents' folders stay, and it says where.
+      must(
+        readFileSync(join(secondFolder, dir, "unsaved.txt"), "utf8").includes(
+          "left behind",
+        ) && r.stdout.includes("The agents' folders are still in"),
+        "the agent's folder, or where it is, wasn't kept",
+      );
+      const twice = leave();
+      must(
+        twice.status === 2 && twice.stderr.includes("nothing to leave"),
+        `leave again: ${String(twice.status)} ${twice.stderr}`,
+      );
+    },
+  );
+
   console.log(
     failed === 0
       ? "all checks passed"
       : `${failed} check(s) failed; logs in ${tmp}`,
   );
+}
+
+/** The status a WebSocket upgrade to the runner's socket gets with `token`: 101 when it opens. */
+function upgrade(base: string, token: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(new URL("/api/runner/channel", base), {
+      headers: {
+        authorization: `Bearer ${token}`,
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-key": randomBytes(16).toString("base64"),
+        "sec-websocket-version": "13",
+      },
+    });
+    req.on("upgrade", (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode ?? 101);
+    });
+    req.on("response", (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 /** A proxy to `to` on a port of its own, whose open connections can go silent or be cut. */

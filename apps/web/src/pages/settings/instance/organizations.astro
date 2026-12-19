@@ -1,0 +1,89 @@
+---
+// Organizations with no owner (site administrators): those whose owners' accounts are all revoked, so
+// nobody in them can change who belongs, and a form to name an owner of one
+// (lib/account/orgs-without-owner.ts, which asks auth who's asking). Newest first, paged by id.
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import IdentityMark from "../../../components/IdentityMark.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Pagination from "../../../components/Pagination.astro";
+import { HttpError } from "@githost/lib/http-error";
+import SettingsLayout from "../../../layouts/SettingsLayout.astro";
+import { nameOwner, orgsWithoutOwner, type Named } from "../../../lib/account/orgs-without-owner";
+import { accountPath } from "../../../lib/format";
+import { flash } from "../../../lib/page";
+import { keyAt, keyLinks } from "../../../lib/paging";
+
+const { services, me } = Astro.locals;
+if (!me?.admin) return Astro.rewrite("/404");
+const here = "/settings/instance/organizations";
+
+// A refusal redraws the page with what was typed, beside the organization it was for.
+let refused: { org: string; login: string; why: string } | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const org = String(form.get("org") ?? "").trim();
+  const login = String(form.get("login") ?? "").trim();
+  let named: Named;
+  try {
+    named = login === "" ? { ok: false, why: "Type the username of the person to make an owner." } : await nameOwner(services, org, login);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    named = { ok: false, why: `${e.message}.` };
+  }
+  if (named.ok) return Astro.redirect(`${here}?${new URLSearchParams({ done: `${named.owner} is an owner of ${named.org}. Its audit log says you named them.` })}`, 303);
+  refused = { org, login, why: named.why };
+}
+
+const at = keyAt(Astro.url);
+const list = await orgsWithoutOwner(services, at.after);
+const last = list.organizations.at(-1);
+const links = keyLinks(Astro.url, at, list.more && last !== undefined ? String(last.id) : null);
+const note = flash(Astro.url);
+---
+<SettingsLayout title="Organizations with no owner" current="instance-organizations">
+  <PageHeader title="Organizations with no owner">
+    <Fragment slot="description">Every owner of these organizations has had their account revoked, so nobody in them can change who belongs or their settings. Name someone to run each one.</Fragment>
+  </PageHeader>
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {refused !== null && <Flash variant="danger" title="Not done." focus>{refused.why}</Flash>}
+    {!list.complete && <Flash title="Some may be missing.">githost is still finding out who owns each organization, a few more each time you open this page. <a href={here}>Check more</a>.</Flash>}
+
+    <section class="set-sec" aria-labelledby="orgs-h">
+      <h2 id="orgs-h" class="sr-only">Organizations</h2>
+      <div class="set-sheet">
+        {list.organizations.length === 0 ? (
+          <p class="set-empty">{at.after !== null ? "No more organizations." : list.complete ? "Every organization has an owner who can sign in." : "None found so far."}</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="orgs-h">
+            {list.organizations.map((o) => {
+              const again = refused?.org === o.login ? refused : null;
+              return (
+                <li class="set-row">
+                  <div class="set-who">
+                    <IdentityMark name={o.login} kind="Organization" size={32} />
+                    <div class="set-row-main"><p class="set-row-h"><a class="set-name" href={accountPath(o.login, "Organization")}>{o.login}</a></p></div>
+                  </div>
+                  <form method="post" class="set-row-side name-owner">
+                    <input type="hidden" name="org" value={o.login} />
+                    <label class="sr-only" for={`owner-${o.id}`}>New owner of {o.login}</label>
+                    <input id={`owner-${o.id}`} name="login" type="text" required maxlength="100" placeholder="Username" autocomplete="off" autocapitalize="none" spellcheck="false" value={again?.login} aria-invalid={again !== null ? "true" : undefined} aria-describedby="owner-hint" />
+                    <Button type="submit" size="sm">Make owner<span class="sr-only"> of {o.login}</span></Button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {list.organizations.length > 0 && <p class="owner-note" id="owner-hint">They own it at once, with no invitation to accept. You can name yourself. If a revoked owner's account is restored, they own it again too.</p>}
+      <Pagination label="Organization pages" previous={links.previous} following={links.next} />
+    </section>
+  </div>
+</SettingsLayout>
+<style>
+  .name-owner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+  .name-owner input[type="text"] { width: 12rem; max-width: 100%; }
+  .owner-note { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
+</style>
