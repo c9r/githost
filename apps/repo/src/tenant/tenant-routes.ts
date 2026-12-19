@@ -399,7 +399,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Rename a team (an org owner); 404 for a team that isn't. 409 slug-taken as for create (the directory, 1).",
+      "Rename a team (an org owner, or the team's maintainer); 404 for a team that isn't. 409 slug-taken as for create (the directory, 1), and for a maintainer a slug another team has had.",
   },
   {
     aspect: "reach",
@@ -408,7 +408,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "Delete a team with its members and grants, in one transaction (an org owner).",
+      "Delete a team with its members and grants, in one transaction (an org owner; never a team maintainer).",
   },
   {
     aspect: "reach",
@@ -417,7 +417,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["api"], "admin")],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "Add a team member, who must be an org member (not-a-member): an org owner, or a site administrator through api.",
+      "{role?: member|maintainer}: add a team member, who must be an org member (not-a-member), or set their role (none: member, or the role they have); answers {role}. An org owner, the team's maintainer, or a site administrator through api.",
   },
   {
     aspect: "reach",
@@ -426,7 +426,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "Remove a team member (an org owner); their home's source is cleared in the request (1).",
+      "Remove a team member (an org owner, or the team's maintainer); their home's source is cleared in the request (1).",
   },
   {
     aspect: "reach",
@@ -434,7 +434,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/teams/:teamId/members",
     accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
-    summary: "A team's members, paged (?after=&limit=).",
+    summary:
+      "A team's members with their roles, paged (?after=&limit=), ?role=member|maintainer|all.",
   },
   {
     aspect: "reach",
@@ -443,7 +444,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "One team by slug with its member count, and with ?account= whether that account is on it (api's team reads). A principal inside only: anyone else, and an unknown slug, 404.",
+      "One team by slug with its member count, and with ?account= whether that account is on it and its role there (api's team reads). A principal inside only: anyone else, and an unknown slug, 404.",
   },
   {
     aspect: "reach",

@@ -78,6 +78,7 @@ import {
   type InvitationsQuery,
   type RolesAnswer,
   type Team,
+  type TeamRole,
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
@@ -732,7 +733,7 @@ function expandTeams(
         t.teamId,
         after,
         MAX_TEAM_MENTION_PAGE + 1,
-      ),
+      ).map((m) => m.accountId),
     ),
   );
   const all = [...found].sort((a, b) => a - b);
@@ -1092,7 +1093,12 @@ async function createTeam(
   });
 }
 
-/** `PUT /reach/teams/:teamId`: a team's slug and name; 404 for a team that isn't (ids are handed out, never chosen). */
+/**
+ * `PUT /reach/teams/:teamId`: a team's slug and name; 404 for a team that isn't (ids are handed out,
+ * never chosen). An owner's, or the team's maintainer's (requireTeamManager). A maintainer can't take
+ * a slug another team has had: a CODEOWNERS line or anything else written by slug may still name it,
+ * and the name would hand their team what was meant for another.
+ */
 async function putTeam(
   access: Tenant.ContextAccess,
   teamId: number,
@@ -1101,10 +1107,19 @@ async function putTeam(
 ): Promise<ReachSql.TeamRow> {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access, "write");
+  const as = TenantAuth.requireTeamManager(access, teamId);
   await agentHasSlug(context, slug);
   return AuditActs.byCaller(access, Date.now(), () => {
     slugTaken(context, slug, teamId);
+    if (
+      as === "maintainer" &&
+      ReachSql.slugWasAnotherTeams(context.sql, slug, teamId)
+    )
+      refuse(
+        409,
+        "slug-taken",
+        "Another team has had that slug; an organization's owner may give it to this one",
+      );
     return (
       ReachSql.putTeam(context.sql, teamId, slug, name) ??
       refuse(404, "not-found", "No such team")
@@ -1112,6 +1127,7 @@ async function putTeam(
   });
 }
 
+/** `DELETE /reach/teams/:teamId`: an owner's alone; a team's maintainer doesn't delete it, as on GitHub. */
 function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   const context = access.context;
   requireOrg(context);
@@ -1122,31 +1138,42 @@ function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   });
 }
 
+/**
+ * `PUT /reach/teams/:teamId/members/:accountId`: an account onto a team as `role` (none: a member, or
+ * the role it has), or a member's role changed. An owner's, a site administrator's through api, or
+ * the team's maintainer's (requireTeamManager): what a maintainer hands out is a place on a team
+ * they're on, so nobody gets through them a grant they don't hold. 422 for someone not the org's
+ * member. The role it has now.
+ */
 function putTeamMember(
   access: Tenant.ContextAccess,
   teamId: number,
   accountId: number,
-): void {
+  role: TeamRole | null,
+): TeamRole {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwnerOrAdmin(access);
-  AuditActs.byCaller(access, Date.now(), () => {
+  if (!TenantAuth.isSiteAdmin(access))
+    TenantAuth.requireTeamManager(access, teamId);
+  return AuditActs.byCaller(access, Date.now(), () => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
-    if (!ReachSql.putTeamMember(context.sql, teamId, accountId))
+    const now =
+      ReachSql.putTeamMember(context.sql, teamId, accountId, role) ??
       refuse(
         422,
         "not-a-member",
         "A team member must be the organization's member",
       );
     ReachAskersOps.changed(context);
+    return now;
   });
 }
 
 /**
- * `DELETE /reach/teams/:teamId/members/:accountId`: an org owner's, as main and GitHub have it. A
- * member doesn't leave a team on their own: a team carries grants and review requests, which are
- * the owners' to arrange.
+ * `DELETE /reach/teams/:teamId/members/:accountId`: an org owner's or the team's maintainer's, as
+ * GitHub has it. A member doesn't leave a team on their own: a team carries grants and review
+ * requests, which its managers arrange.
  */
 function removeTeamMember(
   access: Tenant.ContextAccess,
@@ -1155,7 +1182,7 @@ function removeTeamMember(
 ): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access, "write");
+  TenantAuth.requireTeamManager(access, teamId);
   AuditActs.byCaller(access, Date.now(), () => {
     if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
       ReachAskersOps.changed(context);
