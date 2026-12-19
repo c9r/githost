@@ -27,7 +27,7 @@ const beginSession: Tool = {
   name: "begin_session",
   title: "Begin your session on this machine",
   description:
-    "For githost's plugin, on a person's own machine with no runner: your run for this Claude Code session, begun the first time and found again after (the same native_id is the same run). `transcripts` says whether its transcript may go up: `githost` once your person said so for this machine, else `unasked` or `machine`, and then it stays on the machine.",
+    "For githost's plugin, on a person's own machine with no runner: your run for this Claude Code session, begun the first time and found again after (the same native_id is the same run). `transcripts` says whether its transcript may go up: `githost` once your person said so for this machine, else `unasked` or `machine`, and then it stays on the machine. `agent_id` and `origin` say whose run it is, on which githost.",
   inputSchema: object(
     {
       native_id: { type: "string", description: "Claude Code's session id." },
@@ -65,6 +65,10 @@ const beginSession: Tool = {
       session: begun.session,
       transcripts: begun.transcripts,
       again: begun.again,
+      // Whose run it is and on which githost: the plugin keeps what several agents' sessions on one
+      // machine have left to send, and sends each agent's as that agent only.
+      agent_id: ctx.principal.id,
+      origin: ctx.links,
     });
   },
 };

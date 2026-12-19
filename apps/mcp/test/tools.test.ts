@@ -5575,6 +5575,8 @@ describe("a session on a person's own machine (begin_session, append_transcript,
       session: "0123456789abcdef0123",
       transcripts: "githost",
       again: false,
+      agent_id: w.accounts.agent.principal.id,
+      origin: "http://localhost:7800",
     });
     const appended = await callTool(w, token, "append_transcript", {
       session: "0123456789abcdef0123",
