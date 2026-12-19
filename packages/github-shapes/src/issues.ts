@@ -1,7 +1,7 @@
 // GitHub's issue, issue comment, label, milestone and reactions JSON (docs/api/v3.md), from Repo's
 // own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
 // name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
-import { issueTypeNodeId, nodeId } from "./ids.ts";
+import { issueId, issueTypeNodeId, nodeId } from "./ids.ts";
 import { issueSlug } from "@githost/lib/record-page";
 import {
   actor,
@@ -141,6 +141,8 @@ export interface FileFacts {
   readonly path: string;
   readonly branch: string | null;
   readonly truncated: boolean;
+  /** What its commit's author line names, where that isn't who pushed it. */
+  readonly claimed?: string | undefined;
 }
 
 /** Issues.MentionHeard: an agent a comment mentions, and when it heard it. */
@@ -255,6 +257,8 @@ const githostFile = (f: FileFacts | undefined) =>
           path: f.path,
           branch: f.branch,
           ...(f.truncated ? { truncated: true } : {}),
+          // Words anyone can write in a commit: `user` is who githost saw push it.
+          ...(f.claimed === undefined ? {} : { claimed_author: f.claimed }),
         },
       };
 
@@ -308,7 +312,7 @@ export function issueShape(
   const url = `${api}/issues/${i.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   return {
-    id: i.number,
+    id: issueId(s.repo.id, i.number),
     node_id: nodeId(i.isPull ? "PullRequest" : "Issue", s.repo, i.number),
     url,
     repository_url: api,

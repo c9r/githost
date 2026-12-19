@@ -33,6 +33,8 @@ interface Props {
   row?: boolean;
 }
 const { action, where, presets, field, slot, row = false } = Astro.props;
+// "Add item from repository" is a page beside the view, opened with this place's values.
+const viewPath = action.split("?")[0] ?? action;
 const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
 ---
 <details class:list={["pj-add", { "pj-add-row": row }]} data-pj-add={slot}>
@@ -46,6 +48,7 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
     <button type="submit" class="btn btn-sm pj-add-go">Add</button>
     <ul id={`${id}-list`} class="pj-pick" role="listbox" aria-label="Choices" hidden></ul>
     <p id={`${id}-said`} class="pj-pick-said small" aria-live="polite"></p>
+    <a class="pj-add-more small" href={`${viewPath}/add${presets.length === 0 ? "" : "?" + new URLSearchParams(presets.map((p) => ["v", keySetText(p)])).toString()}`}>Add from a repository…</a>
   </form>
 </details>
 <script>
@@ -214,6 +217,8 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
   .pj-pick :global(.pj-pick-n) { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
   .pj-pick :global(.pj-pick-t) { flex: 1; min-width: 0; }
   .pj-pick :global(.pj-pick-w) { color: var(--fg-muted); font-size: var(--text-meta); }
+  .pj-add-more { flex: 1 1 100%; color: var(--fg-muted); }
+  @media (pointer: coarse) { .pj-add-more { display: inline-flex; align-items: center; min-height: 44px; } }
   .pj-pick-said { flex: 1 1 100%; margin: 0; color: var(--fg-muted); }
   .pj-pick-said:empty { display: none; }
   @media (pointer: coarse) { .pj-pick :global(li) { min-height: 44px; align-items: center; } }

@@ -217,14 +217,14 @@ async function recordTokenExport(
   access: Client.AccountAccess,
   ref: Account.Ref,
   tokenId: string,
-  repository: number | null,
+  what: Credential.ExportedByToken,
 ): Promise<void> {
   await Client.callAccount(
     access,
     ref,
     "POST",
     "/tokens/" + segment(tokenId) + "/exported",
-    { json: { repository } },
+    { json: what },
   );
 }
 

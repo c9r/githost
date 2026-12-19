@@ -127,7 +127,7 @@ const PAGE = "https://githost.test/acme/web";
 void describe("issues", () => {
   void it("shapes the fixture issue with its URLs, node id and times", () => {
     const j = issueShape(s, issue);
-    assert.equal(j.id, 1);
+    assert.equal(j.id, 1001 * 2 ** 22 + 1, "its repository and its number");
     assert.equal(j.number, 1);
     assert.equal(j.url, `${API}/issues/1`);
     assert.equal(j.repository_url, API);

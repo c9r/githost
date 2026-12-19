@@ -1497,14 +1497,14 @@ function requireInstanceExportMaker(
 }
 
 /**
- * An export a live backup token of this account's started (`repository`, or null for the accounts),
+ * An export a live backup token of this account's started (a repository, a Project or the accounts),
  * written to its audit log as the account's own act through that token: who sees an export there can
  * tell which token did it and revoke that one. 404 for any other token.
  */
 function recordExport(
   context: Account.Context,
   tokenId: string,
-  repository: number | null,
+  what: Credential.ExportedByToken,
   now: number,
 ): void {
   const entity = refreshEntity(context);
@@ -1536,7 +1536,7 @@ function recordExport(
         who: null,
         on: { kind: "account", id: entity.accountId },
         before: null,
-        after: { token: tokenId, repository },
+        after: { token: tokenId, ...what },
       }),
   );
 }

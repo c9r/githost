@@ -1,7 +1,7 @@
 // GitHub's pull request, review, review comment and review thread JSON (docs/api/v3.md), from
 // Repo's own values (apps/repo's Pulls.Val, ReviewVal, ReviewCommentVal, ReviewThreadVal). Our
 // additions are extra fields only. The Facts interfaces name exactly the fields read here.
-import { nodeId } from "./ids.ts";
+import { issueId, nodeId } from "./ids.ts";
 import { teamShape, type Team } from "./orgs.ts";
 import {
   labelShape,
@@ -463,7 +463,7 @@ export function pullShape(
   const open = !merged && i.state === "open" ? gate : null;
   return {
     url,
-    id: p.number,
+    id: issueId(s.repo.id, p.number),
     node_id: nodeId("PullRequest", s.repo, p.number),
     html_url: `${page}/pull/${p.number}`,
     diff_url: `${page}/pull/${p.number}.diff`,

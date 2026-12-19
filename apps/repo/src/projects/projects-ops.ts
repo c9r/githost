@@ -91,6 +91,14 @@ interface ProjectPorts {
     number: number,
     projectId: number,
   ) => Promise<void>;
+  /**
+   * Up to MAX_BATCH_ADD of one repository's issues read as the caller reads them, and joined, each
+   * with its Status, in one call (POST /project-items/batch).
+   */
+  readonly joinMany: (
+    repoId: number,
+    b: Projects.BatchJoin,
+  ) => Promise<Projects.BatchJoinAnswer>;
   /** Accounts by id, as the directory names them; one not there is left out. */
   readonly people: (
     ids: readonly number[],
@@ -1209,7 +1217,16 @@ async function factsOf(
     ...(issue.author.accountId > 0 ? [issue.author.accountId] : []),
   ];
   const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
-  const named = new Map(people.map((p) => [p.id, p]));
+  return factsNamed(add, issue, extras, new Map(people.map((p) => [p.id, p])));
+}
+
+/** The facts an item copies, its people named from `named` (factsOf's, or a batch's one read). */
+function factsNamed(
+  add: Projects.ItemAdd,
+  issue: Issues.Val,
+  extras: Projects.ContentExtras,
+  named: ReadonlyMap<number, Projects.ProjectPerson>,
+): Projects.ContentFacts {
   return {
     repoId: add.repoId,
     owner: add.owner,
@@ -1298,6 +1315,124 @@ async function addItem(
   if (runWorkflow(ctx, itemId, "item_added"))
     await tellStatus(ctx, facts, itemId);
   return withItem(ctx, itemId, reads);
+}
+
+/**
+ * GitHub's Add item from repository: up to MAX_BATCH_ADD of one repository's issues and pull
+ * requests the caller reads, each added as Add item adds one, and each taking `values` (a view's
+ * column or group). One already here stays as it is; one that isn't there, or the caller can't read,
+ * is left out, the two together. A value that doesn't fit its field, or more items than the Project
+ * holds, refuses the whole batch before anything is written. Subrequests, whatever the batch: the
+ * Tenant (1), the Repo once (1), the directory's logins (1), its counts (1).
+ */
+async function addItems(
+  ctx: ProjectContext,
+  add: Projects.ItemsAdd,
+): Promise<Projects.FramedItemsAdded> {
+  const { project } = await allowed(ctx, "write");
+  const creator = callerOf(ctx);
+  const numbers = [...new Set(add.numbers)];
+  const fieldsById = new Map(
+    ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
+  );
+  // Each value read before anything is written: one that doesn't fit refuses them all.
+  const values = add.values.flatMap((v) => {
+    if (v.value === null) return [];
+    const field =
+      fieldsById.get(v.fieldId) ??
+      invalid(`no field ${String(v.fieldId)} here`);
+    return [{ fieldId: field.fieldId, stored: storedOf(field, v.value) }];
+  });
+  const had = new Map(
+    numbers.flatMap((n) => {
+      const id = ProjectsSql.itemOfContent(ctx.sql, add.repoId, n);
+      return id === undefined ? [] : [[n, id] as const];
+    }),
+  );
+  const fresh = numbers.filter((n) => !had.has(n));
+  if (ProjectsSql.countItems(ctx.sql) + fresh.length > Projects.MAX_ITEMS)
+    invalid(`a Project holds at most ${String(Projects.MAX_ITEMS)} items`);
+  // The Status each new one will have, so its Repo records it as it joins: what `values` gives, else
+  // what the Item added workflow sets.
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  const added = workflowsOf(ctx).find((w) => w.kind === "item_added");
+  const chosen =
+    values.find((v) => v.fieldId === statusId)?.stored ??
+    (added?.enabled === true && added.optionId !== null
+      ? { kind: "option" as const, text: added.optionId }
+      : undefined);
+  const option =
+    statusId === undefined || chosen?.kind !== "option"
+      ? undefined
+      : fieldsById.get(statusId)?.options.find((o) => o.id === chosen.text);
+  const status: Projects.ItemStatus =
+    option === undefined ? null : { optionId: option.id, name: option.name };
+  // One already here is asked too, as the item and Status it is, so its Repo says whether the
+  // caller reads it: only then is it said to be here.
+  const asked = numbers.map((number) => {
+    const itemId = had.get(number);
+    return itemId === undefined
+      ? { number, itemId: ProjectsSql.takeItemId(ctx.sql), status }
+      : { number, itemId, status: statusOf(ctx, itemId) };
+  });
+  const got = await ctx.ports.joinMany(add.repoId, {
+    projectId: project.id,
+    items: asked,
+  });
+  const joining = got.joined.filter((j) => !had.has(j.issue.number));
+  const ids = joining.flatMap((j) => [
+    ...j.issue.assignees,
+    ...(j.issue.author.accountId > 0 ? [j.issue.author.accountId] : []),
+  ]);
+  const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
+  const named = new Map(people.map((p) => [p.id, p]));
+  const made: number[] = [];
+  const already = new Set(
+    got.joined
+      .filter((j) => had.has(j.issue.number))
+      .map((j) => j.issue.number),
+  );
+  for (const j of joining) {
+    const facts = factsNamed(
+      { ...add, number: j.issue.number },
+      j.issue,
+      j.extras,
+      named,
+    );
+    // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
+    if (
+      ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !==
+      undefined
+    ) {
+      already.add(j.issue.number);
+      continue;
+    }
+    ProjectsSql.insertItem(
+      ctx.sql,
+      j.itemId,
+      { type: j.issue.isPull ? "PullRequest" : "Issue", facts },
+      creator,
+      ctx.now,
+    );
+    runWorkflow(ctx, j.itemId, "item_added");
+    for (const v of values)
+      ProjectsSql.setValue(ctx.sql, j.itemId, v.fieldId, v.stored, ctx.now);
+    made.push(j.itemId);
+  }
+  if (made.length > 0) {
+    ProjectsSql.touchProject(ctx.sql, ctx.now);
+    await recount(ctx);
+  }
+  const unreadable = new Set(got.unreadable);
+  const reads: Readable = new Set([add.repoId]);
+  return {
+    ...framed(ctx),
+    added: made.map((id) =>
+      seen(reads, ProjectsSql.selectItem(ctx.sql, id) ?? notFound()),
+    ),
+    already: numbers.filter((n) => already.has(n)),
+    unreadable: numbers.filter((n) => unreadable.has(n)),
+  };
 }
 
 /**
@@ -1978,14 +2113,36 @@ function archiveByHand(
 /** The item, or 404; with `expect` given and not its updatedAt, ItemConflict. */
 function itemExpected(
   ctx: ProjectContext,
-  itemId: number,
+  found: Projects.ItemVal | undefined,
   expect: number | null,
   readable: Readable,
 ): Projects.ItemVal {
-  const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  const had = found ?? notFound();
   if (expect !== null && expect !== had.updatedAt)
-    throw new ItemConflict(withItem(ctx, itemId, readable));
+    throw new ItemConflict({ ...framed(ctx), item: seen(readable, had) });
   return had;
+}
+
+/**
+ * The item after a write that changed its row and set `sets`, built from what was read before it
+ * (`had`) and its row read again: one row, where reading the item whole reads every value it holds
+ * (up to MAX_FIELDS), which is what its answer carries.
+ */
+function itemAfter(
+  ctx: ProjectContext,
+  had: Projects.ItemVal,
+  sets: readonly {
+    readonly fieldId: number;
+    readonly stored: Stored | undefined;
+  }[],
+): Projects.ItemVal {
+  const row = ProjectsSql.selectItemRow(ctx.sql, had.itemId) ?? notFound();
+  const set = new Map(sets.map((x) => [x.fieldId, x.stored]));
+  const values = had.values.filter((v) => !set.has(v.fieldId));
+  for (const [fieldId, stored] of set)
+    if (stored !== undefined)
+      values.push(ProjectsSql.storedValue(fieldId, stored));
+  return { ...row, values: values.sort((a, b) => a.fieldId - b.fieldId) };
 }
 
 /** A stored value as the ValueSet that puts it back. */
@@ -2040,13 +2197,14 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, p.expect, readable);
+  const had = itemExpected(ctx, found, p.expect, readable);
   const fields = ProjectsSql.selectFields(ctx.sql);
   const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
@@ -2094,21 +2252,29 @@ async function patchItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
+  const now = itemAfter(ctx, had, sets);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId !== undefined && sets.some((x) => x.fieldId === statusId)) {
     const facts = Projects.contentFacts(had.content);
-    if (facts !== undefined) await tellStatus(ctx, facts, itemId);
+    if (facts !== undefined)
+      await tellStatus(ctx, facts, itemId, statusIn(ctx, now.values));
   }
-  return { ...withItem(ctx, itemId, readable), before };
+  return { ...framed(ctx), item: seen(readable, now), before };
 }
 
 /** The item's Status option now, by its id and name; null for none. */
 function statusOf(ctx: ProjectContext, itemId: number): Projects.ItemStatus {
+  return statusIn(ctx, ProjectsSql.selectItem(ctx.sql, itemId)?.values ?? []);
+}
+
+/** The Status option among `values`, by its id and name; null for none. */
+function statusIn(
+  ctx: ProjectContext,
+  values: readonly Projects.ItemValue[],
+): Projects.ItemStatus {
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId === undefined) return null;
-  const v = ProjectsSql.selectItem(ctx.sql, itemId)?.values.find(
-    (x) => x.fieldId === statusId,
-  );
+  const v = values.find((x) => x.fieldId === statusId);
   if (v?.kind !== "option") return null;
   const o = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
     (x) => x.id === v.optionId,
@@ -2124,12 +2290,13 @@ async function tellStatus(
   ctx: ProjectContext,
   facts: Projects.ContentFacts,
   itemId: number,
+  status: Projects.ItemStatus = statusOf(ctx, itemId),
 ): Promise<void> {
   await ctx.ports
     .status(facts.repoId, facts.number, {
       projectId: projectOf(ctx).id,
       itemId,
-      status: statusOf(ctx, itemId),
+      status,
     })
     .catch((error: unknown) => {
       console.error(
@@ -2145,18 +2312,23 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, move.expect, readable);
+  const had = itemExpected(ctx, found, move.expect, readable);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...withItem(ctx, itemId, readable), before };
+  return {
+    ...framed(ctx),
+    item: seen(readable, itemAfter(ctx, had, [])),
+    before,
+  };
 }
 
 /**
@@ -2953,6 +3125,7 @@ export {
   patchChart,
   deleteChart,
   addItem,
+  addItems,
   archive,
   contentChanged,
   create,

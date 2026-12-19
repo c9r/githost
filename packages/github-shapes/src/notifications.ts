@@ -31,6 +31,7 @@ export type ChangeFacts =
       readonly repoId?: number | undefined;
     }
   | { readonly kind: "referenced"; readonly from: "private" }
+  | { readonly kind: "referenced"; readonly from: "unchecked" }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
@@ -124,6 +125,8 @@ export interface WatchMatchFacts {
 /** The parts of an Inbox thread its shape reads (Inbox.Thread's fields). */
 export interface ThreadFacts {
   readonly threadId: number;
+  /** Why its repository isn't named, when it's in one its reader can't read now (Inbox.Hidden). */
+  readonly hidden?: "unreadable" | "unchecked" | undefined;
   readonly subject: {
     readonly type: string;
     readonly title: string;
@@ -288,8 +291,13 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
         };
   return {
     id: String(t.threadId),
-    /** null only on an account notice, never in GitHub's list. */
+    /** null on an account notice or a message, which GitHub's list leaves out, and when hidden. */
     repository: s.repository,
+    /**
+     * Ours: why a thread in a repository doesn't name it: you can't read it now (`unreadable`), or
+     * that couldn't be checked just now (`unchecked`). Absent otherwise.
+     */
+    ...(t.hidden === undefined ? {} : { repository_hidden: t.hidden }),
     subject: {
       title: t.subject.title,
       ...links,
@@ -1057,6 +1065,8 @@ export function referencedWords(
   repoName?: (repoId: number) => string | undefined,
 ): string {
   if (c.from === "private") return "mentioned in a private repository";
+  if (c.from === "unchecked")
+    return "mentioned in a repository that couldn't be checked just now";
   const name =
     c.from === "public" && c.repoId !== undefined
       ? repoName?.(c.repoId)

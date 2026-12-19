@@ -97,6 +97,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
   ...SessionSql.causesMigrations,
+  ...SessionSql.fromMigrations,
   ...StopSql.migrations,
   ...GoalSql.migrations,
   ...TranscriptSql.migrations,

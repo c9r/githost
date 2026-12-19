@@ -1,5 +1,5 @@
 ---
-title: Projects
+title: Projects API
 description: "Projects, statuses and plans, found by convention in every repository: the list, a project's page, and making one."
 order: 14
 ---

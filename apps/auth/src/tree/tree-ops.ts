@@ -447,17 +447,13 @@ async function retire(
 }
 
 /** A move's audit entry at the child (@githost/lib/audit), under the act in force: its creator, by id. */
-function auditMove(
-  context: Account.Context,
-  move: Agents.RechainMove,
-  to: number,
-): void {
+function auditMove(context: Account.Context, from: number, to: number): void {
   const agent = context.entity.accountId;
   AuditSql.entry(context.sql, {
     what: "creator",
     who: { kind: "account", id: agent },
     on: { kind: "agent", id: agent },
-    before: { creator: move.from },
+    before: { creator: from },
     after: { creator: to },
   });
 }
@@ -506,10 +502,13 @@ async function rechain(
   if (!moves() || from === undefined) return;
   const { move } = body;
   const change = (): void => {
-    AgentsSql.rechain(context.sql, context.entity.accountId, from, {
-      creatorId: body.to,
-      chain: body.chain,
-    });
+    AgentsSql.rechain(
+      context.sql,
+      context.entity.accountId,
+      from,
+      { creatorId: body.to, chain: body.chain },
+      now,
+    );
     if (from === body.to)
       BudgetMoneyOps.followChain(context, body.to, body.chain, now);
     else
@@ -529,7 +528,7 @@ async function rechain(
       now,
     );
     StreamOps.scheduleDelivery(context, now, 0);
-    if (move !== undefined) auditMove(context, move, body.to);
+    if (move !== undefined) auditMove(context, move.from, body.to);
     TreeSql.markListed(context.sql, now);
     // Its own agents' chains follow, a page per step, and theirs from them.
     TreeSql.startRechain(context.sql);
@@ -656,11 +655,25 @@ async function adopt(
   const limited = byAgent
     ? false
     : await BudgetMoneyOps.limitedNow(context, rid);
-  context.storage.transactionSync(() => {
-    AgentsSql.rechain(context.sql, agent.accountId, was, {
-      creatorId: principal.id,
-      chain,
-    });
+  AuditActs.byCaller(access, now, () => {
+    AgentsSql.rechain(
+      context.sql,
+      agent.accountId,
+      was,
+      { creatorId: principal.id, chain },
+      now,
+    );
+    if (was !== principal.id) {
+      auditMove(context, was, principal.id);
+      for (const notice of adoptedNotices(
+        agent,
+        AuditActs.actorOf(access).login ?? "Someone",
+        tree.chain,
+        chain,
+        now,
+      ))
+        enqueueNotice(context, notice);
+    }
     if (was === principal.id)
       BudgetMoneyOps.followChain(context, principal.id, chain, now);
     else
@@ -1520,9 +1533,11 @@ function retiredNews(
  */
 const OPEN_WORK = "/search?type=issues&q=is%3Aopen";
 
-/** The notice a retirement ends with (tree/notice). */
-interface RetiredNotice {
+/** One line to someone whose agent this was (tree/notice): what a retirement left them, or who adopted it. */
+interface TreeNotice {
   readonly to: number;
+  /** Its event, so a second sending changes nothing; absent, the retirement's. */
+  readonly event?: string | undefined;
   readonly title: string;
   /** Open items came to them. Absent (queued before this was kept): told as information. */
   readonly handed?: boolean | undefined;
@@ -1531,10 +1546,37 @@ interface RetiredNotice {
   readonly attempt?: number | undefined;
 }
 
-/** Call inside the transaction that ends the hand-back. */
+/**
+ * What an adoption by `by`, who heads `chain` now, tells whoever the agent answered to: its maker, and
+ * the person at the top of the chain it had. Someone no longer above it reads no more of it, and it
+ * says so.
+ */
+function adoptedNotices(
+  agent: { readonly accountId: number; readonly login: string },
+  by: string,
+  was: readonly number[],
+  chain: readonly number[],
+  now: number,
+): TreeNotice[] {
+  const told = new Set(
+    [was.at(0), was.at(-1)].filter(
+      (id): id is number => id !== undefined && id !== chain[0],
+    ),
+  );
+  return [...told].map((to) => ({
+    to,
+    event: "adopted:" + String(agent.accountId) + ":" + String(now),
+    title: chain.includes(to)
+      ? `${by} adopted ${agent.login}: it answers to them now, and you're still above it`
+      : `${by} adopted ${agent.login}: it answers to them now, and you can't read its transcripts anymore. Your own messages with it are still yours to read`,
+    at: now,
+  }));
+}
+
+/** Call inside the transaction that did what it tells. */
 function enqueueNotice(
   context: Account.Context,
-  notice: RetiredNotice,
+  notice: TreeNotice,
   scheduled = notice.at,
 ): void {
   QueueSql.enqueue(
@@ -1545,15 +1587,21 @@ function enqueueNotice(
 }
 
 /**
- * Tell a retired agent's creator, once, what came to them (1): an account notice, beside the items'
- * own lines. Its event is the retirement's, so a second sending, or a late child's, changes nothing.
+ * Tell whoever this agent answered to, once (1), as an account notice: what its retirement left them,
+ * beside the items' own lines, or that someone adopted it. A second sending changes nothing.
  */
 async function tellNotice(
   context: Account.Context,
-  notice: RetiredNotice,
+  notice: TreeNotice,
 ): Promise<void> {
   const { entity, env } = context;
-  if (entity.type !== "Bot" || entity.retiredAt === null) return;
+  if (entity.type !== "Bot") return;
+  const event =
+    notice.event ??
+    (entity.retiredAt === null
+      ? undefined
+      : "retired:" + String(entity.accountId) + ":" + String(entity.retiredAt));
+  if (event === undefined) return;
   try {
     const token = await claimFor(
       context,
@@ -1566,11 +1614,7 @@ async function tellNotice(
       { InboxDomain: env.InboxDomain, token },
       { accountId: notice.to },
       {
-        event:
-          "retired:" +
-          String(entity.accountId) +
-          ":" +
-          String(entity.retiredAt),
+        event,
         repo: null,
         subject: {
           type: "AccountNotice",
@@ -1930,7 +1974,7 @@ async function step(context: Account.Context): Promise<void> {
   });
 }
 
-export type { RetiredNotice };
+export type { TreeNotice };
 export {
   CASCADE_PAGE,
   STEP_COST,
