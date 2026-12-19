@@ -40,7 +40,7 @@ const isBranch = (p: string) => p.startsWith("refs/heads/");
       <Fragment slot="description">What a change has to pass before it lands here.{asked !== undefined && all.length > 1 && <> <a href={rulesPath(name)}>Every rule in {name}</a></>}</Fragment>
     </PageHeader>
     {rules.length === 0 ? (
-      <Blankslate icon="shield-lock" title="No rules">Anyone who may write here can push straight to any branch.{canEdit && <Button slot="action" href={repoSettingsPath(name, "branches")}>Add a rule</Button>}</Blankslate>
+      <Blankslate icon="shield-lock" level={2} title="No rules">Anyone who may write here can push straight to any branch.{canEdit && <Button slot="action" href={repoSettingsPath(name, "branches")}>Add a rule</Button>}</Blankslate>
     ) : rules.map((r) => (
       <section class="box rule" aria-labelledby={`rule-${rulesetId(r.pattern)}`}>
         <div class="rule-head">
