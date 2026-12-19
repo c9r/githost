@@ -44,7 +44,8 @@ on no answer within 20 seconds.
 An outage gets its issue within about 8 minutes: up to five until the next check, then the two retries.
 
 One run stays up and does the checking. After four hours it starts the next one, and goes on checking until
-that one is up, so there's no gap while the next waits for a machine. GitHub's schedule can't keep the time by
+that one has been up seven minutes, so there's no gap while the next waits for a machine, and a run whose
+new code fails at once doesn't take the watch's place. GitHub's schedule can't keep the time by
 itself: it made 3 runs of a five-minute schedule in the 20 hours it was tried. It's there for when the watch
 has stopped altogether, and that can take hours. Nothing is watched until then, and nothing tells you so. The
 workflow's page shows whether a run is up, and its log has a line for each check. To start it yourself:
