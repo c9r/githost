@@ -52,6 +52,8 @@ import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlaps } from "../overlaps/overlaps-http.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
+import * as DefaultChecksSql from "../default-checks/default-checks-sql.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
@@ -158,6 +160,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SubscriptionsSql.migrations,
   ...OverlapSql.migrations,
   ...OverlapsSql.migrations,
+  ...DefaultChecksSql.migrations,
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
   ...ExportSql.migrations,
@@ -459,8 +462,12 @@ class RepoDomain extends DurableObject<Env> {
             .route,
           opened,
         );
-        if (context.entity.settings.archived)
-          ReplicationOps.recordFacts(context, Date.now());
+        context.storage.transactionSync(() => {
+          const now = Date.now();
+          if (context.entity.settings.archived)
+            ReplicationOps.recordFacts(context, now);
+          DefaultChecksOps.begin(context, now);
+        });
         return new Response(null, { status: 204 });
       case "agent-work": {
         const { route, params } = matchRoute(

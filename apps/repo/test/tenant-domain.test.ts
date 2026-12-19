@@ -34,6 +34,7 @@ import * as DirectoryOps from "../src/tenant/directory/directory-ops.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
+import type * as DefaultChecks from "../src/default-checks/default-checks.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachAskersOps from "../src/tenant/reach/reach-askers-ops.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
@@ -11127,6 +11128,34 @@ describe("repository facts, and the updated and pushed orders", () => {
       REPOS.orgRepo,
       OTHER,
     ]);
+  });
+
+  it("keeps whether the default branch passes as its Repo says it, for a reader who may read checks", async () => {
+    const checks: DefaultChecks.Val = {
+      state: "failing",
+      since: 7,
+      commit: "a".repeat(40),
+      check: { name: "ci/test", url: null, run: 3 },
+      newer: "checking",
+      on: { number: 4, title: "Main is red", isPull: false },
+    };
+    const named = async (
+      who: keyof typeof A,
+    ): Promise<readonly Directory.NamedEntry[]> =>
+      (
+        (await ok(t(), "POST", "/directory/repos/by-name", as(who), {
+          names: ["vault"],
+        })) as Directory.ByNameAnswer
+      ).repos;
+    expect((await named("person"))[0]?.checks).toBeNull();
+    expect(
+      await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
+        { type: "repo/checks", seq: 2, at: 8, repoId: REPOS.orgRepo, checks },
+        facts(3, REPOS.orgRepo, 9, 9),
+      ]),
+    ).toEqual({ acked: 3, refused: [] });
+    expect((await named("person"))[0]?.checks).toEqual(checks);
+    expect(await named("stranger")).toEqual([]);
   });
 
   it("answers null for a push that hasn't happened, and keeps no facts for a repository it doesn't list", async () => {

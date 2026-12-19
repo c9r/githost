@@ -53,6 +53,9 @@ import { matchRoute } from "../../repo/src/route-guard.ts";
 import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
 import { ACCOUNT_ROUTES } from "../../auth/src/routes.ts";
 
+/** The readable read when every owner answered. */
+const ALL_READ = { asOf: 0, unread: { names: [], ids: [] } };
+
 /** Each route table mcp calls, by the fakes' name for it, and who opens its claims. */
 const CALLED: Readonly<
   Record<
@@ -1876,6 +1879,7 @@ function answerFor(s: Sent): Answer {
     return {
       status: 200,
       body: {
+        ...ALL_READ,
         found: [{ asked: "mona/kiosk", repo: KIOSK }],
       } satisfies Reads.ReadableAnswer,
     };
@@ -2500,7 +2504,10 @@ describe("each tool", () => {
         c.path === "/reads/readable" &&
         JSON.stringify(c.body).includes('"kiosk"')
           ? answerFor(c)
-          : { status: 200, body: { found: [] } satisfies Reads.ReadableAnswer },
+          : {
+              status: 200,
+              body: { ...ALL_READ, found: [] } satisfies Reads.ReadableAnswer,
+            },
       tenant: tenantAnswer,
       repo: repoAnswer,
     });
@@ -3002,6 +3009,7 @@ describe("the issue tools", () => {
           ? {
               status: 200,
               body: {
+                ...ALL_READ,
                 found: [
                   {
                     // An id is answered by the repository's name.
@@ -5060,6 +5068,7 @@ describe("the supervisor tools", () => {
       reads: (s) => ({
         status: 200,
         body: {
+          ...ALL_READ,
           found:
             at(s.body, "names", 0, "name") === "kiosk"
               ? [{ asked: "mona/kiosk", repo: KIOSK }]
@@ -5843,6 +5852,7 @@ describe("what an agent sees of those around it", () => {
       reads: () => ({
         status: 200,
         body: {
+          ...ALL_READ,
           found: [{ asked: "mona/kiosk", repo: { ...KIOSK, visibility } }],
         } satisfies Reads.ReadableAnswer,
       }),
