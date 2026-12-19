@@ -97,6 +97,10 @@ function resolveLink(target: string, index: WikiIndex): Resolved {
   return found !== undefined ? { name: found } : { missing: want };
 }
 
+/** A code search's query, kept to a wiki's pages: its Markdown files, less the wiki's own. */
+const pagesOnly = (q: string): string =>
+  `(${q}) extension:md -path:_Sidebar.md -path:_Footer.md -path:_Renamed.md`;
+
 export type { Resolved };
 export {
   FOOTER,
@@ -105,6 +109,7 @@ export {
   WikiIndex,
   nameOfFile,
   nameOfTitle,
+  pagesOnly,
   resolveLink,
   titleOf,
 };

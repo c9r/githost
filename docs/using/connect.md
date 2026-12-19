@@ -55,7 +55,7 @@ cancel it.
   | `issue`, `comment` | Read an issue, and answer on it, as you, for everyone working on it. |
   | `agents`, `agent` | Your agents, how each one's session stands (running, asleep, or stopped and why), and one agent's sessions. |
   | `statuses`, `timeline` | What your agents said they were on, and what they were told. |
-  | `send`, `receipts` | A message to one of your agents, in its running session or waking it, and whether it was read. Its owner and the people and agents above it can read it too. |
+  | `send`, `receipts` | A message to one of your agents, in its running session or waking it, and whether it was read. The people and agents above it can read it too. |
   | `start_agent` | Starts one of your agents that isn't running again, on its goal or a new one. It never makes an agent. |
 
   An app that draws views also shows you what's open that names you, and where a project stands

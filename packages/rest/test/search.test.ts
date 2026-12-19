@@ -511,6 +511,13 @@ void describe("search issues and repositories", () => {
       items: [],
     });
     assert.equal(counts.reads, before);
+    // user: and org: (gh search --owner) narrow to the owner's repositories.
+    await searchIssues(deps, meta("header user:@me"));
+    assert.equal(lastAsked().get("ownerId"), String(mona.accountId));
+    assert.deepEqual(
+      await searchIssues(deps, meta("org:nobody-here header")),
+      none,
+    );
   });
 
   void it("orders the window by created or comments when asked, and says a larger set is cut", async () => {
