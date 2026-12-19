@@ -146,6 +146,7 @@ const TIER_OF: Record<string, Tier> = {
   team_mention: "ready_for_you",
   assign: "ready_for_you",
   review_requested: "ready_for_you",
+  approval_requested: "ready_for_you",
   delegated: "ready_for_you",
   message: "ready_for_you",
   goal: "ready_for_you",
@@ -332,6 +333,7 @@ export function flat(text: string, max: number): string {
 const WHY: Record<string, string> = {
   assign: "assigned to you",
   review_requested: "your review is requested",
+  approval_requested: "its workflows wait for your approval",
   mention: "you're mentioned",
   team_mention: "your team is mentioned",
   comment: "you're in it",

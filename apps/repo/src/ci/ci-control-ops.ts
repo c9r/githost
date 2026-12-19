@@ -19,6 +19,7 @@ import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Issues from "../issues/issues.ts";
 import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -342,7 +343,16 @@ function approve(
     );
     if (refused !== null) fail(403, "forbidden", refused);
     CiRunsSql.setApproved(sql, runId, acting.actor, now);
-    CiJobsOps.recordRun(context, "runs.approved", run, acting.actor, now);
+    // It waits for nobody now: whoever was told hears so, unless the pull request has moved on to a
+    // newer head, whose runs wait in its place.
+    const on = CiDispatchOps.askedOn(sql, first.body, run);
+    const moved =
+      on.pull !== null &&
+      PullsSql.selectRow(sql, on.pull)?.headOid !== run.headOid;
+    CiJobsOps.recordRun(context, "runs.approved", run, acting.actor, now, {
+      approvers: moved ? [] : CiRunsSql.selectApprovers(sql, runId),
+      ...on,
+    });
     const dispatchId = queueRerun(
       sql,
       run,

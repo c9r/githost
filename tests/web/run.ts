@@ -4931,6 +4931,69 @@ jobs:
   );
 
   await check(
+    "pushes in a row to a pull request's head are one line in its conversation, with Compare; a force push is its own; axe-clean",
+    async () => {
+      const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
+        body: { name: "pushes", writers: ["builder"], readers: [] },
+      });
+      const r = url.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const w = join(tmp, "pushes");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      writeFileSync(join(w, "a.txt"), "zero\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "Zero");
+      await git(w, "push", "-q", r, "main", "main:work");
+      await git(w, "switch", "-q", "-c", "work");
+      writeFileSync(join(w, "a.txt"), "one\n");
+      await git(w, "commit", "-qam", "One");
+      await git(w, "push", "-q", r, "work");
+      const pr = await api<Pull>(
+        "POST",
+        "/api/v3/repos/acceptance/pushes/pulls",
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { title: "Count to three", head: "work", base: "main" },
+        },
+      );
+      const tips: string[] = [];
+      for (const n of ["two", "three", "four"]) {
+        writeFileSync(join(w, "a.txt"), `${n}\n`);
+        await git(w, "commit", "-qam", n);
+        await git(w, "push", "-q", r, "work");
+        tips.push((await git(w, "rev-parse", "HEAD")).trim());
+      }
+      await git(w, "reset", "-q", "--hard", "HEAD~1");
+      writeFileSync(join(w, "a.txt"), "three, again\n");
+      await git(w, "commit", "-qam", "Three again");
+      await git(w, "push", "-q", "-f", r, "work");
+      const at = `/acceptance/pushes/pull/${String(pr.number)}`;
+      const page = await until(
+        () => b.get(at),
+        (x) => x.html.includes("force-pushed"),
+        "the pushes in its conversation",
+      );
+      const first = tips[0]!;
+      const last = tips[2]!;
+      expect(
+        page.html.includes("pushed 3 times") &&
+          page.html.includes(last.slice(0, 7)) &&
+          !page.html.includes(`commit/${first}`),
+        "three pushes in a row are one line, up to the last",
+      );
+      expect(
+        /href="[^"]*\/compare\?base=[0-9a-f]{40}&amp;head=[0-9a-f]{40}"[^>]*>Compare</.test(
+          page.html,
+        ),
+        "the line compares the head before the first push with the last",
+      );
+      await audit(at, page.html);
+    },
+  );
+
+  await check(
     "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       await seedMq();
@@ -10981,6 +11044,40 @@ jobs:
         "the form doesn't offer ada-bot",
       );
       await audited(`${page}?give=1`, giving.html);
+      expect(
+        (await get(`${page}?give=1&to=ada%2Fada-bot`)).html.includes(
+          '<option value="ada/ada-bot" selected',
+        ),
+        "Give it opened for ada-bot doesn't choose her",
+      );
+      // Opened from an agent's page: Save a key says who it's for, and the save opens that key's Give it
+      // with the agent filled in. Saving alone gives it to nobody.
+      const forBot = await get(`${list}/new?agent=ada%2Fada-bot`);
+      expect(
+        forBot.html.includes('name="for" value="ada/ada-bot"') &&
+          text(forBot.html).includes("whether ada/ada-bot may use it"),
+        "Save a key from an agent's page doesn't name the agent",
+      );
+      const savedFor = await post(`${list}/new`, {
+        ...form,
+        name: "TIDEWATER_KEY_2",
+        hosts: "api.tidewater.example",
+        for: "ada/ada-bot",
+      });
+      const forTo = new URL(savedFor.location ?? "/", "http://x").searchParams;
+      expect(
+        savedFor.status === 303 &&
+          forTo.get("give") === "1" &&
+          forTo.get("to") === "ada/ada-bot",
+        `save for an agent: ${savedFor.status} ${String(savedFor.location)}`,
+      );
+      const forGone = await post((savedFor.location ?? "").split("?")[0]!, {
+        action: "remove",
+      });
+      expect(
+        forGone.status === 303,
+        `removing TIDEWATER_KEY_2: ${forGone.status}`,
+      );
       // A session opened with a token its person made signed in may give, as she may herself
       // (keys-store/12's rule); a token made by an agent or from another token may not, which
       // Repo's own tests pin.
@@ -13506,7 +13603,7 @@ jobs:
         `${rest}/items/${sketch}?fields=${target.id}`,
       );
       expect(
-        shows(redated.html, "Set Target") &&
+        shows(redated.html, "Set Target to Feb 1, 2027 on") &&
           JSON.stringify(dated).includes("2027-02-01"),
         `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
       );
@@ -15430,6 +15527,59 @@ jobs:
       inBudget(list, unnamed);
       v = await audit(list, unnamed.html);
       expect(v.length === 0, v.join("\n    "));
+      // A template: New project offers it, is:template finds it, and one made from it has its draft.
+      const pattern = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${alpha}){id}}}`);
+      const patternId = JSON.stringify(pattern.organization.projectV2.id);
+      await gql(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${patternId},title:"Write the release notes"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{markProjectV2AsTemplate(input:{projectId:${patternId}}){projectV2{id}}}`,
+      );
+      const offering = await b.get(list);
+      const chosen = must(
+        /<option value="(\d+)"[^>]*>alpha tasks</.exec(offering.html)?.[1],
+        "New project's choice of the template",
+      );
+      inBudget(list, offering);
+      v = await audit(list, offering.html);
+      expect(v.length === 0, v.join("\n    "));
+      const onlyTemplates = await b.get(
+        `${list}?query=is%3Aopen+is%3Atemplate`,
+      );
+      expect(
+        titles(onlyTemplates.html).join() === "alpha tasks" &&
+          shows(rows(onlyTemplates.html), "Template"),
+        `is:template lists ${titles(onlyTemplates.html).join(", ")}`,
+      );
+      const from = await b.post(list, {
+        op: "create",
+        title: "June release",
+        template: chosen,
+      });
+      inBudget(list, from);
+      const fromAt = must(from.location ?? undefined, "where the copy went");
+      const release = await b.get(`${fromAt}/views/1`);
+      expect(
+        from.status === 303 &&
+          shows(release.html, "June release") &&
+          shows(release.html, "Write the release notes"),
+        `a Project made from a template: ${from.status} ${from.location}, ${release.status}`,
+      );
+      const refusedCopy = await b.post(list, {
+        op: "create",
+        title: "Kept title",
+        template: "999999999",
+      });
+      expect(
+        refusedCopy.status === 200 &&
+          shows(refusedCopy.html, "Not created.") &&
+          refusedCopy.html.includes('value="Kept title"'),
+        `a template that's gone: ${refusedCopy.status}`,
+      );
+      inBudget(list, refusedCopy);
       // An org with none: the empty state alone.
       const empty = await b.get("/orgs/pl-empty/projects");
       expect(

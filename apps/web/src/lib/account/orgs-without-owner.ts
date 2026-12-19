@@ -6,15 +6,21 @@
 // The directory's copy of who owns what is told by each Tenant when it wakes, and one nobody uses may
 // not wake by itself, which is the kind this looks for. So while some haven't told, each look asks a few.
 //
-// Bounds, in subrequests: orgsWithoutOwner 2 (auth, the directory), and while some haven't told, 2 + ASKED
-// more (which they are, those few, the list again); nameOwner 3 (auth, the directory, the Tenant).
+// A person's page warns before an administrator revokes them (githost/githost#295): which organizations
+// they own alone, read the same way, and the revoke's own answer names those it left with none.
+//
+// Bounds, in subrequests: orgsWithoutOwner and ownsAlone 2 (auth, the directory), and while some haven't
+// told, 2 + ASKED more (which they are, those few, the list again); nameOwner 3 (auth, the directory, the
+// Tenant); revokePerson 3 (the directory, the caller's seal, the person's Account).
 import * as ServiceClient from "@githost/auth/service-client";
 import {
   orgsUntold,
   orgsWithoutOwner as listed,
+  ownedAlone,
   type OrgsWithoutOwner,
 } from "@githost/directory/org-owners";
-import { accountsByLogins } from "@githost/directory/read";
+import * as AgentsClient from "@githost/auth/agents-client";
+import { accountByLogin, accountsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Services } from "../services/request";
@@ -23,6 +29,11 @@ import type { Services } from "../services/request";
 const PAGE = 50;
 /** How many Tenants one look asks to tell their owners. */
 const ASKED = 4;
+
+const accountAccess = async (s: Services, on: string | null) => ({
+  AccountDomain: (await s.env()).AccountDomain,
+  token: on ?? undefined,
+});
 
 /** auth's word that the viewer is a site administrator; its 403 throws. */
 async function requireAdmin(s: Services): Promise<void> {
@@ -33,24 +44,15 @@ async function requireAdmin(s: Services): Promise<void> {
   });
 }
 
-/**
- * A page of them, newest first, with ids before `before` (null: from the newest), after asking a few
- * of the organizations that haven't told their owners, if any.
- */
-export async function orgsWithoutOwner(
+/** `read`'s answer, after asking a few of the organizations that haven't told their owners, if any. */
+async function settled(
   s: Services,
-  before: string | null,
+  read: () => Promise<OrgsWithoutOwner>,
 ): Promise<OrgsWithoutOwner> {
-  await requireAdmin(s);
-  const directory = await s.directory();
-  const read = (): Promise<OrgsWithoutOwner> => {
-    s.budget.spend("directory organizations without an owner");
-    return listed(directory, before === null ? null : Number(before), PAGE);
-  };
   const first = await read();
   if (first.complete) return first;
   s.budget.spend("directory organizations that haven't told");
-  const untold = await orgsUntold(directory, ASKED);
+  const untold = await orgsUntold(await s.directory(), ASKED);
   const tenant = {
     TenantDomain: (await s.env()).TenantDomain,
     token: await s.claim("repo", "admin"),
@@ -65,6 +67,58 @@ export async function orgsWithoutOwner(
     if (t.status === "rejected")
       console.error("orgs-without-owner: an organization's owners", t.reason);
   return await read();
+}
+
+/** A page of them, newest first, with ids before `before` (null: from the newest). */
+export async function orgsWithoutOwner(
+  s: Services,
+  before: string | null,
+): Promise<OrgsWithoutOwner> {
+  await requireAdmin(s);
+  const directory = await s.directory();
+  return settled(s, () => {
+    s.budget.spend("directory organizations without an owner");
+    return listed(directory, before === null ? null : Number(before), PAGE);
+  });
+}
+
+/** The organizations revoking the person `personId` would leave with no owner who can act. */
+export async function ownsAlone(
+  s: Services,
+  personId: number,
+): Promise<OrgsWithoutOwner> {
+  await requireAdmin(s);
+  const directory = await s.directory();
+  return settled(s, () => {
+    s.budget.spend("directory organizations owned alone");
+    return ownedAlone(directory, personId);
+  });
+}
+
+/**
+ * Revoke the person `login` and every agent they made, on the administrator's own sign-in (their
+ * Account asks the caller's whether they administer, and records the revoke as an administrator's).
+ * Its answer names the organizations it left with no owner who can act.
+ */
+export async function revokePerson(
+  s: Services,
+  login: string,
+): Promise<OrgsWithoutOwner> {
+  s.budget.spend("directory account by login");
+  const person = await accountByLogin(await s.directory(), login);
+  if (person === undefined || person.type !== "User")
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no such person",
+    });
+  const r = await s.withSeal(async (on) => {
+    s.budget.spend("auth revoke account");
+    return AgentsClient.revokeAccount(await accountAccess(s, on), {
+      accountId: person.id,
+    });
+  });
+  return r.withoutOwner ?? { organizations: [], more: false, complete: true };
 }
 
 /** What naming an owner came to: done, or why not, in words for the page. */

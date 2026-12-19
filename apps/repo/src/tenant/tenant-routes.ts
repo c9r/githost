@@ -277,6 +277,9 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [service(["auth"], "role-compare")],
     subrequests: 0,
+    // A page is at most 200 pairs of an agent and a repository, under 80 rows read each (measured on
+    // made-up Tenants in role-compare.test.ts). Writes none.
+    rows: { read: 16000, written: 0 },
     summary:
       "A page of every agent here against every repository here, its role by today's rule beside the one its own rows would give (?agentId=&repoId=, where the last page got to): Reach.RoleComparison, counts alone. It changes nothing, and goes when the new rule decides.",
   },
@@ -605,6 +608,18 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/approvers",
+    whileStopped: true,
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "Whom a run held for approval tells (?repoId=&except=): the people who administer the repository, by id, at most 20, never an organization or an agent, nor `except` (whose change it is).",
+    // Five sources of at most 20 each (reach-sql.ts administrators), the repository's row and its owner's.
+    rows: { read: 120, written: 0 },
   },
   {
     aspect: "reach",

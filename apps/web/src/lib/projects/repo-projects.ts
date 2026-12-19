@@ -6,13 +6,14 @@
 // owner (1, signed in and not the owner: whether its private Projects show), then the directory's
 // page of linked Projects with both counts (1, one batch); beside them, the record's first page of
 // project folders (1, for the Folders line) and, for a writer, what Link a project
-// offers, those linked already first (1). At most 6; linking or unlinking adds the one write and redirects first. New project
+// offers, those linked already first (1), and for who may make one, the owner's templates (1). At most 7; linking or unlinking adds the one write and redirects first. New project
 // makes the Project at the owner's Tenant (1) and links it here (1), then redirects to it.
 
 import type { AstroGlobal } from "astro";
 import {
   linkChoices,
   listedProjects,
+  ownerTemplates,
   type DirectoryProject,
   type LinkChoice,
   type ListPage,
@@ -39,6 +40,7 @@ import {
   PROJECTS_LISTED,
   projectHref,
   sortOf,
+  templateOf,
   TITLE_MAX,
   type ListSearch,
 } from "./project-lists";
@@ -77,6 +79,8 @@ export interface RepoProjectsTab {
   readonly linkable: Linkable | undefined;
   /** The viewer may make Projects for the repository's owner (it, or not outside it): New project. */
   readonly canCreate: boolean;
+  /** What New project can start from, for who may make one. */
+  readonly templates: readonly DirectoryProject[];
   /** A refused link or New project, said on the page. */
   readonly refused: Refused | undefined;
 }
@@ -86,6 +90,7 @@ export interface Refused {
   readonly op: "link" | "unlink" | "create";
   readonly text: string;
   readonly title: string;
+  readonly template: number | undefined;
 }
 
 export interface Linkable {
@@ -164,6 +169,7 @@ async function created(
     s,
     { id: found.view.repo.ownerId, login: owner },
     title,
+    templateOf(form),
   );
   if (typeof made === "string") return made;
   try {
@@ -218,6 +224,7 @@ export async function repoProjectsTab(
       op: create ? "create" : op === "unlink" ? "unlink" : "link",
       text: r,
       title: create ? field(form, "title", TITLE_MAX) : "",
+      template: create ? templateOf(form) : undefined,
     };
   }
   const query = listSearch(url.searchParams.get("query"));
@@ -234,6 +241,7 @@ export async function repoProjectsTab(
           query: query.words,
           closed: query.closed,
           visibility: query.visibility,
+          template: query.template,
           sort: sortOf(query),
           first: PROJECTS_LISTED,
           after: cursorOf(at),
@@ -244,8 +252,18 @@ export async function repoProjectsTab(
               first: LINKABLE_LISTED,
             })
           : undefined;
-        const [p, owned] = await Promise.all([listed, choices]);
-        return { p, owned, seen };
+        const canCreate =
+          seen.viewerId !== undefined &&
+          (seen.viewerId === ownerId || seen.insideOf === ownerId);
+        // Only an organization has templates: one the viewer is inside, and isn't.
+        const offered = canCreate && seen.insideOf !== undefined;
+        if (offered) s.budget.spend("directory templates");
+        const [p, owned, templates] = await Promise.all([
+          listed,
+          choices,
+          offered ? ownerTemplates(dir, ownerId, seen) : [],
+        ]);
+        return { p, owned, templates, canCreate };
       }),
       onRepo(s, "repo projects", (a) =>
         RecordClient.listProjects(a, found.repoId, "", null),
@@ -254,7 +272,7 @@ export async function repoProjectsTab(
     return { page, record };
   });
   if (data instanceof Response) return data;
-  const { seen, owned } = data.page;
+  const { owned, templates, canCreate } = data.page;
   return {
     name,
     found,
@@ -264,9 +282,8 @@ export async function repoProjectsTab(
     folders: data.record.projects.some((p) => p.path !== ""),
     foldersHref: boardPath(name),
     linkable: owned === undefined ? undefined : { q: linkQ, ...owned },
-    canCreate:
-      seen.viewerId !== undefined &&
-      (seen.viewerId === ownerId || seen.insideOf === ownerId),
+    canCreate,
+    templates,
     refused,
   };
 }
