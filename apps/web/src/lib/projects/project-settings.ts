@@ -13,7 +13,7 @@ import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
 import { formText } from "../form";
-import { orgPath, profilePath } from "../format";
+import { ownerProjectsPath } from "../format";
 
 export interface SettingsPage {
   readonly view: ProjectView;
@@ -92,7 +92,7 @@ const said = (
 
 /**
  * A settings form's write, then where to go: the settings again with what happened, or, once the
- * Project is deleted, its owner's page. Undefined when the route names no Project the viewer sees.
+ * Project is deleted, its owner's Projects list. Undefined when the route names no Project the viewer sees.
  */
 export async function settingsWrite(
   s: Services,
@@ -122,9 +122,11 @@ export async function settingsWrite(
       const was = await onProject(s, "project delete", (a) =>
         ProjectsClient.remove(a, found.id),
       );
-      const owner = was.project.ownerLogin;
-      const to = route.kind === "orgs" ? orgPath(owner) : profilePath(owner);
-      return `${to}?${new URLSearchParams({ done: `${was.project.title} is deleted.` }).toString()}`;
+      return said(
+        ownerProjectsPath(route.kind, was.project.ownerLogin),
+        "done",
+        `${was.project.title} is deleted.`,
+      );
     }
     const patch: ProjectPatch =
       action === "about"

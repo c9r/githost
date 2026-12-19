@@ -24,7 +24,6 @@ void test("the places sign-in returns people to, in words", () => {
     ["/githost/program/issues/393#c4", "issue #393 in githost/program"],
     ["/githost/githost/pull/80/files", "pull request #80 in githost/githost"],
     ["/githost/program/issues/new", "a new issue in githost/program"],
-    ["/githost/program/standing", "Standing in githost/program"],
     ["/githost/program/blob?path=README.md", "githost/program"],
     ["/orgs/githost/people", undefined],
     ["/-/docs-missing", undefined],

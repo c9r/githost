@@ -4,6 +4,7 @@
 // self-hosted runners in settings. New runner (`?new=1`) registers one and shows its credential
 // once, in this response. On auth's runner client (lib/account/runners.ts): the list, two calls; the Claude key, two more.
 import Flash from "../../../components/Flash.astro";
+import OwnersOnly from "../../../components/OwnersOnly.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import ClaudeKey from "../../../components/runners/ClaudeKey.astro";
 import RunnerList from "../../../components/runners/RunnerList.astro";
@@ -22,7 +23,10 @@ const owner = { id: viewerRef(services).accountId, login: me?.name ?? "", type: 
 let formError: string | null = null;
 let created: { runner: Runner; token: string } | null = null;
 let refused: ClaudeRefusal | undefined;
-if (Astro.request.method === "POST") {
+// Auth gives an agent no runners, so nothing is asked of it: the page says whose they are.
+const ownersOnly = me?.kind === "agent";
+if (ownersOnly) Astro.response.status = 403;
+if (!ownersOnly && Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const c = await claudePost(services, { id: owner.id, login: owner.login, org: false }, here, form);
   if (c !== undefined && "redirect" in c) return Astro.redirect(c.redirect, 303);
@@ -36,17 +40,19 @@ if (Astro.request.method === "POST") {
     else created = { runner: r.created, token: r.token };
   }
 }
-const [runners, claude] = await Promise.all([listRunners(services, owner), readClaudeKey(services, owner.id)]);
+const read = ownersOnly ? null : await Promise.all([listRunners(services, owner), readClaudeKey(services, owner.id)]);
 const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
 const note = flash(Astro.url);
 ---
+{read === null ? <OwnersOnly agent={me?.name ?? ""} what="runners" /> : (
 <SettingsLayout title="Where agents run" current="runners">
   <PageHeader title="Where agents run">
-    <Fragment slot="description">{claude.containers ? "On githost, with your Claude key, or on computers of yours." : "Computers of yours that run your agents’ sessions. One takes work from githost when it’s on; nothing listens on a port."}</Fragment>
+    <Fragment slot="description">{read[1].containers ? "On githost, with your Claude key, or on computers of yours." : "Computers of yours that run your agents’ sessions. One takes work from githost when it’s on; nothing listens on a port."}</Fragment>
   </PageHeader>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-    <ClaudeKey claude={claude} here={here} whose="your" me={me?.name ?? null} refused={refused} />
-    <RunnerList runners={runners} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose="you" />
+    <ClaudeKey claude={read[1]} here={here} whose="your" me={me?.name ?? null} refused={refused} />
+    <RunnerList runners={read[0]} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose="you" />
   </div>
 </SettingsLayout>
+)}

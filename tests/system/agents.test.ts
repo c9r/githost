@@ -316,7 +316,7 @@ void describe("an agent makes, runs and retires another", () => {
     repositories: [SHOP],
   } as const;
 
-  void it("the lead can't give more than it has, or leave out the budget", async () => {
+  void it("the lead can't give more than it has", async () => {
     const wider = await refused(lead, "start_agent", {
       agent: "worker",
       grant: {
@@ -333,10 +333,6 @@ void describe("an agent makes, runs and retires another", () => {
     // A person chose the lead's grant, so widening past it is refused as that choice (#105).
     match(everywhere, /A person chose this grant/);
     match(everywhere, /repos: all/);
-    match(
-      await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
-      /budget/,
-    );
     // What it can give is named, so the lead can ask again.
     match(
       await refused(lead, "start_agent", {

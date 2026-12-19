@@ -6,7 +6,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
 import migration0003 from "../../migrations/merge/0003-merge-base.sql";
-import migration0004 from "../../migrations/merge/0004-owners-asked.sql";
+import ownersAsked0001 from "../../migrations/owners-asked/0001-owners-asked.sql";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -22,7 +22,12 @@ const mergeMigrations: readonly Migration[] = [
     sql: migration0002,
   },
   { aspect: "merge", version: 3, name: "merge-base", sql: migration0003 },
-  { aspect: "merge", version: 4, name: "owners-asked", sql: migration0004 },
+  {
+    aspect: "owners-asked",
+    version: 1,
+    name: "owners-asked",
+    sql: ownersAsked0001,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */

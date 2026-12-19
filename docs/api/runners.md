@@ -203,7 +203,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<i
 A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose
 computer it is and whom to ask ("Ask maya to add maya/helper on studio laptop's page"), and a start that names no runner is never given it. What someone started before they
 were taken off goes on, and can be woken: [stop](#start-an-agent-on-a-runner) it to end it. githost keeps
-every change, who made it and when. Missing: the list on the computer's page in Settings, the New agent
+every change, who made it and when. The list is also on the computer's page, in Settings › Where agents
+run; an organization's is in the organization's settings, for its owners. Missing: the New agent
 form offering your computers, and seeing what someone runs there as you take them off.
 
 ## Start an agent on a runner

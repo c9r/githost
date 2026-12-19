@@ -3,8 +3,9 @@
  * An agent's pull requests as one of its page's sections shows them (lib/account/agent-pulls.ts):
  * each its title and where, then the evidence it carries (its size, its checks, its reviews), when,
  * and the one act beside it. "ready": put in front of the viewer, with Review. "wrong": what's
- * wrong in a few words, the failing checks named, with Open #N. "landed": merged, with its size and
- * checks as they were, no act. "open": the rest of what it has open, with whose move it is.
+ * wrong in a few words, the failing checks named, with Open #N. "landed": merged, with its size,
+ * its checks and its review, each said when it's missing too (no checks on record, no review), since what a
+ * merge went in without is what a person looks for; no act. "open": the rest of what it has open, with whose move it is.
  *
  * "ready" also takes its questions to the viewer (`asks`, lib/account/work.ts asksOf), first, each
  * in its own words whole, with Reply.
@@ -12,7 +13,7 @@
  * @example <PullRows pulls={shown.ready} asks={asks} as="ready" labelledby="ready-h" />
  */
 import type { AgentPull } from "../../lib/account/agent-pulls";
-import { troubles } from "../../lib/account/agent-pulls";
+import { mergedWithout, troubles } from "../../lib/account/agent-pulls";
 import type { AskRow } from "../../lib/account/work";
 import { pullPath } from "../../lib/format";
 import Button from "../Button.astro";
@@ -56,7 +57,9 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
             {p.additions !== undefined && p.deletions !== undefined && <span class="pull-size"><span class="add">+{n(p.additions)}</span> <span class="del">−{n(p.deletions)}</span>{p.files !== undefined && <> in {p.files === 1 ? "1 file" : `${n(p.files)} files`}</>}</span>}
             {as !== "wrong" && p.checks === "passing" && <span class="pull-checks is-ok"><Icon name="check" size={12} /> checks pass</span>}
             {as !== "wrong" && p.checks === "pending" && <span class="pull-checks">checks running</span>}
+            {as === "landed" && p.checks === "failing" && <span class="pull-checks is-bad"><Icon name="x" size={12} /> {p.failing.length > 0 ? <>failing: {p.failing.map((f, i) => <>{i > 0 && ", "}{f.url !== undefined ? <a href={f.url}>{f.name}</a> : f.name}</>)}</> : "checks fail"}</span>}
             {as !== "wrong" && p.review === "approved" && <span>approved</span>}
+            {as === "landed" && mergedWithout(p).map((w) => <span>{w}</span>)}
             {as === "ready" && ASKED[p.move] !== "" && <span class="pull-asked">{ASKED[p.move]}</span>}
             {as === "open" && p.draft && <span>draft</span>}
             {as === "open" && !p.draft && p.move === "reviewers" && p.moveBy.length > 0 && <span>review asked of {p.moveBy.join(", ")}</span>}
@@ -91,6 +94,7 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
   .add { color: var(--fg-success); }
   .del { color: var(--fg-danger); }
   .pull-checks.is-ok { color: var(--fg-success); }
+  .pull-checks.is-bad, .pull-checks.is-bad a { color: var(--fg-danger); }
   .pull-checks :global(svg) { vertical-align: -1px; }
   .pull-asked { color: var(--fg-default); }
   @media (max-width: 33.99rem) {

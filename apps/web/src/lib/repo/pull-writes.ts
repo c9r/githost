@@ -1,10 +1,10 @@
 // The pull request forms' writes (collab-forms.ts PullWrites) on repo's typed clients: reviews and
 // line comments on the pulls client, the merge on the merge client, the queue on the merge-queue
 // client, and decisions on the decisions client. Each write is one call with the viewer's seal
-// (onRepo); naming someone (a decision handed on, a review's @mentions) adds one directory read for
+// (onRepo); naming someone (a reviewer asked, a review's @mentions) adds one directory read for
 // their ids, and submitting a pending review one more for its drafts, which tell no one until then.
 import { leftOutNotice } from "@githost/rest/bodies";
-import { mentionsOf, noOne } from "./collab-writes";
+import { mentionsOf, noOne, repoIssueWrites } from "./collab-writes";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -68,12 +68,6 @@ export function repoPullWrites(
   number: number,
 ): PullWrites {
   const { repoId, full } = repo;
-  /** Whom a form names, as an account id: a 422 for no one by that name. */
-  const idFor = async (login: string): Promise<number> => {
-    const id = (await accountIds(s, [login])).get(login.toLowerCase());
-    if (id === undefined) throw refused(noOne([login]));
-    return id;
-  };
   const act = async (
     id: number,
     input: Parameters<typeof DecisionsClient.actOnDecision>[3],
@@ -118,24 +112,7 @@ export function repoPullWrites(
           ),
         );
     },
-    askDecision: async (to, note) => {
-      const askedOf = await idFor(to);
-      await onRepo(s, "repo decision ask", (a) =>
-        DecisionsClient.askDecision(a, repoId, {
-          kind: "merge",
-          subject: number,
-          askedOf,
-          question: note ?? null,
-        }),
-      );
-    },
-    delegateDecision: async (id, to, note) => {
-      await act(id, {
-        action: "delegate",
-        to: await idFor(to),
-        note: note ?? null,
-      });
-    },
+    comment: (body) => repoIssueWrites(s, repo, number).comment(body),
     answerDecision: async (id, verdict, note) => {
       // A note on a review is the review's body, so it tells whom it names.
       const told = await mentionsOf(s, full, [note]);

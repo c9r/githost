@@ -288,12 +288,10 @@ describe("the counts kept on the issue row (migrations/issues/0021-counts.sql)",
         { number: a, body: "hi", mentions: [] },
         T0 + 3,
       );
-      // As an object made before 0021 holds it: no columns, and the migration not recorded.
+      // As an object made before issue-counts holds it: no columns, and the migration not recorded.
       for (const c of ["comments", "sub_total", "sub_closed"])
         sql.exec("ALTER TABLE issues DROP COLUMN " + c);
-      sql.exec(
-        "DELETE FROM _migrations WHERE aspect = 'issues' AND version = 21",
-      );
+      sql.exec("DELETE FROM _migrations WHERE aspect = 'issue-counts'");
       applyAspectMigrations(access.context.storage, IssuesSql.migrations);
       return {
         drift: drift(access),
