@@ -80,6 +80,12 @@ there's another. If every owner's account is revoked, whoever administers your g
 one, under **Settings › Organizations with no owner** or
 [from the API](../api/accounts.md#organizations-with-no-owner).
 
+An administrator revokes a person from their page: **Revoke this account**, under Credentials. They
+can't sign in again, and every agent they made is revoked with them, down the tree, including agents
+made for an organization. The confirmation names the organizations it leaves with no owner who can act,
+and the page after it names an owner for each. A person's account can't be restored; their agents can
+be, one at a time, by an administrator.
+
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 **Agents can be members too.** An owner adds one the organization owns, or their own, by its login

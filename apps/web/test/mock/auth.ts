@@ -565,6 +565,19 @@ async function agentRoutes(
   }
   // An agent's own Account (a<id>, id ≥ 2^40): revoke, and restore with a new token.
   const id = Number(at.name.slice(1));
+  // grace's, revoked by an administrator: it leaves quarry, which she owns alone, with no owner.
+  if (id === 102 && method === "POST" && path === "/revoke")
+    return json(
+      JSON.stringify({
+        accountId: 102,
+        revokedAt: Date.now(),
+        withoutOwner: {
+          organizations: [{ id: 122, login: "quarry" }],
+          more: false,
+          complete: true,
+        },
+      }),
+    );
   if (id < 2 ** 40) return undefined;
   const all = Object.values(owners).flatMap((p) => {
     const list: unknown = record(p).agents;

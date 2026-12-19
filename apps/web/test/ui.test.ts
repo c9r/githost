@@ -828,6 +828,36 @@ void describe("server rendering", () => {
       new URL(cut.headers.get("location")!, base).searchParams.get("done")!,
       /grace is signed out everywhere: 2 credentials ended/,
     );
+    // …and revokes her account, behind a confirmation that names quarry, which she owns alone, and
+    // says it can't be undone; then names an owner for quarry on the page that lists them.
+    assert.match(
+      graceCreds,
+      /Revoke this account[\s\S]*?href="\/grace\?confirm=revoke-person#credentials"/,
+    );
+    const asked = await (await get("/grace?confirm=revoke-person")).text();
+    assert.match(asked, /It leaves quarry with no owner who can act/);
+    assert.match(
+      asked,
+      /every agent those made, including agents made for an organization/,
+    );
+    assert.match(asked, /A person's account can't be restored/);
+    const revoke = await fetch(`${base}/grace`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "revoke-person" }),
+      headers: {
+        ...as(SESSION),
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(revoke.status, 303);
+    const after = new URL(revoke.headers.get("location")!, base);
+    assert.equal(after.pathname, "/settings/instance/organizations");
+    assert.match(
+      after.searchParams.get("done")!,
+      /grace is revoked, with every agent they made\. They can't sign in again\. It left 1 organization with no owner who can act/,
+    );
     // Her own notes, which ada reads; her grants elsewhere are hers to see (gap person-repos).
     assert.match(grace, /Repositories<\/dt><dd[^>]*>1</);
     // The live tail: one account's acts since a tail; none, and the feed says where to start; a

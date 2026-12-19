@@ -137,6 +137,8 @@ export interface PersonRead {
   readonly bio: string;
   readonly createdAt: number;
   readonly siteAdmin: boolean;
+  /** A site administrator revoked them: they can't sign in, and it can't be undone. */
+  readonly revoked: boolean;
 }
 
 /** The person `login` names; null for no account, or one that isn't a person's. */
@@ -157,6 +159,7 @@ export async function personRead(
     bio: v.bio,
     createdAt: v.createdAt,
     siteAdmin: v.siteAdmin,
+    revoked: v.revokedAt !== null,
   };
 }
 
