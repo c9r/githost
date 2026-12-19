@@ -322,11 +322,19 @@ and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/s
 …/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
 write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
 `parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
-one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+one read; its `addSubIssue` (by id or URL), `removeSubIssue` and `reprioritizeSubIssue` mutations write
+them. GitHub names a sub-issue by its `id`, and so does
+githost ("Ids", below), so its number is refused there. GitHub's rules hold: at
 most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
 loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
-its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+its parent so far; GitHub also allows one in another repository of the same owner. An issue file's parent is its front
 matter's, as above, and it is no sub-issue.
+
+**Ids.** An issue's or pull request's `id` is one number across githost, as on GitHub, in REST, webhooks
+and a workflow's event: its repository's id times 4,194,304, plus its `number`. Treat it as opaque, and
+keep it in 64 bits (a JavaScript number holds it exactly). It stays the same when a repository is renamed.
+Everywhere a path or a person names an issue, it's the `number`. GraphQL's `databaseId` is 32-bit, so it's
+null for an id that doesn't fit; `fullDatabaseId` is the whole of it.
 
 **Issue dependencies.** An issue can be blocked by others, in GitHub's REST and GraphQL shapes:
 `GET …/issues/:n/dependencies/blocked_by` and `…/dependencies/blocking` (the latest linked first),
@@ -337,7 +345,8 @@ blocked while `blocked_by` is above 0. Closing the blocker unblocks it and the l
 `Issue.blockedBy`, `blocking` and `issueDependenciesSummary`, and the `addBlockedBy` and
 `removeBlockedBy` mutations. Writing them takes triage. An issue is blocked by at most 50 and blocks
 at most 50, never itself, and never in a loop: a link that would make one is refused with 422, saying
-which issues (it looks through up to 200 linked issues). A pull request and an issue file have none. `issue_id` is the issue's number,
+which issues (it looks through up to 200 linked issues). A pull request and an issue file have none.
+`issue_id` is the issue's `id`,
 as for sub-issues. A dependency on another repository's issue, which GitHub has, is missing so far.
 
 **Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
