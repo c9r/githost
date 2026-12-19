@@ -277,6 +277,9 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [service(["auth"], "role-compare")],
     subrequests: 0,
+    // A page is at most 200 pairs of an agent and a repository, under 80 rows read each (measured on
+    // made-up Tenants in role-compare.test.ts). Writes none.
+    rows: { read: 16000, written: 0 },
     summary:
       "A page of every agent here against every repository here, its role by today's rule beside the one its own rows would give (?agentId=&repoId=, where the last page got to): Reach.RoleComparison, counts alone. It changes nothing, and goes when the new rule decides.",
   },
