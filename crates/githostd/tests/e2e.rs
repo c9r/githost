@@ -1184,6 +1184,38 @@ fn a_session_started_without_the_plugin_isnt_woken_once_its_agent_has_a_budget()
     drop(r);
 }
 
+/// What refuses a new session is asked before the old one is ended. On a computer whose Claude Code has
+/// since become too old to keep an agent to its own files, the agent goes on in the session it has.
+#[test]
+fn a_renewal_refused_for_an_old_claude_code_leaves_the_session_running() {
+    let fake = Fake::start();
+    fake.agent("dana", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dana")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dana/.fake-claude.json"),
+        json!({ "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dana" }, "session": "s-dana-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+
+    std::fs::create_dir_all(r.home.join("claude/fake")).unwrap();
+    std::fs::write(r.home.join("claude/fake/version"), "2.1.0").unwrap();
+    fake.push_job(
+        json!({ "id": "d2", "kind": "fresh", "agent": { "login": "dana" }, "session": "s-dana-2", "ends": "s-dana-1" }),
+    );
+    let a = ack_of(&fake, "d2", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(a["error"].as_str().unwrap().contains("2.1.0"), "{a}");
+    assert!(a.get("ended").is_none(), "{a}");
+    let st: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("state.json")).unwrap()).unwrap();
+    assert_eq!(st["sessions"]["s-dana-1"]["state"], "running", "{st}");
+}
+
 /// A renewal done here whose answer githost never heard. Asked for work first, githost would give up
 /// on a job long unanswered: it would put back the session that ended, and have the new one stopped.
 #[test]

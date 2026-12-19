@@ -753,7 +753,11 @@ function readsHandler(
         ? []
         : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
     });
-    return { found } satisfies ReadableAnswer;
+    return {
+      asOf: 0,
+      unread: { names: [], ids: [] },
+      found,
+    } satisfies ReadableAnswer;
   }
   if (method === "GET" && url.pathname === "/reads/search") {
     READS_ASKED.push(url);
@@ -932,6 +936,14 @@ const inboxMutes: readonly Inbox.Mute[] = [
   },
   { ...REPO_MUTE, key: String(GONE), repoId: GONE, label: "hubber/gone" },
 ];
+/** Thread 2 is muted. */
+const THREAD_MUTE: Inbox.Mute = {
+  ...REPO_MUTE,
+  kind: "thread",
+  key: "2",
+  label: "Muted",
+  createdAt: 0,
+};
 export const WATCH = OWNER_WATCH;
 const inboxWatches: readonly Inbox.Watch[] = [
   WATCH,
@@ -995,6 +1007,12 @@ function inboxHandler(calls: InboxCall[]): Handler {
         },
       } satisfies Inbox.TakeAnswer;
     if (key === "POST /deliveries" && p[2] === "ack") return null;
+    if (key === "GET /mutes" && p.length === 3)
+      return (
+        [...inboxMutes, THREAD_MUTE].find(
+          (m) => m.kind === p[1] && m.key === p[2],
+        ) ?? throwNotFound()
+      );
     if (key === "GET /mutes") {
       const page = inboxPage(inboxMutes, url, "3");
       return { mutes: page.items, next: page.next } satisfies Inbox.MutesAnswer;

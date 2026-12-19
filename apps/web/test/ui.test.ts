@@ -634,6 +634,13 @@ void describe("server rendering", () => {
     // Words to it: a message by default, or a comment on atlas#3, where its status says the work is.
     assert.match(on, /role="tab"[^>]*aria-selected="true"[^>]*>Message</);
     assert.match(on, /role="tab"[^>]*>Comment on #3</);
+    // What it's for, one quiet line at the top, set by the viewer; opened, its issue and its brief.
+    assert.match(
+      page,
+      /class="goal-sentence"[^>]*>Atlas(?:'|&#39;)s index loads in under a second</,
+    );
+    assert.match(page, /Set by you/);
+    assert.match(page, /class="goal-body"[^>]*>Measure first\.\nThen fix/);
     // Who else reads a message: everyone above it, by name, the viewer left out.
     assert.match(
       on,
@@ -1552,6 +1559,20 @@ void describe("server rendering", () => {
     assert.equal(gone.status, 404);
   });
 
+  void test("a message from an agent shows what you've sent it since, from its timeline (program#185)", async () => {
+    const res = await fetch(`${base}/notifications/45`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(
+      page,
+      /It keeps quoted commas whole\.[\s\S]*?replied[\s\S]*?Thanks, I(?:'|&#39;)ll review it this afternoon\.[\s\S]*?Reply to ada\/builder-1/,
+    );
+    // What was sent before the message isn't under it.
+    assert.doesNotMatch(page, /Start on the parser when you can/);
+  });
+
   void test("an inbox narrowed to one repository says it's that one that's empty, and leads back to all", async () => {
     const res = await fetch(
       `${base}/notifications?view=participating&repo=acceptance%2Fempty-repo`,
@@ -1596,8 +1617,9 @@ void describe("server rendering", () => {
     assert.match(page, /A CSV toolkit written by agents\./);
     // A first page counts.
     assert.match(page, /<h2 id="results-h"[^>]*>1 repository<\/h2>/);
-    // identify, the unread count, and the merged reads' search.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+    // identify, the unread count, the merged reads' search, and the directory for an owner named "atl".
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "4");
+    assert.doesNotMatch(page, /See atl's repositories/);
     // Qualifiers reach repo: org: narrows to the owner, pushed:'s ">" isn't code, and one repo
     // doesn't answer is said.
     const ask = async (q: string): Promise<string> =>
@@ -2074,14 +2096,64 @@ void describe("server rendering", () => {
       past.headers.get("location"),
       "/acceptance/atlas/actions/jobs/22",
     );
-    // A check run that isn't a job's: its commit.
-    const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
+    // A job's check run (the API's id for it) is its job's page.
+    const asCheck = await fetch(`${base}/acceptance/atlas/runs/22`, {
       redirect: "manual",
       headers: { cookie: `githost_session=${SESSION}` },
     });
-    assert.equal(check.status, 302);
-    assert.match(check.headers.get("location") ?? "", /\/commit\/c{40}$/);
+    assert.equal(asCheck.status, 302);
+    assert.equal(
+      asCheck.headers.get("location"),
+      "/acceptance/atlas/actions/jobs/22",
+    );
     assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
+  });
+
+  void test("a check run a tool reported has a page: what it said first, its annotations at their lines, who reported it and on what", async () => {
+    const page = async (path: string) => {
+      const res = await fetch(base + path, {
+        redirect: "manual",
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      return {
+        status: res.status,
+        at: res.headers.get("location"),
+        html: await res.text(),
+      };
+    };
+    const lint = await page("/acceptance/atlas/runs/30");
+    assert.equal(lint.status, 200);
+    const said = lint.html.indexOf("1 warning");
+    assert.ok(said > 0, "its title");
+    // Its annotation, linked to the file at its line, before who reported it.
+    const note = lint.html.indexOf("fields is not defined");
+    assert.ok(note > said, "its annotation, after the title");
+    assert.match(
+      lint.html,
+      /href="\/acceptance\/atlas\/blob\?ref=c{40}&amp;path=src%2Fparse\.ts#L3"/,
+    );
+    assert.ok(
+      lint.html.indexOf("Reported by") > note,
+      "who reported it, after what it said",
+    );
+    assert.match(lint.html, /href="\/acceptance\/atlas\/commit\/c{40}"/);
+    // Its next page is empty; a cursor that isn't one reads from the first.
+    assert.equal((await page("/acceptance/atlas/runs/30?after=1")).status, 200);
+    const bad = await page("/acceptance/atlas/runs/30?after=nope");
+    assert.equal(bad.status, 302);
+    assert.equal(bad.at, "/acceptance/atlas/runs/30");
+    // githost's own check: its summary rendered as a comment is, its HTML never run; reported by
+    // githost; and a details address that isn't the web's is no link.
+    const overlaps = await page("/acceptance/atlas/runs/31");
+    assert.equal(overlaps.status, 200);
+    assert.ok(overlaps.html.includes("Overlaps fix/quotes on 1 file"));
+    assert.ok(overlaps.html.includes("fix/quotes also changes"));
+    assert.ok(!overlaps.html.includes("<script>alert(1)"));
+    assert.ok(!overlaps.html.includes("javascript:alert"));
+    assert.match(overlaps.html, /githost\[bot\]/);
+    // None for a check run that isn't, or an id that isn't one.
+    assert.equal((await page("/acceptance/atlas/runs/999")).status, 404);
+    assert.equal((await page("/acceptance/atlas/runs/x1")).status, 404);
   });
 
   void test("a repository's Commits search shows the commits that match, and says why a query can't be read", async () => {
@@ -4258,7 +4330,7 @@ void describe("server rendering", () => {
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
     assert.match(
       mine,
-      /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
+      /Added to<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
     );
     // Revoked last, as main lists them, saying when it was created: its grants stay while it's
     // revoked, so no count reads as none.

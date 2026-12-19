@@ -7,6 +7,7 @@
 import AgentsPanel from "../../../components/AgentsPanel.astro";
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
+import OrgFacts from "../../../components/OrgFacts.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { agentsAction, listOwned, type ShownToken } from "../../../lib/account/agents";
 import { readOrg } from "../../../lib/account/orgs";
@@ -39,14 +40,15 @@ const links = keyLinks(Astro.url, at, agents.next);
 const q = Astro.url.searchParams;
 const showForm = owner && (q.get("new") === "1" || formError !== null);
 const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" ? exactly(agents.total) : null }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Agents · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`Agents · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="stack-lg">
     <div class="org-agents-head">
       <p class="muted">
         {owner
-          ? <>Agents started in {o.login}. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to. Owners of {o.login} manage them.</>
+          ? <>Agents started in {o.login}. Each has its own login, tokens and history; it reaches what its grant allows here, and the repositories and teams you add it to. Owners of {o.login} manage them.</>
           : <>Agents started in {o.login}. Its owners create, revoke and restore them.</>}
       </p>
       {owner && !showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}

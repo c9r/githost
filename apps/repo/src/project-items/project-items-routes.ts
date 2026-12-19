@@ -17,6 +17,9 @@ const PROJECT_ITEMS = service(["repo"], "project-items");
 /** A reader of the issue, as GET /issues/:n takes one. */
 const READ = [anonymous, principal, job, service(FRONTS, "collab")];
 
+/** A Project brought back from a backup, telling a repository restored with it (projects-restore.ts). */
+const RESTORED = service(["repo"], "project-restored");
+
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   {
     aspect: "project-items",
@@ -29,6 +32,17 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
       "A Project adding up to MAX_BATCH_ADD issues and pull requests here at once (Projects.BatchJoin {projectId, items: [{number, itemId, status}]}): each is read as the person may read it (issues:read or pulls:read), and its membership recorded with its Status, in one transaction; to a folder's Project, the person's paths must cover its folder (the path rule; 403 for the whole batch). Projects.BatchJoinAnswer: those joined, and the numbers that aren't there, are issue files, or the person can't read, together.",
     // Three issues measured 25 read and 6 written, about 3 and 2 an issue: so for MAX_BATCH_ADD, 50.
     rows: { read: 240, written: 150 },
+  },
+  {
+    aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/restored/:projectId(\\d+)",
+    accepts: [RESTORED],
+    subrequests: 0,
+    summary:
+      "A restored Project's items here {items: [{number, itemId, status}], folder, autoAdd}, at most a Project's: the memberships recorded, the folder it's the board of, and whether an auto-add of its that's on takes from here. A number with no issue or pull request here is passed over. 204.",
+    // At most a Project's items (Projects.MAX_ITEMS, 50,000): each one's issue looked up and its membership written.
+    rows: { read: 150_010, written: 150_010 },
   },
   {
     aspect: "project-items",
@@ -47,6 +61,8 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     accepts: READ,
     // can() 2.
     subrequests: 2,
+    // The numbers (≤ 20) and the memberships they find, at most PROJECTS_OF_ROWS, by key.
+    rows: { read: 240, written: 0 },
     summary:
       "Which Projects the issues ?numbers= (comma-separated, at most 20) are items of (issues:read): each Project id with the numbers it holds, most first (ProjectItemsSql.ProjectsOf). One read for Home's \"What comes first\", whatever the number of Projects; which of them the caller may see is the Projects' to say.",
   },

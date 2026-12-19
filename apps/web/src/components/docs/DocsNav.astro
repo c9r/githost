@@ -4,17 +4,17 @@
  * the tabs mark theirs (a bar and weight, aria-current). Shown as the left column from 1024px, and
  * inside the "Contents" disclosure on narrower screens.
  */
-import { allPages, type NavGroup } from "../../lib/docs/pages";
+import type { Section } from "../../lib/docs/sections";
 
 interface Props {
-  groups: NavGroup[];
+  groups: readonly { section: Section; pages: readonly { href: string; title: string }[] }[];
+  /** The docs home's own title, as every other page is listed. */
+  home: string;
   current: string;
   /** Distinguishes the two copies' landmark names and heading ids. */
   id: string;
 }
-const { groups, current, id } = Astro.props;
-// The docs home by its own title, as every other page is listed.
-const home = (await allPages()).find((p) => p.id === "index")?.title ?? "Docs";
+const { groups, home, current, id } = Astro.props;
 ---
 <nav class="docs-nav" aria-label={id === "side" ? "Documentation" : "Documentation contents"}>
   <a class="docs-nav-home" href="/docs" aria-current={current === "/docs" ? "page" : undefined}>{home}</a>

@@ -53,6 +53,9 @@ import { matchRoute } from "../../repo/src/route-guard.ts";
 import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
 import { ACCOUNT_ROUTES } from "../../auth/src/routes.ts";
 
+/** The readable read when every owner answered. */
+const ALL_READ = { asOf: 0, unread: { names: [], ids: [] } };
+
 /** Each route table mcp calls, by the fakes' name for it, and who opens its claims. */
 const CALLED: Readonly<
   Record<
@@ -1007,6 +1010,7 @@ const SCOUT_STATUS: Said.Val = {
   at: Date.UTC(2026, 11, 3),
   text: "Moving the carriers",
   issue: { number: 7 },
+  first: null,
   removed: null,
 };
 
@@ -1878,6 +1882,7 @@ function answerFor(s: Sent): Answer {
     return {
       status: 200,
       body: {
+        ...ALL_READ,
         found: [{ asked: "mona/kiosk", repo: KIOSK }],
       } satisfies Reads.ReadableAnswer,
     };
@@ -2387,6 +2392,7 @@ describe("each tool", () => {
         {
           text: "Moving the carriers for mona/kiosk#7, then #9",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+          copies: [],
         },
       ],
       [
@@ -2399,6 +2405,7 @@ describe("each tool", () => {
           at: Date.UTC(2026, 11, 3),
           text: "Moving the carriers",
           issue: { number: 7 },
+          first: null,
         },
       ],
     ]);
@@ -2408,7 +2415,84 @@ describe("each tool", () => {
     expect(w.repoCalls().at(-1)?.body).toEqual({
       text: "On it",
       issue: null,
+      copies: [],
     });
+  });
+
+  it("status gives a copy to every repository its words name that the agent reads, 5 in all, and says who reads it in each", async () => {
+    // mona/r1 to mona/r6 are readable, beside mona/kiosk; mona/hidden isn't, so nothing is said of it.
+    const repos = [
+      KIOSK,
+      ...[1, 2, 3, 4, 5, 6].map((n) => ({
+        ...KIOSK,
+        repoId: 600 + n,
+        name: "r" + String(n),
+      })),
+    ];
+    const readers: Record<string, Answer> = {
+      r501: {
+        status: 201,
+        body: {
+          visibility: "private",
+          open: false,
+          shown: true,
+        } satisfies Said.Readers,
+      },
+      r601: {
+        status: 201,
+        body: {
+          visibility: "public",
+          open: true,
+          shown: true,
+        } satisfies Said.Readers,
+      },
+      r602: { status: 403, body: { type: "no-role", message: "no" } },
+      r603: {
+        status: 201,
+        body: {
+          visibility: "private",
+          open: false,
+          shown: false,
+        } satisfies Said.Readers,
+      },
+      r604: { status: 503, body: {} },
+    };
+    const text =
+      "On mona/kiosk#8, for mona/hidden, mona/R1#2, mona/r2, mona/r3, mona/r4:issues/x.md, mona/r5 and mona/r6";
+    const w = fakeWorld({
+      reads: () => ({
+        status: 200,
+        body: {
+          ...ALL_READ,
+          found: repos.map((repo) => ({ asked: "mona/" + repo.name, repo })),
+        } satisfies Reads.ReadableAnswer,
+      }),
+      tenant: tenantAnswer,
+      repo: (x) => readers[x.name] ?? repoAnswer(x),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "status", {
+      text,
+    });
+    expect(at(r.body, "result", "structuredContent", "readers")).toBe(
+      "People with access to mona/kiosk can read this. It's shown to everyone who can read mona/r1 too. mona/r4 didn't answer, so take it that whoever can read it can read this.",
+    );
+    const first = { repoId: 501, repo: "mona/kiosk", number: 8 };
+    expect(w.repoCalls().find((x) => x.name === "t101")?.body).toMatchObject({
+      issue: first,
+      copies: [601, 602, 603, 604],
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((x) => x.name.startsWith("r"))
+        .map((x) => [x.name, at(x.body, "issue"), at(x.body, "first")]),
+    ).toEqual([
+      ["r501", { number: 8 }, null],
+      ["r601", { number: 2 }, first],
+      ["r602", null, first],
+      ["r603", null, first],
+      ["r604", { path: "issues/x.md" }, first],
+    ]);
   });
 
   it("status says in its words what a session started before it was just text sends beside them", async () => {
@@ -2428,6 +2512,7 @@ describe("each tool", () => {
     expect(w.repoCalls().find((s) => s.name === "t101")?.body).toEqual({
       text: "Moving the carriers (mona/kiosk#7). One server runs it. Nobody calls v1.",
       issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+      copies: [],
     });
     // Anything else it doesn't take is still refused, and nothing more is said.
     const calls = w.repoCalls().length;
@@ -2502,7 +2587,10 @@ describe("each tool", () => {
         c.path === "/reads/readable" &&
         JSON.stringify(c.body).includes('"kiosk"')
           ? answerFor(c)
-          : { status: 200, body: { found: [] } satisfies Reads.ReadableAnswer },
+          : {
+              status: 200,
+              body: { ...ALL_READ, found: [] } satisfies Reads.ReadableAnswer,
+            },
       tenant: tenantAnswer,
       repo: repoAnswer,
     });
@@ -2527,10 +2615,15 @@ describe("each tool", () => {
     expect(saidTo()).toEqual({
       text: "Retrying the carriers (#7)",
       issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+      copies: [],
     });
     // A repository it can't see: the words stand, indexed by nothing.
     await said({ text: "Reading mona/secret#2" });
-    expect(saidTo()).toEqual({ text: "Reading mona/secret#2", issue: null });
+    expect(saidTo()).toEqual({
+      text: "Reading mona/secret#2",
+      issue: null,
+      copies: [],
+    });
     // Not a reference: inside a word, a path or a URL.
     await said({
       text: "Fixed the C# build at https://x.dev/a#3 and in a/b/c#4",
@@ -2632,6 +2725,7 @@ describe("each tool", () => {
                     at: Date.UTC(2026, 11, 3),
                     text: "Moving the carriers",
                     issue: { number: 7 },
+                    first: null,
                     removed: null,
                   },
                 ],
@@ -3004,6 +3098,7 @@ describe("the issue tools", () => {
           ? {
               status: 200,
               body: {
+                ...ALL_READ,
                 found: [
                   {
                     // An id is answered by the repository's name.
@@ -3204,6 +3299,7 @@ describe("the issue tools", () => {
       at: Date.UTC(2026, 11, statusId),
       text,
       issue: { number: 7 },
+      first: null,
       removed: null,
     });
     const read = async (
@@ -5062,6 +5158,7 @@ describe("the supervisor tools", () => {
       reads: (s) => ({
         status: 200,
         body: {
+          ...ALL_READ,
           found:
             at(s.body, "names", 0, "name") === "kiosk"
               ? [{ asked: "mona/kiosk", repo: KIOSK }]
@@ -5845,6 +5942,7 @@ describe("what an agent sees of those around it", () => {
       reads: () => ({
         status: 200,
         body: {
+          ...ALL_READ,
           found: [{ asked: "mona/kiosk", repo: { ...KIOSK, visibility } }],
         } satisfies Reads.ReadableAnswer,
       }),
