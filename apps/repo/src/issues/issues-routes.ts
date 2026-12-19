@@ -110,7 +110,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 13,
     summary:
-      "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
+      "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, its last sub-issue, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). Where it can't be a sub-issue (Issues.Promoted's parentRefused says why) it's opened all the same. 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
   },
   {
     aspect: "issues",
@@ -488,6 +488,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Which of `numbers` (comma-separated, at most 2000) exist here and which are pull requests: Issues.LinkFacts, for rendering a page's bodies with their autolinks.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/texts",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "The text of each of `numbers` (comma-separated, at most 100) that's an issue or pull request here: Issues.Texts, for a Project's items, which keep no copy of it. Judged as reading each is, issues by issues:read (1) and pull requests by pulls:read (1); one the caller may not read is left out.",
   },
   {
     aspect: "issues",

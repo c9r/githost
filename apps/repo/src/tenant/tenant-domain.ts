@@ -152,6 +152,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
+  ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
 ];
 
@@ -941,6 +942,8 @@ class TenantDomain extends DurableObject<Env> {
           return contract("names must be a list of names");
         return json(DirectoryOps.byName(context, reader, body.names, now));
       }
+      case "GET /directory/repos/shown":
+        return json(DirectoryOps.shownRepos(context, url.searchParams));
       case "GET /directory/search":
         return json(
           DirectoryOps.search(

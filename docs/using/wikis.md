@@ -33,8 +33,9 @@ pages, lead to the page it is now, and its history says what it was called. gith
 a file of the wiki's own, `_Renamed.md`. A page renamed with git or by an agent isn't added to it, so its old
 address doesn't lead on.
 
-Deleting a page keeps its history. To bring it back, open the edit that deleted it, in **Recent
-edits**, and choose **Bring this page back**.
+Deleting a page keeps its history, and shows it to you. To bring the page back, open the edit that deleted it
+there and choose **Bring this page back**. Later, you'll find the same history at the page's old address with
+`/_history` after it. **Recent edits** lists the deletion too, but can't undo it.
 
 ## Link pages
 
@@ -63,6 +64,11 @@ starts a group:
 ```
 
 **Add a custom footer**, at the end of a page, writes one that every page shows. In git the two are files named `_Sidebar.md` and `_Footer.md`.
+
+## Find a page
+
+**Search the wiki**, over the list of pages, finds pages by any words in them, and shows the lines that match. The same
+search is the **Wiki** tab of the repository's search. Narrow it with `"an exact phrase"`, `NOT` and `OR`.
 
 ## When two people edit at once
 

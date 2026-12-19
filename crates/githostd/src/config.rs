@@ -23,8 +23,9 @@ pub struct Config {
     pub plugin_dir: Option<PathBuf>,
     /// `--permission-mode` for sessions, if any.
     pub permission_mode: Option<String>,
-    /// The model a session starts on and how hard it thinks, in the harness's own words. Unset, the
-    /// harness's default, which for Claude Code depends on how it's signed in.
+    /// The model and effort for a job that names neither: only the wake of a session from before
+    /// githost chose them, since every start now says both. Unset, the harness's default, which for
+    /// Claude Code depends on how it's signed in.
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Repeat the launch flags on `claude --resume <id> --bg`. Claude Code's docs (2026-12) say

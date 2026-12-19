@@ -137,6 +137,12 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     "the directory's accounts its text @mentions, Repo POST /pulls/:n/reviews, names",
   ),
   S("mergePullRequest", 1, "Repo PUT /pulls/:n/merge"),
+  S("updatePullRequestBranch", 1, "Repo PUT /pulls/:n/update-branch"),
+  S(
+    "compare",
+    1,
+    "the engine's compare of two branches (rest compareBranches)",
+  ),
   S("enablePullRequestAutoMerge", 1, "Repo PUT /pulls/:n/auto-merge"),
   S("disablePullRequestAutoMerge", 1, "Repo DELETE /pulls/:n/auto-merge"),
   S("enqueuePullRequest", 2, "Repo PUT /pulls/:n/queue, names"),
@@ -169,6 +175,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     "projectItems",
     1,
     "the Project's GET /items (a page, each item with its issue's copied facts)",
+  ),
+  S(
+    "projectItemTexts",
+    1,
+    "the Project's GET /items/texts (what a page's issues and pull requests say now, read together)",
   ),
   S("projectNode", 1, "the Project's GET /, or one item's or field's"),
   S(
@@ -249,7 +260,7 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
     "PullRequest",
-    "merged mergedAt mergedBy isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner mergeable additions deletions changedFiles reviewRequests",
+    "merged mergedAt mergedBy isDraft maintainerCanModify baseRef baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner mergeable additions deletions changedFiles reviewRequests",
     "pullBase",
   ),
   ...fields(
@@ -328,12 +339,25 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["ProjectV2Field.project", ["projectVal", "projectFields"]],
   ["ProjectV2SingleSelectField.project", ["projectVal", "projectFields"]],
   ["ProjectV2IterationField.project", ["projectVal", "projectFields"]],
-  // An item's issue or pull request is the facts it copied: what a board shows, no read.
-  ["ProjectV2Item.content", ["issue"]],
+  // An item's issue or pull request is the facts it copied, what a board shows, with no read; its
+  // body isn't among them (PAGE_CALLS).
+  ["ProjectV2Item.content", ["issue", "itemContent"]],
   // The Projects an issue is an item of, as its Repo keeps them (issueProjectItems).
   ["Issue.projectItems", ["projectMembership"]],
   ["PullRequest.projectItems", ["projectMembership"]],
   ["Query.resource", ["issue"]],
+]);
+
+/**
+ * Fields read for a whole page of objects in one call, so they may be asked under a list: the level
+ * that marks such an object, and the call.
+ */
+const PAGE_CALLS: ReadonlyMap<
+  string,
+  { readonly on: string; readonly source: string }
+> = new Map([
+  ["Issue.body", { on: "itemContent", source: "projectItemTexts" }],
+  ["PullRequest.body", { on: "itemContent", source: "projectItemTexts" }],
 ]);
 
 /** Fields that make their own call each time (per object and arguments). */
@@ -372,6 +396,8 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.createPullRequest", "createPullRequest"],
   ["Mutation.addPullRequestReview", "addPullRequestReview"],
   ["Mutation.mergePullRequest", "mergePullRequest"],
+  ["Mutation.updatePullRequestBranch", "updatePullRequestBranch"],
+  ["Ref.compare", "compare"],
   ["Mutation.enablePullRequestAutoMerge", "enablePullRequestAutoMerge"],
   ["Mutation.disablePullRequestAutoMerge", "disablePullRequestAutoMerge"],
   ["Mutation.enqueuePullRequest", "enqueuePullRequest"],
@@ -497,6 +523,7 @@ export {
   NEEDED_UNLESS,
   LEVEL_WITHIN,
   NEEDS,
+  PAGE_CALLS,
   PROVIDES,
   SOURCE_LIST,
   STICKY,

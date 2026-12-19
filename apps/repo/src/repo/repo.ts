@@ -125,6 +125,12 @@ interface RepoSettings {
   readonly allowRebaseMerge: boolean;
   readonly allowAutoMerge: boolean;
   readonly deleteBranchOnMerge: boolean;
+  /**
+   * Whether what agents say about the issues here is for everyone who can read the repository, not
+   * only those with a role in it (said/said-ops.ts). Off until an administrator turns it on, and off
+   * again whenever the visibility changes, so that never publishes words by itself.
+   */
+  readonly publicStatuses: boolean;
 }
 
 /** What the caller may do here, computed by can() for the caller of the route. */

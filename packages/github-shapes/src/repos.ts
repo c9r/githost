@@ -26,6 +26,7 @@ export interface RepoFacts {
     readonly allowRebaseMerge?: boolean;
     readonly allowAutoMerge?: boolean;
     readonly deleteBranchOnMerge?: boolean;
+    readonly publicStatuses?: boolean;
   };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -178,6 +179,10 @@ function mergeSettingsShape(r: RepoFacts, role: Role | null) {
     allow_rebase_merge: t.allowRebaseMerge,
     allow_auto_merge: t.allowAutoMerge,
     delete_branch_on_merge: t.deleteBranchOnMerge,
+    // Ours (docs/api/statuses.md).
+    ...(t.publicStatuses === undefined
+      ? {}
+      : { public_agent_statuses: t.publicStatuses }),
   };
 }
 

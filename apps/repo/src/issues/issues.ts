@@ -29,6 +29,8 @@ const MAX_TITLE = 1024;
 const MAX_BODY = 65_536;
 /** Possible duplicates: how many open issues, newest first, are looked through, and how many answered. */
 const SIMILAR_READ = 500;
+/** The newest numbers looked through for open issue files: bounds what the read costs. */
+const SIMILAR_AMONG = 1000;
 const SIMILAR_MAX = 5;
 /**
  * GitHub's sub-issue caps: sub-issues under one parent, and levels of nesting (a parent with no parent
@@ -294,6 +296,11 @@ interface IssuePromoted {
   readonly number: number | null;
   readonly path: string | null;
   readonly commit: string | null;
+  /**
+   * Why it isn't the issue's sub-issue, when it couldn't be made one; null when it is. Null for a file
+   * too, whose front matter names its parent.
+   */
+  readonly parentRefused: string | null;
 }
 
 /** PUT/DELETE /issues/:n/lock. */
@@ -519,10 +526,10 @@ type IssueEventData =
       readonly sourceTitle?: string;
       readonly sourceIsPull?: boolean;
       /**
-       * The sentence that named this one, from a source here or in a public repository; absent for a
-       * private one's, and for references kept before githost kept it.
+       * The comment here that named this one; absent when the source's own body did, and for a source
+       * elsewhere. Its words are read from it (IssueSource.sentence), never kept.
        */
-      readonly sourceSentence?: string;
+      readonly sourceComment?: number | null;
     }
   | {
       readonly event: "merged";
@@ -671,7 +678,10 @@ interface IssueSource {
   readonly mergedAt: Repo.Millis | null;
   /** When it was closed; null while open, or when it's another repository's. */
   readonly closedAt: Repo.Millis | null;
-  /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
+  /**
+   * The sentence that names this one, as a source here says it now: null once it no longer does, and
+   * for a source in another repository, where it's read.
+   */
   readonly sentence: string | null;
 }
 
@@ -833,6 +843,14 @@ interface IssuePageParams {
 /** How many numbers one link-facts read takes: a page's bodies' `#n` candidates. */
 const MAX_LINK_NUMBERS = 2000;
 
+/** How many issues one texts read takes: a page of a Project's items. */
+const MAX_TEXTS = 100;
+
+/** GET /issues/texts: the text of each asked for that's here, for a page that shows several. */
+interface IssueTexts {
+  readonly texts: readonly { readonly number: number; readonly body: string }[];
+}
+
 /**
  * GET /issues/link-facts: which of a page's `#n` references exist here, and which are pull
  * requests, so a body's autolinks render in one read (with the directory's and the engine's).
@@ -908,6 +926,7 @@ interface Similar {
 }
 
 export type {
+  IssueTexts as Texts,
   Similar,
   MentionHeard,
   SubscribedBy,
@@ -991,6 +1010,7 @@ export {
   MAX_ITEM,
   MAX_LABELS,
   MAX_LINK_NUMBERS,
+  MAX_TEXTS,
   MAX_SUB_DEPTH,
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
@@ -998,6 +1018,7 @@ export {
   REACTIONS,
   SIMILAR_MAX,
   SIMILAR_READ,
+  SIMILAR_AMONG,
   TIMELINE_BYTES,
   parseTimelineCursor,
   TIMELINE_HEAD,

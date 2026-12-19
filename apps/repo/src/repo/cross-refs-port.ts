@@ -5,7 +5,7 @@
 /** What a cross-reference's source said: its title then, and the sentence that names the target. */
 interface CrossRefSaid {
   readonly title: string;
-  /** As written (issues-xref.ts sentenceAt): the target's subscribers hear it. */
+  /** As written (issues-refs.ts sentenceAt): the target's subscribers hear it, and nothing keeps it. */
   readonly sentence: string;
 }
 
@@ -19,6 +19,8 @@ interface CrossRefSource {
    * target records only that it was named, which its readers see (issues-xref.ts).
    */
   readonly said: CrossRefSaid | undefined;
+  /** The comment that named it, for a source in the target's own repository: its words are read there. */
+  readonly commentId?: number | undefined;
   /**
    * Who wrote it, sent beside a public source's words only: the target records it as the event's
    * actor, so notify leaves the writer out (their own reference never reaches them as news) and the
