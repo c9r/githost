@@ -203,6 +203,8 @@ export interface RepoDetail {
   permissions?: RepoPermissions;
   /** Archived by its owner: read-only for everyone (GitHub's `archived`), so no write is offered. */
   archived: boolean;
+  /** The repository's wiki is on (its Wiki tab shows). */
+  has_wiki?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;

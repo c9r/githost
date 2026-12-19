@@ -65,6 +65,8 @@ const REPO_FIXTURES = {
       createdAt: 0,
       updatedAt: 0,
       pushedAt: null,
+      wikiOf: null,
+      wikiId: null,
     },
     match: ["repoId", "ownerId", "tenantId", "name", "visibility", "state"],
   } satisfies Fixture<Repo.Def, Repo.Val>,

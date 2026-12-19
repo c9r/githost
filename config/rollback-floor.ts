@@ -38,7 +38,7 @@ export const ROLLBACK_FLOOR = {
    */
   readable: [
     {
-      path: "packages/directory/migrations/directory/0014-agent-ids-int.sql",
+      path: "packages/directory/migrations/directory/0015-agent-ids-int.sql",
       why: "parity-land, 2026-12-17: rebuilds agents and agent_reach with the same columns and a CHECK that takes ids from 2^30; earlier code reads them as before, and the ids it makes (2^40 and up) still pass.",
     },
   ] as readonly { path: string; why: string }[],

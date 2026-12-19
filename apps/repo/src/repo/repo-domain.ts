@@ -34,6 +34,8 @@ import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
+import { routeWiki } from "../wiki/wiki-http.ts";
+import * as WikiSql from "../wiki/wiki-sql.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
 import { routeRestore } from "../export/restore-http.ts";
@@ -119,6 +121,8 @@ const MIGRATIONS: readonly Migration[] = [
   // Before every aspect whose triggers write to it.
   ...AuditSql.migrations,
   ...RepoSql.migrations,
+  // On the repository's row: after the repo aspect's.
+  ...WikiSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,
   ...RefsSql.migrations,
@@ -205,6 +209,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   watches: routeWatches,
   overlaps: routeOverlap,
   forks: routeForks,
+  wiki: routeWiki,
   imports: routeImports,
   webhooks: routeWebhooks,
   export: routeExport,
