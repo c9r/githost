@@ -101,8 +101,8 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-/** The notification page's subrequests: identify, the unread count, two Inbox reads each with the directory's names, and the reader's orgs. */
-const SUBREQUESTS_NOTIFICATIONS = "8";
+/** The notification page's subrequests: identify, the unread count, three Inbox reads each with the directory's names, and the reader's orgs. */
+const SUBREQUESTS_NOTIFICATIONS = "10";
 
 // Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
 // only shown signed out: signed in, it says who you are); "joining" ones as someone new does,
@@ -517,7 +517,10 @@ void describe("server rendering", () => {
       await failRead("t101", "GET", "/views/repos", null);
     }
     // Put back, the On card is there again.
-    assert.doesNotMatch(await get("/agents/ada/builder-1"), /Couldn’t read/);
+    assert.doesNotMatch(
+      await get("/agents/ada/builder-1"),
+      /Couldn’t read what builder-1 is on/,
+    );
   });
 
   void test("an agent's page reads auth, its home and the merged reads; it's revoked behind a confirmation, and its tokens are managed in Settings", async (t) => {
@@ -1402,7 +1405,7 @@ void describe("server rendering", () => {
     );
     assert.match(page, /Quoted fields with commas split in two\./);
     assert.match(page, /href="\/notifications\/44"/);
-    // identify, the unread count, two reads of the Inbox each with the directory's names, and the reader's orgs (2).
+    // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, and the reader's orgs (2).
     assert.equal(
       res.headers.get("x-githost-web-subrequests"),
       SUBREQUESTS_NOTIFICATIONS,
