@@ -91,13 +91,14 @@ interface SaidNow {
 }
 
 /** The most issues one `GET /statuses/issues` names. */
-const MAX_ISSUES = 50;
+const MAX_ISSUES = 100;
 
-/** An issue a status named, as it stands now. One named by number is answered by it, file or not. */
+/** An issue or pull request a status named, as it stands now. One named by number is answered by it, file or not. */
 interface SaidIssueNow {
   readonly issue: SaidIssue;
   readonly title: string;
-  readonly open: boolean;
+  readonly isPull: boolean;
+  readonly state: "open" | "closed" | "merged";
 }
 
 export type {

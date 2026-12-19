@@ -103,6 +103,7 @@ export function roadmapSample(today: string): {
       stateReason: null,
       merged: false,
       draft: false,
+      blocked: false,
       issueType: null,
       assignees: [],
       labels: [],
