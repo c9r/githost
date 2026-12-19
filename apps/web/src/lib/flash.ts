@@ -35,6 +35,8 @@ export async function stamp(outcome: string): Promise<string> {
 export function without(url: URL): string {
   const out = new URL(url);
   for (const k of KEYS) out.searchParams.delete(k);
+  // Where it was to be said (collab-forms.ts `after`) goes with it.
+  if (out.searchParams.get("at") === "merge") out.searchParams.delete("at");
   return out.pathname + out.search;
 }
 

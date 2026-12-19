@@ -178,6 +178,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
             "mergeability" => api::mergeability(g, o, max_objects)?,
+            // The overlap index's measure, a page of branches at a time (overlap.rs held_pairs; githost#95).
+            "overlap-paths" => Out::Json(200, super::overlap::held_pairs(&g, o)?),
             // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
             "merge" | "make" => {

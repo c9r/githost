@@ -28,7 +28,13 @@ export interface RowState {
   readonly tone: "open" | "closed" | "merged" | "draft" | "muted";
 }
 
-export function rowState(r: GridRow): RowState {
+/** What a state is read from: a Grid's row, or an item as the archive lists it. */
+export type StateOf = Pick<
+  GridRow,
+  "type" | "state" | "stateReason" | "merged" | "draft"
+>;
+
+export function rowState(r: StateOf): RowState {
   if (r.type === "Redacted")
     return { icon: "lock", label: "Redacted item", tone: "muted" };
   if (r.type === "DraftIssue")

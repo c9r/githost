@@ -373,6 +373,17 @@ export async function snapshot({
         };
       }
     }
+    // Codespaces secrets, as ada reads them: names, dates and where one may go, never a value.
+    const secretNames = m.secrets?.[key];
+    if (secretNames !== undefined) {
+      const secrets: Rec = {};
+      r.secrets = secrets;
+      for (const name of secretNames)
+        secrets[name] = await body(
+          `${V}/codespaces/secrets/${name}`,
+          principal("ada").token,
+        );
+    }
     const hooks = m.hooks?.[key];
     if (hooks !== undefined) {
       r.hooks = await body(`${V}/hooks`);

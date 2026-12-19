@@ -53,7 +53,16 @@ gh project field-create 1 --owner acme --name Priority \
 gh project field-create 1 --owner acme --name Estimate --data-type NUMBER
 ```
 
-`1` is the Project's number, the last part of its address. There's no way to add one of these in the browser yet.
+`1` is the Project's number, the last part of its address. In the browser, you can add only
+a [roadmap's](#a-roadmap) two dates so far.
+
+## Put finished work away
+
+Archiving takes an item out of every view and keeps it, with its fields, so a Project can stay about what's
+left to do. Choose **Archive** in the item's **⋯** menu or, in a table, check several items and archive them together.
+
+**Archived items**, in the Project's **⋯** menu, lists them, the latest first. Choose **Restore** to bring
+one back where it was. The issue or pull request itself doesn't change either way.
 
 ## See it your way
 
@@ -62,7 +71,7 @@ has the rest:
 
 | Choose | To |
 |---|---|
-| **Layout** | Switch between a table and a board |
+| **Layout** | Switch between a table, a board and a roadmap |
 | **Column by** | Pick the field that makes a board's columns, instead of Status |
 | **Group by** | Split the items into a section for each value, such as one for each person |
 | **Sort by** | Order them by a field, instead of by hand |
@@ -70,6 +79,17 @@ has the rest:
 | **Field sum** | Total a number field for each column or group |
 
 In a table, the **+** at the end of the headings shows and hides columns.
+
+### A roadmap
+
+A roadmap draws each item as a bar from its start date to its target date. A Project without date fields offers
+**Add date fields**, which makes a start and a target for you. Then:
+
+- Click an item's empty row to give it a week from there, or set its dates on the row.
+- Drag a bar to move it, or use the keyboard.
+- Choose **Month**, **Quarter** or **Year** to see more or less at once, and **Today** to come back.
+
+### Filter and save
 
 The filter box takes words from a title, and fields by name:
 
@@ -136,7 +156,7 @@ change them.
 
 ## Not there yet
 
-- Adding a field of your own in the browser.
+- Adding a field of your own in the browser, other than a roadmap's dates.
 - Charts, and adding or archiving items automatically from a repository.
 
 ## Related

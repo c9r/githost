@@ -1,6 +1,11 @@
-// The overlaps aspect's actor message (queue.ts's conventions): overlaps/check, one step of a pull
-// request's `overlaps` check run, a page of the open pull requests' rows (overlaps-ops.ts). Queued
-// for the pages past the first, and for a pull request another one's check gained or lost.
+// The overlaps aspect's actor messages (queue.ts's conventions; overlaps-ops.ts):
+// - overlaps/check: one step of a pull request's `overlaps` check run, a page of the open branches'
+//   rows. Queued for the pages past the first, and for a pull request another one's check gained or
+//   lost. Local SQL only.
+// - overlaps/sweep: the default branch moved; a page of branches measured again against it, one
+//   engine call, and the branches whose work it now holds lose their rows.
+// - overlaps/measure: one branch measured whole (a force-push), one engine call.
+// - overlaps/pulls: the backfill's page of open pull requests, each asked its merge/compute.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
@@ -9,7 +14,7 @@ import * as OverlapsOps from "./overlaps-ops.ts";
 /** Retry a failed step after a minute. */
 const RETRY_MS = 60_000;
 
-type OverlapsMessage = OverlapsOps.CheckMessage;
+type OverlapsMessage = OverlapsOps.CheckMessage | OverlapsOps.SweepMessage;
 
 async function receiveOverlapsMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -23,7 +28,9 @@ async function receiveOverlapsMessage(
     iss: undefined,
   };
   try {
-    OverlapsOps.receiveCheck(self, message, now);
+    if (message.type === "overlaps/check")
+      OverlapsOps.receiveCheck(self, message, now);
+    else await OverlapsOps.sweepStep(self, message, now);
   } catch (error) {
     console.error(
       message.type + " failed; retrying:",
@@ -34,7 +41,6 @@ async function receiveOverlapsMessage(
       scheduled: now + RETRY_MS,
     });
   }
-  return Promise.resolve();
 }
 
 const overlapsPolicies: Queue.Policies<OverlapsMessage> = {
@@ -42,6 +48,21 @@ const overlapsPolicies: Queue.Policies<OverlapsMessage> = {
     kind: "may-be-dropped",
     why: "Local SQL only: a page of at most PAGE + 1 rows, then the check run at the end. A lost step leaves a pull request's overlaps check as it was until its next merge/compute (a push, a base move, the merge gate), which writes it again.",
     cost: 0,
+  },
+  "overlaps/sweep": {
+    kind: "may-be-dropped",
+    why: "One engine call (overlap-paths, ≤ SWEEP_PAGE branches) and ≤ SWEEP_PAGE rows. A lost step leaves branches the default branch took in showing until its next move sweeps again; each read still names only open branches' rows.",
+    cost: 1,
+  },
+  "overlaps/pulls": {
+    kind: "may-be-dropped",
+    why: "Local SQL only: at most SWEEP_PAGE merge/computes queued. A lost step leaves the open pull requests after it without rows until their next merge/compute (a push, a base move, the merge gate).",
+    cost: 0,
+  },
+  "overlaps/measure": {
+    kind: "may-be-dropped",
+    why: "One engine call for one branch. A lost step leaves a force-pushed branch's row as the push's own paths joined to what it held, until the next push or sweep.",
+    cost: 1,
   },
 };
 

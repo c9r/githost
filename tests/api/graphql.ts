@@ -672,8 +672,13 @@ export async function graphqlChecks(t: Helpers) {
         await gql<PrView>(rita, Q.prView, { ...V, pr_number: feat }),
         "pr view",
       ).repository.pullRequest;
-      const ctx = must(pr.statusCheckRollup.nodes[0], "pr view rollup node")
-        .commit.statusCheckRollup.contexts.nodes;
+      // Without githost's own overlaps check, which comes a moment after a pull request opens.
+      const ctx = must(
+        pr.statusCheckRollup.nodes[0],
+        "pr view rollup node",
+      ).commit.statusCheckRollup.contexts.nodes.filter(
+        (c) => c.name !== "overlaps",
+      );
       eq(
         [
           pr.state,
@@ -1258,6 +1263,18 @@ export async function graphqlChecks(t: Helpers) {
         auth: bearer(alice),
         body: { title: "many checks", head: "many", base: "main" },
       });
+      // githost's own overlaps check comes a moment after a pull request opens, and the totals below
+      // count it: so it's there before they're read.
+      await t.until(
+        () =>
+          ok<{ total_count: number }>(
+            "GET",
+            v3(`/commits/${heads.many}/check-runs?check_name=overlaps`),
+            { auth: bearer(alice) },
+          ),
+        (r) => r.total_count === 1,
+        "the overlaps check",
+      );
       // 101 check runs, the oldest failing: the failure is past 100 contexts in any order, where a
       // read of one page of 100 would miss it or the state.
       for (let i = 0; i < 101; i++)
@@ -1322,8 +1339,8 @@ export async function graphqlChecks(t: Helpers) {
           one.contexts.nodes.length,
           one.contexts.pageInfo.hasNextPage,
         ],
-        ["FAILURE", 103, 101, 2, 100, true],
-        "a page of 100 of 103, and the state counts every one",
+        ["FAILURE", 104, 102, 2, 100, true],
+        "a page of 100 of 104, and the state counts every one",
       );
       const two = await rollup(one.contexts.pageInfo.endCursor);
       const names = [...one.contexts.nodes, ...two.contexts.nodes].map(
@@ -1338,7 +1355,7 @@ export async function graphqlChecks(t: Helpers) {
           names.includes("m0"),
           names.includes("s1"),
         ],
-        ["FAILURE", 3, false, 103, true, true],
+        ["FAILURE", 4, false, 104, true, true],
         "the two pages are every context once, the failing run among them",
       );
       // gh pr checks' own text pages the same way, within its ceiling.
@@ -1352,7 +1369,7 @@ export async function graphqlChecks(t: Helpers) {
       eq(
         must(gh.nodes[0], "gh head").commit.statusCheckRollup.contexts.nodes
           .length,
-        3,
+        4,
         "gh pr checks page 2",
       );
       // Another commit's rollup (not a pull's head): GET …/commits/:sha/rollup, every one counted.
@@ -1370,7 +1387,7 @@ export async function graphqlChecks(t: Helpers) {
           rest.check_counts.find((c) => c.conclusion === "failure")?.count,
           rest.check_runs.length > 0,
         ],
-        [101, 1, true],
+        [102, 1, true],
         // The gateway's ?offset=100 is retired: the system Link-pages this route.
         "the rollup route",
       );
