@@ -42,7 +42,12 @@ function setTold(sql: SqlStorage, changed: number): void {
 /**
  * The owners' ids, lowest first, at most MAX_LOOKUP (members_by_role: one row each): as many as the
  * directory judges at once (ownersWhoAct), so the rows a use reads don't grow with its owners. An
- * organization with more is judged, and told, by these.
+ * organization with more is judged, and told, by these. What that moves, for whoever raises it: an
+ * owner may be refused leaving or demotion as the last who can act (requireAnother) while one past
+ * the 100th still can, which refuses and so is safe; an administrator names an owner (nameOwner)
+ * judged by these alone, as the directory already judged; and the directory's copy lists only these,
+ * so ownedAlone misses the organization for an owner past them, which an organization with that
+ * many owners never needs.
  */
 function selectOwnerIds(sql: SqlStorage): number[] {
   return sql
