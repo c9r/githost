@@ -52,7 +52,5 @@ export async function readStatusLinks(
 function asked(r: StatusRef) {
   const slash = r.repo.indexOf("/");
   const at = { owner: r.repo.slice(0, slash), name: r.repo.slice(slash + 1) };
-  return "number" in r
-    ? { ...at, number: r.number }
-    : { ...at, path: r.path };
+  return "number" in r ? { ...at, number: r.number } : { ...at, path: r.path };
 }

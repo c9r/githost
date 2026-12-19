@@ -18,7 +18,8 @@ const issueFilePath = (repo: string, path: string): string =>
 
 /** An issue, a pull request or an issue file, by the repository's `owner/name`. */
 export type StatusRef = { readonly repo: string } & (
-  { readonly number: number } | { readonly path: string }
+  | { readonly number: number }
+  | { readonly path: string }
 );
 
 /** A status: its words, and the issue it's indexed by, where the viewer reads its repository. */
