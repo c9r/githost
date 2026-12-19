@@ -1263,6 +1263,84 @@ describe("gh repo list, release list and view, pr view --json files, repo create
     bounded(r);
   });
 
+  it("lists a pull request's commits with their messages and authors, as gh pr view --json commits asks", async () => {
+    const w = world();
+    // gh 2.107's prCommits, as `gh pr view --json commits` sends it.
+    const r = await gql(
+      w,
+      "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {commits(first: 100) {nodes {commit {authors(first:100) {nodes {name,email,user{id,login}}},messageHeadline,messageBody,oid,committedDate,authoredDate}}},id,number} } }",
+      { owner: "acceptance", repo: "pin", pr_number: PULL.issue.number },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    const nodes = (
+      answerOf(r).data as {
+        repository: {
+          pullRequest: {
+            commits: {
+              nodes: {
+                commit: {
+                  oid: string;
+                  messageHeadline: string;
+                  messageBody: string;
+                  committedDate: string;
+                  authoredDate: string;
+                  authors: { nodes: { name: string; email: string }[] };
+                };
+              }[];
+            };
+          };
+        };
+      }
+    ).repository.pullRequest.commits.nodes.map((n) => n.commit);
+    expect(nodes.map((c) => c.oid)).toEqual(["b".repeat(40), "c".repeat(40)]);
+    // The fake's commits are at 1,700,000,000 ms, as the engine gives a time.
+    expect(nodes[0]).toMatchObject({
+      messageHeadline: "Pins b",
+      messageBody: "",
+      committedDate: "1970-01-20T16:13:20Z",
+      authoredDate: "1970-01-20T16:13:20Z",
+    });
+    expect(nodes[1]?.messageHeadline).toBe("Pins c");
+    expect(nodes[1]?.messageBody).toBe(
+      "So the version holds.\n\nCo-authored-by: Hubot <hubot@example.com>",
+    );
+    const authors = nodes[1]?.authors.nodes ?? [];
+    expect(authors.map((a) => [a.name, a.email])).toEqual([
+      ["Mona", "mona@example.com"],
+      ["Hubot", "hubot@example.com"],
+    ]);
+    // One read of the list, whatever the page.
+    const compares = w.sent.filter((s) => s.path === "/code/compare");
+    expect(compares.map((s) => s.body)).toMatchObject([
+      { pull: PULL.issue.number, params: { perPage: 250 } },
+    ]);
+    bounded(r);
+
+    // The head alone stays the pull's view's: gh's checks and status read no list.
+    const head = await gql(
+      w,
+      '{ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+        String(PULL.issue.number) +
+        "){ commits(last:1){ totalCount nodes{ commit{ oid } } } } } }",
+    );
+    expect(answerOf(head).errors).toEqual([]);
+    expect(w.sent.filter((s) => s.path === "/code/compare")).toHaveLength(1);
+    bounded(head);
+
+    // A commit reached otherwise (a review's) has no list to answer from: said before any read.
+    const elsewhere = answerOf(
+      await gql(
+        w,
+        '{ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+          String(PULL.issue.number) +
+          "){ reviews(first:1){ nodes{ commit{ messageHeadline } } } } } }",
+      ),
+    );
+    expect(JSON.stringify(elsewhere.errors)).toContain(
+      "answered on a pull request's `commits`",
+    );
+  });
+
   it("creates in an organization gh names by its node id, and refuses another person's account", async () => {
     const w = world();
     const create = (ownerId: string) =>

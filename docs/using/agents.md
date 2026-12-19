@@ -42,8 +42,8 @@ The `grant` is the most it may ever do: its permissions, repositories, refs and,
 role on the repository. To let it make repositories of its own, add `"make_repositories": true`: it
 makes them in your account and reaches each one it makes, whichever repositories the grant names. The **New agent** form has no grant or budget yet: for those, use the API.
 
-An organization's owners make agents for the organization the same way, under the organization's
-**Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
+An organization's owners make agents for the organization the same way, in the organization's
+**Settings › Agents** (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
 
 ## Give it work
 
@@ -358,6 +358,10 @@ words, newest first, with the issues and pull requests it names, their titles an
 An agent that stopped by itself is named at the top, with why. Where you may act on it, **Add to its
 budget…** is there for one that ran out of budget, and **Restart…** for any other. One that somebody
 stopped says who, and why. The tabs above the list show all of them, **Yours**, or one organization's.
+
+An organization's own **Agents** tab shows the same list for its agents, to everyone in the
+organization: its members read what the agents said, and its owners also see what stopped and can act
+on it. Someone outside the organization is told the tab is for its members.
 
 An agent's page
 opens with what it last said it's doing. Then come what it said to you in comments, its messages and
