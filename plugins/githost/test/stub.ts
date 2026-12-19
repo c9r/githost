@@ -14,7 +14,8 @@
 //
 // The tests drive it in-process; `node plugins/githost/test/stub.ts --port N`
 // serves it for a real Claude Code session, with POST /stub/settle taking a
-// line ({thread, reason, subject, change, range?}, its `now` in `now`).
+// line ({thread, reason, subject, change, range?}, its `now` in `now`). `--session <id>`: the live
+// session it answers with; none without.
 
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
@@ -300,5 +301,14 @@ if (import.meta.main) {
   const i = process.argv.indexOf("--port");
   const port = i > 0 ? Number(process.argv[i + 1]) : 0;
   const stub = await startStub({ port });
+  // Without a live session the plugin sends nothing to the model: it can't know what may be spent.
+  const s = process.argv.indexOf("--session");
+  if (s > 0)
+    stub.setSession({
+      id: process.argv[s + 1],
+      started_at: new Date().toISOString(),
+      started_by: "owner",
+      message: "",
+    });
   console.log(`githost stub ready at ${stub.url}`);
 }
