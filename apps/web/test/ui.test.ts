@@ -2095,14 +2095,64 @@ void describe("server rendering", () => {
       past.headers.get("location"),
       "/acceptance/atlas/actions/jobs/22",
     );
-    // A check run that isn't a job's: its commit.
-    const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
+    // A job's check run (the API's id for it) is its job's page.
+    const asCheck = await fetch(`${base}/acceptance/atlas/runs/22`, {
       redirect: "manual",
       headers: { cookie: `githost_session=${SESSION}` },
     });
-    assert.equal(check.status, 302);
-    assert.match(check.headers.get("location") ?? "", /\/commit\/c{40}$/);
+    assert.equal(asCheck.status, 302);
+    assert.equal(
+      asCheck.headers.get("location"),
+      "/acceptance/atlas/actions/jobs/22",
+    );
     assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
+  });
+
+  void test("a check run a tool reported has a page: what it said first, its annotations at their lines, who reported it and on what", async () => {
+    const page = async (path: string) => {
+      const res = await fetch(base + path, {
+        redirect: "manual",
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      return {
+        status: res.status,
+        at: res.headers.get("location"),
+        html: await res.text(),
+      };
+    };
+    const lint = await page("/acceptance/atlas/runs/30");
+    assert.equal(lint.status, 200);
+    const said = lint.html.indexOf("1 warning");
+    assert.ok(said > 0, "its title");
+    // Its annotation, linked to the file at its line, before who reported it.
+    const note = lint.html.indexOf("fields is not defined");
+    assert.ok(note > said, "its annotation, after the title");
+    assert.match(
+      lint.html,
+      /href="\/acceptance\/atlas\/blob\?ref=c{40}&amp;path=src%2Fparse\.ts#L3"/,
+    );
+    assert.ok(
+      lint.html.indexOf("Reported by") > note,
+      "who reported it, after what it said",
+    );
+    assert.match(lint.html, /href="\/acceptance\/atlas\/commit\/c{40}"/);
+    // Its next page is empty; a cursor that isn't one reads from the first.
+    assert.equal((await page("/acceptance/atlas/runs/30?after=1")).status, 200);
+    const bad = await page("/acceptance/atlas/runs/30?after=nope");
+    assert.equal(bad.status, 302);
+    assert.equal(bad.at, "/acceptance/atlas/runs/30");
+    // githost's own check: its summary rendered as a comment is, its HTML never run; reported by
+    // githost; and a details address that isn't the web's is no link.
+    const overlaps = await page("/acceptance/atlas/runs/31");
+    assert.equal(overlaps.status, 200);
+    assert.ok(overlaps.html.includes("Overlaps fix/quotes on 1 file"));
+    assert.ok(overlaps.html.includes("fix/quotes also changes"));
+    assert.ok(!overlaps.html.includes("<script>alert(1)"));
+    assert.ok(!overlaps.html.includes("javascript:alert"));
+    assert.match(overlaps.html, /githost\[bot\]/);
+    // None for a check run that isn't, or an id that isn't one.
+    assert.equal((await page("/acceptance/atlas/runs/999")).status, 404);
+    assert.equal((await page("/acceptance/atlas/runs/x1")).status, 404);
   });
 
   void test("a repository's Commits search shows the commits that match, and says why a query can't be read", async () => {

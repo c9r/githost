@@ -516,7 +516,9 @@ async function addBatch(
   ].filter((x) => x !== "");
   return {
     kind: done.added.length > 0 ? "added" : "refused",
-    item: done.added.length === 1 ? done.added[0]?.itemId : undefined,
+    // The first one added is marked, and the view brings it into sight: on a long board the
+    // column it went to may be far from where the page opens.
+    item: done.added[0]?.itemId,
     said:
       done.added.length > 0
         ? parts.join(" ")
