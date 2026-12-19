@@ -1126,6 +1126,21 @@ async function texts(
   return { texts: read.flat() };
 }
 
+/**
+ * Which of one repository's issues and pull requests are items here (archived ones too): only for a
+ * caller who reads both the Project and the repository, since the answer says what its issues are on.
+ */
+async function contains(
+  ctx: ProjectContext,
+  q: { readonly repoId: number; readonly numbers: readonly number[] },
+): Promise<Projects.Contains> {
+  const { readable } = await allowed(ctx, "read", [q.repoId]);
+  if (!readable.has(q.repoId) || q.numbers.length === 0) return { numbers: [] };
+  return {
+    numbers: ProjectsSql.selectContained(ctx.sql, q.repoId, q.numbers),
+  };
+}
+
 /** The cursor of an archived item: when it was archived, then its id. */
 const archivedCursorOf = (i: Projects.ItemVal): string =>
   cursorOf({ ...i, position: i.archivedAt ?? 0 });
@@ -3111,6 +3126,7 @@ export {
   copy,
   template,
   texts,
+  contains,
   workflows,
   patchWorkflow,
   setAutoArchive,

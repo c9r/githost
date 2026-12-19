@@ -24,7 +24,9 @@ Use the search box on a repository's pages, and choose **Code**, **Commits**, **
   `is:open`, `is:merged`, `label:`, `no:assignee`, dates such as `created:>2026-01-01`, and
   `author:`, `assignee:`, `commenter:`, `mentions:`, `review-requested:` or `involves:` with a
   login or `@me`.
-- **Wiki** searches the pages of the repository's [wiki](wikis.md), with `"exact phrases"`, `NOT` and `OR`.
+- **Wiki** searches the pages of the repository's [wiki](wikis.md), best match first. A word finds its
+  other forms too: "deploying" finds "deploy". Narrow with `"exact phrases"`, `NOT` and `OR`, and end a
+  word with `*` to find words that start with it, such as `deploy*`.
 
 Code and commit searches take up to four more repositories you can read, each named with
 `repo:owner/name`, and `fork:only` keeps the forks among them. `org:` and `user:` aren't searched

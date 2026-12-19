@@ -162,12 +162,13 @@ export function orgMembershipShape(
   };
 }
 
-/** GitHub's team membership (`GET /orgs/:org/teams/:slug/memberships/:username`), as the gateway's. */
+/** GitHub's team membership (`GET /orgs/:org/teams/:slug/memberships/:username`): its role on the team. */
 export function teamMembershipShape(
   origin: string,
   org: string,
   slug: string,
   login: string,
+  role: "member" | "maintainer",
 ) {
   return {
     url:
@@ -176,7 +177,7 @@ export function teamMembershipShape(
       encodeURIComponent(slug) +
       "/memberships/" +
       encodeURIComponent(login),
-    role: "member",
+    role,
     state: "active",
   };
 }
