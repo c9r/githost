@@ -722,10 +722,7 @@ function addRewritten(sql: SqlStorage, key: string): void {
   );
 }
 
-/**
- * The keys every grant must name in `forget` until the engine echoes them: packs a rewrite replaced,
- * which the engine retires, and packs put back, which it revives (those the grant lists live).
- */
+/** The keys every grant must name in `forget` until the engine echoes them. */
 function selectForget(sql: SqlStorage): string[] {
   const [row] = sql
     .exec<{ cursor: string | null }>(
@@ -1885,7 +1882,47 @@ function replaceInPlace(
   sql.exec("DELETE FROM pack_live WHERE key = ?", old);
 }
 
-/** A pack a rewrite replaced, or one put back: every grant names it in `forget` until the engine echoes it. */
+/**
+ * Packs being put back (the update's guard, reclaim-ops putBack): asked of the engine by packs/revive
+ * until it says it lifted their tombstones, then listed.
+ */
+function selectReviving(sql: SqlStorage): string[] {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'reviving'",
+    )
+    .toArray();
+  if (row?.cursor === null || row?.cursor === undefined) return [];
+  const keys: unknown = JSON.parse(row.cursor);
+  return Array.isArray(keys) && keys.every((k) => typeof k === "string")
+    ? keys
+    : [];
+}
+
+/** A pack being put back, until the engine has lifted its tombstone. */
+function addReviving(sql: SqlStorage, key: string): void {
+  const keys = selectReviving(sql);
+  if (keys.includes(key)) return;
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES ('reviving', NULL, ?) ON CONFLICT (name) DO UPDATE SET cursor = excluded.cursor",
+    JSON.stringify([...keys, key]),
+  );
+}
+
+/** Packs no longer being put back: listed, or refused. */
+function dropRevived(sql: SqlStorage, done: readonly string[]): void {
+  const gone = new Set(done);
+  const left = selectReviving(sql).filter((k) => !gone.has(k));
+  if (left.length === 0)
+    sql.exec("DELETE FROM pack_work WHERE name = 'reviving'");
+  else
+    sql.exec(
+      "UPDATE pack_work SET cursor = ? WHERE name = 'reviving'",
+      JSON.stringify(left),
+    );
+}
+
+/** A pack a rewrite replaced: every grant names it in `forget` until the engine echoes it. */
 function addForget(sql: SqlStorage, key: string): void {
   const keys = selectForget(sql);
   if (keys.includes(key)) return;
@@ -2391,6 +2428,9 @@ export {
   reachStray,
   replaceInPlace,
   addForget,
+  addReviving,
+  dropRevived,
+  selectReviving,
   UNKNOWN_TIP,
   selectCollect,
   setCollect,

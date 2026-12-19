@@ -35,6 +35,9 @@ const noEngine: Engine.Port = {
   startJob() {
     return unexpected("startJob");
   },
+  revive() {
+    return unexpected("revive");
+  },
   adopt() {
     return unexpected("adopt");
   },

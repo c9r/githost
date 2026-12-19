@@ -2174,6 +2174,24 @@ export interface JobAccepted extends Forgotten {
 export interface WarmRequest extends Granted, Sizing {}
 
 /**
+ * POST /revive, under a job grant: packs put back (the update's guard, repo's reclaim putBack),
+ * whose keys a rewrite's forget tombstoned. The Container lifts each tombstone, so fills fetch the
+ * pack again. At most MAX_SCOPE_LIST keys, each under the grant's repository.
+ */
+export interface ReviveRequest extends Granted {
+  revive: string[];
+}
+
+/**
+ * Which of `revive` the Container lifted the tombstone of (or found none for): repo lists a pack put
+ * back only once its key is here. An engine from before /revive answers 404, and a Container from
+ * before `revive` answers none: either way repo asks again later, and lists nothing meanwhile.
+ */
+export interface ReviveResult extends Forgotten {
+  revived: string[];
+}
+
+/**
  * POST /import: an import's upload, once its parts are in R2 and the upload is complete: the
  * Container reads it back through egress (GET /internal/imports/<object>), indexes and checks a
  * pack or a git bundle (v2, v3) as it does a push's, and stores the pack at `key`. The upload is
@@ -2530,6 +2548,8 @@ export interface EngineDomainClient {
   importPack(access: DomainAccess, req: ImportRequest): Promise<ImportResult>;
   /** POST /warm. */
   warm(access: DomainAccess, req: WarmRequest): Promise<void>;
+  /** POST /revive. */
+  revive(access: DomainAccess, req: ReviveRequest): Promise<ReviveResult>;
   /** POST /logs/zip: a run attempt's logs built into one ZIP in R2. */
   logsZip(access: DomainAccess, req: LogsZipRequest): Promise<LogsZipResult>;
 }

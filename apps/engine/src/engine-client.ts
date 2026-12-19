@@ -50,6 +50,8 @@ import type {
   Forgotten,
   JobAccepted,
   JobRequest,
+  ReviveRequest,
+  ReviveResult,
   WarmRequest,
   TipInfo,
   ProtectCheck,
@@ -435,6 +437,7 @@ export const engineDomain: Pick<
   | "code"
   | "searchCode"
   | "warm"
+  | "revive"
   | "startJob"
   | "importPack"
   | "adopt"
@@ -630,6 +633,16 @@ export const engineDomain: Pick<
     const res = await post(domain(access, req), "/warm", JSON.stringify(req));
     if (!res.ok) throw await fromHttpErrorResponse(res);
     await res.body?.cancel();
+  },
+
+  async revive(access, req: ReviveRequest): Promise<ReviveResult> {
+    const res = await post(domain(access, req), "/revive", JSON.stringify(req));
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      revived: isRecord(v) && isStrings(v.revived) ? v.revived : [],
+      forgotten: forgottenOf(res),
+    };
   },
 };
 

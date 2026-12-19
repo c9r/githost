@@ -114,6 +114,7 @@ async function repository(
         putPack: () => Promise.reject(new Error("not a code read")),
         putRoots: () => Promise.reject(new Error("not a code read")),
         startJob: () => Promise.reject(new Error("not a code read")),
+        revive: () => Promise.reject(new Error("not a code read")),
         adopt: () => Promise.reject(new Error("not a code read")),
         searchCode: () => Promise.reject(new Error("not a code read")),
         logRange: () => Promise.reject(new Error("not a code read")),

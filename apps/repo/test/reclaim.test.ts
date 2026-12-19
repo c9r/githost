@@ -104,7 +104,8 @@ const fail = (): never => {
 
 /**
  * A constructed repository with `n` packs and a branch, its engine's startJob recorded; while
- * `engine.down`, a start fails after it's recorded (the call lost).
+ * `engine.down`, a start fails after it's recorded (the call lost). Its /revive lifts every
+ * tombstone it's asked to.
  */
 async function repository(
   repoId: number,
@@ -127,6 +128,9 @@ async function repository(
           await attest(req);
           if (engine.down) throw new Error("engine unreachable");
           return { job_id: req.job_id, forgotten: [] };
+        },
+        revive(req) {
+          return Promise.resolve({ revived: req.revive, forgotten: [] });
         },
       },
     };
@@ -261,6 +265,13 @@ async function collectDue(
 }
 
 /** Mark reclaim due now and run its message. */
+/** The packs/revive a put-back enqueued, run now. */
+async function revived(repoId: number, failures = 0): Promise<void> {
+  await inRepo(repoId, (c) =>
+    ReclaimOps.revive(c, { type: "packs/revive", failures }),
+  );
+}
+
 async function step(repoId: number): Promise<void> {
   await inRepo(repoId, async (c) => {
     c.storage.transactionSync(() => {
@@ -3334,8 +3345,18 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
     expect(shown.why).toMatch(
       /^clean-up is stopped until a person restarts it/,
     );
-    expect(shown.guard.stopped?.why).toBe(`${pick} was put back`);
+    // Not listed until the engine says it lifted the tombstone its rewrite's forget left: listed
+    // before, every job reading it would fail (the walk's ENOENT).
+    expect(shown.guard.stopped?.why).toMatch(/is being put back/);
+    expect(await listed(9607)).toEqual([key]);
+    expect((await guard(9607, { action: "put-back", pack: pick })).status).toBe(
+      409,
+    );
+    expect((await guard(9607, { action: "restart" })).status).toBe(409);
+    await revived(9607);
     await inRepo(9607, (c) => {
+      expect(GuardSql.selectState(c.sql)?.stopped).toBe(`${pick} was put back`);
+      expect(PacksSql.selectReviving(c.sql)).toEqual([]);
       const packs = PacksSql.select(c.sql);
       expect(packs.map((p) => p.key)).toEqual([key, pick]);
       const restored = packs.find((p) => p.key === pick);
@@ -3343,9 +3364,6 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
       // Unknown to a clone until a scan has looked.
       expect(restored?.stray).toEqual([PacksSql.UNKNOWN_TIP]);
       expect(PacksSql.selectGarbageAt(c.sql, pick)).toBe(undefined);
-      // Named to the engine again, beside the live list holding it: the engine lifts the
-      // tombstone its rewrite's forget left, or it would never fetch the pack (the walk's ENOENT).
-      expect(PacksSql.selectForget(c.sql)).toContain(pick);
       // Garbage due stays: collect deletes nothing while clean-up is stopped (noEngine throws if it tries).
       PacksSql.insertGarbage(c.sql, "r9607/old.pack", "test", 0);
       PacksSql.setWork(c.sql, "collect", 0);
@@ -3372,7 +3390,56 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
     const next = started.at(-1);
     expect(started.length, "a job once restarted").toBeGreaterThan(before);
     expect(next?.scope.keys).toContain(pick);
-    expect(next?.scope.forget).toContain(pick);
+  });
+
+  it("lists nothing put back while the engine lifts no tombstone, and asks again later", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await atUpdate(9623, started, {
+      bytes: 1000,
+      unreachable: 600,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await dayOut(9623);
+    await step(9623);
+    const req = started.at(-1);
+    await reportAndSwap(9623, req ?? fail(), rewritten(req, 400));
+    // An engine from before /revive: it answers, and lifts nothing.
+    await runInDurableObject(stub(9623), (instance: RepoDomain) => {
+      const ports = instance.ports ?? instance.portsOf();
+      instance.ports = {
+        ...ports,
+        engine: {
+          ...ports.engine,
+          revive: () => Promise.resolve({ revived: [], forgotten: [] }),
+        },
+      };
+    });
+    expect((await guard(9623, { action: "put-back", pack: pick })).status).toBe(
+      200,
+    );
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await revived(9623);
+      expect(warned.mock.calls.flat().join(" ")).toMatch(/not put back yet/);
+    } finally {
+      warned.mockRestore();
+    }
+    expect(await listed(9623)).not.toContain(pick);
+    await inRepo(9623, (c) => {
+      expect(PacksSql.selectReviving(c.sql)).toEqual([pick]);
+      // Asked again a minute on, not at once.
+      const [next] = c.sql
+        .exec<{ scheduled: number }>(
+          "SELECT scheduled FROM actor_queue WHERE type = 'packs/revive' ORDER BY scheduled DESC LIMIT 1",
+        )
+        .toArray();
+      expect(next?.scheduled).toBeGreaterThanOrEqual(
+        Date.now() + ReclaimOps.REVIVE_FIRST_MS - 5_000,
+      );
+    });
+    expect((await guard(9623, { action: "restart" })).status).toBe(409);
   });
 
   it("lets a removal someone asks for go through while clean-up is stopped", async () => {
@@ -3410,6 +3477,9 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
       c.sql.exec("INSERT INTO pack_guard_state (id, since) VALUES (1, ?)", now);
       ReclaimOps.retire(c.sql, key, "rewritten", now);
       expect(ReclaimOps.putBack(c.sql, key, now)).toBe(undefined);
+    });
+    await revived(9608);
+    await inRepo(9608, (c) => {
       const back = PacksSql.select(c.sql).find((p) => p.key === key);
       expect(back?.hidden).toBe(true);
     });

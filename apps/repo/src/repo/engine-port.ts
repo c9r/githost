@@ -18,6 +18,8 @@ import type {
   ReceiveAnswer,
   ReceiveHead,
   LogRange,
+  ReviveRequest,
+  ReviveResult,
   SearchCodeRequest,
   SearchCodeResult,
 } from "@githost/engine/contract";
@@ -97,6 +99,12 @@ interface EnginePort {
    * or no answer is a throw. One subrequest.
    */
   startJob(req: JobRequest): Promise<JobAccepted>;
+  /**
+   * Lift the tombstones of packs put back (the update's guard): EngineDomain POST /revive, under a
+   * job grant. → which keys the engine lifted; an engine from before it answers none (or 404, the
+   * throw). One subrequest.
+   */
+  revive(req: ReviveRequest): Promise<ReviveResult>;
   /**
    * What `req.head` reaches in another repository of the network and this one's `have` doesn't,
    * stored as one pack at `req.key`, under a push grant whose scope reads the source's packs

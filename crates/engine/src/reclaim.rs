@@ -38,10 +38,11 @@
 //!   runs): a key whose fill lock is free is unmarked here; one being filled is left to its fill,
 //!   which sees the tombstone when it ends and retires its copy (main.rs ensure_packs). A key still
 //!   in `packs` (the live list) is kept, and so is a file another key's marker names. The rewrite
-//!   jobs of the keys end here: their files go. A key named here that `packs` lists too was put
-//!   back (the update's guard, the Repo's putBack): its tombstone goes, and fills bring it into
-//!   the cache again. A rewrite's forget never names a live key, so only a put-back does that.
-//!   `{forgotten, revived}`.
+//!   jobs of the keys end here: their files go. `revive` (optional): keys put back (the update's
+//!   guard, the Repo's putBack), whose tombstones go, so fills bring them into the cache again.
+//!   `{forgotten, revived}`, `revived` every key of `revive` with no tombstone now: the Repo lists
+//!   a pack put back only once its key is in it, so an engine from before this, which answers no
+//!   `revived`, is never given one it would refuse to fetch.
 //!
 //! Scan and rewrite need every listed pack on disk (ensure_packs). Memory is the reachable id set, about
 //! 40 B an object (a job keeps it on disk at 20 B an object until the forget), and the pass costs what `git rev-list --objects --all` does.
@@ -88,23 +89,27 @@ struct Split {
 
 #[derive(serde::Deserialize)]
 struct ForgetReq {
-    /// Packs replaced by a rewrite, and packs put back since (those `packs` lists).
+    /// Packs replaced by a rewrite, gone from R2.
     keys: Vec<String>,
-    /// Every live pack: never forgotten, and revived if named in `keys`.
+    /// Every live pack: never forgotten.
     packs: Vec<String>,
+    /// Packs put back (the update's guard): their tombstones lifted.
+    #[serde(default)]
+    revive: Vec<String>,
 }
 
 pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: ForgetReq = serde_json::from_slice(body)?;
-    // Put back: listed live again under the key a rewrite replaced. Keys are never reused
-    // otherwise, so its tombstone, and only that, says not to fetch it.
-    let mut revived = 0;
-    for k in r.keys.iter().filter(|k| valid_key(k, repo) && r.packs.contains(k)) {
+    // Put back under the key a rewrite replaced: keys are never reused otherwise, so its tombstone,
+    // and only that, says not to fetch it.
+    let mut revived = Vec::new();
+    for k in r.revive.iter().filter(|k| valid_key(k, repo) && !r.keys.contains(k)) {
         match std::fs::remove_file(tombstone(cfg, repo, k)) {
-            Ok(()) => revived += 1,
+            Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
+        revived.push(k.clone());
     }
     let name_of = |m: &std::path::Path| std::fs::read_to_string(m).ok().map(|n| n.trim().to_owned());
     let mut names = Vec::new();
@@ -142,13 +147,13 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
         forgotten += 1;
     }
     drop_jobs(cfg, repo, &r.keys);
-    eprintln!("forget {repo}: {forgotten} of {} replaced packs were in the cache, {revived} put back", r.keys.len());
+    eprintln!("forget {repo}: {forgotten} of {} replaced packs were in the cache, {} put back", r.keys.len(), revived.len());
     Ok(serde_json::json!({"forgotten": forgotten, "revived": revived}))
 }
 
 /// The tombstone of a pack key a rewrite replaced (`forget`): while it exists, no fill brings the
 /// key's pack into the cache. Keys are never reused, so tombstones stay with the repository, but
-/// for a pack put back (`forget`, naming a key `packs` lists).
+/// for a pack put back (`forget`'s `revive`).
 pub(crate) fn tombstone(cfg: &Cfg, repo: &str, key: &str) -> std::path::PathBuf {
     cfg.data.join(repo).join("forgotten").join(key.replace('/', "_"))
 }
@@ -1310,15 +1315,19 @@ pub(crate) mod tests {
         assert!(crate::ranged::open(&cfg, repo, &[k("old"), k("pushed")]).is_err());
         assert_eq!(gets(), before, "nor for them");
 
-        // Put back (the update's guard): named again with the live list holding it, it's fetched.
-        let back = serde_json::json!({"keys": [k("old")], "packs": [k("old"), k("pushed")]});
+        // Put back (the update's guard): its tombstone lifted, said so, and it's fetched again. A
+        // key the same call forgets isn't revived.
+        let back = serde_json::json!({"keys": [], "packs": [k("pushed")], "revive": [k("old"), "elsewhere/x.pack"]});
         let out = forget(&cfg, repo, &serde_json::to_vec(&back).unwrap()).unwrap();
-        assert_eq!(out["revived"], 1);
+        assert_eq!(out["revived"], serde_json::json!([k("old")]));
         assert!(!tombstone(&cfg, repo, &k("old")).exists());
         // The gateway here holds no bytes for it, so the open itself fails: what matters is that it's
         // fetched again, where before the tombstone left it out without a read.
         let _ = crate::ranged::open(&cfg, repo, &[k("old"), k("pushed")]);
         assert!(gets() > before, "fetched from R2 again");
+        let both = serde_json::json!({"keys": [k("pushed")], "packs": [], "revive": [k("pushed")]});
+        let out = forget(&cfg, repo, &serde_json::to_vec(&both).unwrap()).unwrap();
+        assert_eq!(out["revived"], serde_json::json!([]));
         std::fs::remove_dir_all(root).ok();
     }
 

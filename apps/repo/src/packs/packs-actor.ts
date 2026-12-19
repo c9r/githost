@@ -8,6 +8,7 @@
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
+// - packs/revive: the engine asked to lift a put-back pack's tombstone, then the pack listed (reclaim-ops.ts).
 // - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
 // - packs/commits: a step of commit search's walk, one engine log page (search/commits-ops.ts).
 // - packs/mirror: the mirror's push (mirror-ops.ts).
@@ -68,6 +69,7 @@ type PacksMessage =
   | Jobs.CommitsMessage
   | Jobs.IndexMessage
   | Jobs.ReclaimMessage
+  | ReclaimOps.ReviveMessage
   | Jobs.RepackMessage
   | Jobs.SwapMessage;
 
@@ -184,6 +186,8 @@ async function receivePacksMessage(
       return JobsOps.repack(access.context);
     case "packs/reclaim":
       return ReclaimOps.reclaim(access.context);
+    case "packs/revive":
+      return ReclaimOps.revive(access.context, message);
     case "packs/index":
       return SearchOps.index(access.context);
     case "packs/check":
@@ -383,6 +387,12 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Two calls: the job's roots stored (EngineService put), then the Container job started; a failed start is recorded and retried by itself, never thrown.",
     cost: 2,
     rows: { read: 100, written: 27 },
+  },
+  "packs/revive": {
+    kind: "must-not-be-lost",
+    why: "A pack an administrator is putting back (the update's guard) is listed only once the engine says it lifted the pack's tombstone: lost, it's never listed, and clean-up stays stopped. One call (EngineDomain /revive); an engine that lifts none, or fails, is asked again later, doubling from a minute up to an hour, never thrown.",
+    cost: 1,
+    rows: { read: 40, written: 12 },
   },
   "packs/index": {
     kind: "may-be-dropped",

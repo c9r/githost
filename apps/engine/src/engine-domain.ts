@@ -103,7 +103,7 @@ import {
   validReachKey,
   validRootsKey,
 } from "./packstore.ts";
-import { type Verified, verifyGranted } from "./grants.ts";
+import { MAX_SCOPE_LIST, type Verified, verifyGranted } from "./grants.ts";
 import { zipOf } from "./logs.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import {
@@ -916,6 +916,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   follow: ["fetch", "follow"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
+  revive: ["job"],
   import: ["push"],
   adopt: ["push"],
   jobs: ["job"],
@@ -1125,6 +1126,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         const v = await this.verified(await req.json(), keys, "warm");
         return this.native(v, "warm", new Headers(), null);
       }
+      case "revive":
+        return this.revive(await req.json(), keys);
       default:
         throw new HttpError({ status: 404, message: "Not found" });
     }
@@ -2246,6 +2249,61 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         message: "The grant's repository isn't a storage key",
       });
     return e;
+  }
+
+  /**
+   * POST /revive: the tombstones of packs put back lifted (ReviveRequest), with the grant's forget
+   * list retired in the same Container call (its /forget), and which it lifted answered. One
+   * Container call. A Container from before `revive` answers no `revived`: none is said lifted.
+   */
+  private async revive(body: unknown, keys: IssuerKeys): Promise<Response> {
+    const v = await this.verified(body, keys, "revive");
+    const revive: unknown =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "revive")
+        : undefined;
+    const own = `${v.claim.repo}/`;
+    if (
+      !Array.isArray(revive) ||
+      revive.length > MAX_SCOPE_LIST ||
+      !revive.every((k) => typeof k === "string" && k.startsWith(own))
+    )
+      throw new HttpError({
+        status: 400,
+        message: "revive must list this repository's pack keys",
+      });
+    const inbound = await engineInbound(engineSecrets(this.env.SERVICE_KEYS));
+    const res = await this.send(
+      `/repos/${v.claim.repo}/forget`,
+      new Headers({
+        "x-githost-secret": inbound,
+        "content-type": "application/json",
+      }),
+      JSON.stringify({ keys: v.scope.forget, packs: v.scope.keys, revive }),
+    );
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new HttpError({
+        status: 502,
+        message: `The engine couldn't revive packs put back (${String(res.status)})`,
+      });
+    }
+    const answer: unknown = await res.json();
+    const said: unknown =
+      typeof answer === "object" && answer !== null
+        ? Reflect.get(answer, "revived")
+        : undefined;
+    const revived = Array.isArray(said)
+      ? said.filter(
+          (k): k is string => typeof k === "string" && revive.includes(k),
+        )
+      : [];
+    return Response.json(
+      { revived },
+      {
+        headers: { "x-githost-forgotten": JSON.stringify(v.scope.forget) },
+      },
+    );
   }
 
   /** A call with no body of its own (warm): the native route under /repos/<repo>/. */

@@ -1,0 +1,15 @@
+{
+  "route": "POST /revive",
+  "request": {
+    "grant": "v2.fixture.job",
+    "scope": {
+      "read": ["acme/9f2c"],
+      "keys": ["acme/9f2c/1700000100000-b2.pack"],
+      "forget": []
+    },
+    "revive": ["acme/9f2c/1700000000000-a1.pack"]
+  },
+  "response": {
+    "revived": ["acme/9f2c/1700000000000-a1.pack"]
+  }
+}

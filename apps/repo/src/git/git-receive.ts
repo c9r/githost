@@ -495,12 +495,11 @@ async function openReceive(
     throw error;
   }
   const keys = packs.map((p) => p.key);
+  const live = new Set(keys);
   const scope: GrantScope = {
     read: readPrefixes(keys, prefix),
     keys,
-    // The reclaim list's keys: the engine retires those not listed live, and revives a live one
-    // (a pack put back, reclaim-ops putBack).
-    forget: PacksSql.selectForget(context.sql),
+    forget: PacksSql.selectForget(context.sql).filter((k) => !live.has(k)),
   };
   const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
     purpose: "push",

@@ -206,6 +206,17 @@ const DOMAIN_ROUTES: readonly Route[] = [
   {
     aspect: "engine",
     method: "POST",
+    path: "/revive",
+    accepts: [packs],
+    subrequests: SEND,
+    // send() writes the running Container's kid when it started before EngineDomain kept one.
+    rows: { read: 20, written: 2 },
+    summary:
+      "Packs put back (the update's guard): the Container lifts their tombstones and retires the grant's forget list in one call (its /forget), and says which it lifted.",
+  },
+  {
+    aspect: "engine",
+    method: "POST",
     path: "/flight/follow",
     accepts: [packs],
     subrequests: FORWARD,

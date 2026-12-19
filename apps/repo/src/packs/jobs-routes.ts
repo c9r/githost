@@ -133,9 +133,7 @@ function guardAct(
 ): string | undefined {
   switch (word.action) {
     case "restart":
-      return ReclaimOps.restart(sql, now)
-        ? undefined
-        : "clean-up isn't stopped";
+      return ReclaimOps.restart(sql, now);
     case "put-back":
       return ReclaimOps.putBack(sql, word.pack, now);
     case "release":
