@@ -31,7 +31,9 @@ export default async function walk({
   await shot("done-why");
   await Promise.all([
     page.waitForURL(/answered=/),
-    row("agents-routes").getByRole("button", { name: "Send “Done”" }).click(),
+    row("agents-routes")
+      .getByRole("button", { name: "Mark the goal met" })
+      .click(),
   ]);
   await page.waitForLoadState("load");
   check(

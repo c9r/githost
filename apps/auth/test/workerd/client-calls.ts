@@ -608,6 +608,8 @@ const CALLS = {
   ) => ClaudeClient.loginStanding(account(f, sent), refOf(f), f.body),
   "DELETE /claude-login/old": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.forgetOldLogin(account(f, sent), refOf(f)),
+  "GET /claude": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.here(account(f, sent), refOf(f)),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (
