@@ -125,8 +125,8 @@ export interface WatchMatchFacts {
 /** The parts of an Inbox thread its shape reads (Inbox.Thread's fields). */
 export interface ThreadFacts {
   readonly threadId: number;
-  /** Why its repository isn't named, when it's in one its reader can't read now (Inbox.Hidden). */
-  readonly hidden?: "unreadable" | "unchecked" | undefined;
+  /** Its repository couldn't be checked just now, so it says nothing of it (Inbox.Thread's `hidden`). */
+  readonly hidden?: "unchecked" | undefined;
   readonly subject: {
     readonly type: string;
     readonly title: string;
@@ -289,8 +289,9 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     /** null on an account notice or a message, which GitHub's list leaves out, and when hidden. */
     repository: s.repository,
     /**
-     * Ours: why a thread in a repository doesn't name it: you can't read it now (`unreadable`), or
-     * that couldn't be checked just now (`unchecked`). Absent otherwise.
+     * Ours: `unchecked` when whether you can read its repository couldn't be checked just now, so it
+     * shows no repository, title or words until it can. Absent otherwise. A thread in a repository you
+     * can't read now isn't listed at all.
      */
     ...(t.hidden === undefined ? {} : { repository_hidden: t.hidden }),
     subject: {

@@ -1379,6 +1379,8 @@ function lease(
       const access = cleared.get(r.key)?.access;
       const thread =
         access === undefined ? held : ThreadsNamed.hide(held, access);
+      // Its repository can't be read now: clear() has dropped what it found so; this is what it didn't.
+      if (thread === null) continue;
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
       // A message may have settled before the agent ever called, when nobody had said who its person
       // is. Its own credential has by now, and a message's sender needs no repository to place.
