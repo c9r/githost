@@ -457,10 +457,11 @@ describe("a wiki's search", () => {
     );
     expect(first.done).toBe(false);
     expect(rest.map((s) => s.done)).toEqual([false, false, true]);
-    // A step reads a row for each page indexed already, and writes about 3 a page it indexes (its row
-    // and the index's): 9 read and 300 written for the first 100 of these, on GitHub's machines.
+    // A step reads a row for each page indexed already, and writes about 5 a page it indexes (its row,
+    // the index's, and its mark to hand its repository): 9 read and 500 written for the first 100 of
+    // these, on GitHub's machines (300 before the marks).
     expect(first.read).toBeLessThan(100);
-    expect(first.written).toBeLessThan(100 * 4);
+    expect(first.written).toBeLessThan(100 * 6);
     // Two pages changed: a row read for each page there, and only those two rewritten.
     expect(two.done).toBe(true);
     expect(two.read).toBeLessThan(400 + 200);
