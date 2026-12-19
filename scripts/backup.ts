@@ -667,6 +667,12 @@ export interface Grants {
     role: string;
     refs: string[] | null;
     paths: string[] | null;
+    /**
+     * An agent's row an agent of its own tree gave: that tree's first agent, so the agent still counts
+     * as its maker in a required review. Null for one a person gave; absent in a backup from before it
+     * was carried, which restores as a person's.
+     */
+    giverRoot?: string | null;
   }[];
   teams: { slug: string; role: string }[];
   /** Agents kept out of it though their maker is in; absent in a backup from before they were. */
@@ -1879,7 +1885,16 @@ export async function regrant(
       .json(
         "PUT",
         `/api/admin/repos/${encodeURIComponent(at)}/grants/${encodeURIComponent(g.login)}`,
-        { body: { role: g.role, refs: g.refs, paths: g.paths } },
+        {
+          body: {
+            role: g.role,
+            refs: g.refs,
+            paths: g.paths,
+            ...(g.giverRoot !== undefined && g.giverRoot !== null
+              ? { giverRoot: g.giverRoot }
+              : {}),
+          },
+        },
       )
       .catch((e: unknown) =>
         failed.push({ grant: g.login, error: message(e) }),
