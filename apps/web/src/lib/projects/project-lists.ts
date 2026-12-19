@@ -1,18 +1,20 @@
 // GitHub's lists of Projects, read: an organization's (`/orgs/<org>/projects`), a person's
 // (`/users/<user>/projects`) and a repository's Projects tab (repo-projects.ts). One search box
 // carries all of a list's state, as GitHub's does: `is:open` or `is:closed`, `is:public` or
-// `is:private`, a `sort:` and title words. The rows, both counts and the next page's cursor come
+// `is:private`, `is:template`, a `sort:` and title words. The rows, both counts and the next page's cursor come
 // from the directory in one subrequest, however many Projects there are
 // (@githost/directory/project-reads listedProjects).
 //
 // An owner's list, in subrequests past the shell's: the owner (an organization's profile, readOrg's
-// 3, or a person's login, 1), then the page (1). New project's post makes the Project at the
-// owner's Tenant (1) and redirects to it.
+// 3, or a person's login, 1), then the page (1) and, for someone who may make one of an
+// organization's, the templates New project offers (1). New project's post makes the Project at the
+// owner's Tenant, or copies the template chosen (1 either way), and redirects to it.
 
 import type { AstroGlobal } from "astro";
 import { accountByLogin } from "@githost/directory/read";
 import {
   listedProjects,
+  ownerTemplates,
   RECENTLY_UPDATED,
   type DirectoryProject,
   type ListPage,
@@ -20,6 +22,7 @@ import {
 } from "@githost/directory/project-reads";
 import { HttpError } from "@githost/lib/http-error";
 import type { ProjectVal } from "@githost/repo/projects";
+import * as ProjectsClient from "@githost/repo/projects-client";
 import * as TenantClient from "@githost/repo/tenant";
 import { readOrg, type OrgRead } from "../account/orgs";
 import { failure } from "../collab-forms";
@@ -27,6 +30,7 @@ import { ownerProjectsPath } from "../format";
 import { cursorAt, type CursorAt } from "../cursor-trail";
 import { load } from "../page";
 import type { Services } from "../services/request";
+import { onProject } from "./on-project";
 
 /** A page of a list: GitHub's is 30. */
 export const PROJECTS_LISTED = 30;
@@ -67,6 +71,8 @@ export interface ListSearch {
   readonly closed: boolean;
   /** `is:public` or `is:private`; undefined for both. */
   readonly visibility: "public" | "private" | undefined;
+  /** `is:template`: only an organization's templates. */
+  readonly template: boolean;
   /** The `sort:` value, one of SORTS ("updated-desc" when none or one it doesn't know). */
   readonly sort: string;
   /** The title words: the text without its qualifiers. */
@@ -74,19 +80,21 @@ export interface ListSearch {
 }
 
 const QUALIFIER =
-  /(^|\s)(is:(?:open|closed|public|private)|sort:[a-z]+-(?:asc|desc))(?=\s|$)/gi;
+  /(^|\s)(is:(?:open|closed|public|private|template)|sort:[a-z]+-(?:asc|desc))(?=\s|$)/gi;
 
 /** The search a list's `query` carries. A later qualifier of a kind wins over an earlier one. */
 export function listSearch(raw: string | null): ListSearch {
   const text = (raw ?? "is:open").trim().slice(0, QUERY_MAX);
   let closed = false;
   let visibility: ListSearch["visibility"];
+  let template = false;
   let sort = "updated-desc";
   for (const m of text.matchAll(QUALIFIER)) {
     const q = (m[2] ?? "").toLowerCase();
     if (q === "is:open" || q === "is:closed") closed = q === "is:closed";
     else if (q === "is:public" || q === "is:private")
       visibility = q === "is:public" ? "public" : "private";
+    else if (q === "is:template") template = true;
     else {
       const v = q.slice("sort:".length);
       if (SORTS.some((s) => s.value === v)) sort = v;
@@ -96,6 +104,7 @@ export function listSearch(raw: string | null): ListSearch {
     text,
     closed,
     visibility,
+    template,
     sort,
     words: text.replace(QUALIFIER, " ").replace(/\s+/g, " ").trim(),
   };
@@ -111,6 +120,7 @@ export function searchText(
   return [
     closed ? "is:closed" : "is:open",
     q.visibility === undefined ? "" : `is:${q.visibility}`,
+    q.template ? "is:template" : "",
     sort === "updated-desc" ? "" : `sort:${sort}`,
     q.words,
   ]
@@ -179,18 +189,35 @@ export const field = (form: FormData, key: string, max: number): string => {
   return typeof v === "string" ? v.trim().slice(0, max) : "";
 };
 
+/** The template a New project form chose, by its Project's id; undefined to start from nothing. */
+export const templateOf = (form: FormData): number | undefined => {
+  const v = field(form, "template", 16);
+  return CURSOR.test(v) && Number(v) > 0 ? Number(v) : undefined;
+};
+
 /**
- * Make a Project at an owner's Tenant, as createProjectV2 makes it (1): the Project, or the reason
+ * Make a Project at an owner's Tenant, as createProjectV2 makes it, or as a copy of a template with
+ * its drafts, as GitHub's New project from a template is (1 either way): the Project, or the reason
  * it wasn't made, in words.
  */
 export async function makeProject(
   s: Services,
   owner: { readonly id: number; readonly login: string },
   title: string,
+  template: number | undefined,
 ): Promise<ProjectVal | string> {
   if (title === "") return "Give the project a name.";
   const e = await s.env();
   try {
+    if (template !== undefined)
+      return await onProject(s, "project copy", (a) =>
+        ProjectsClient.copy(a, template, {
+          ownerId: owner.id,
+          ownerLogin: owner.login,
+          title,
+          includeDrafts: true,
+        }),
+      );
     return await s.withSeal((on) => {
       s.budget.spend("tenant create project");
       return TenantClient.createProject(
@@ -202,7 +229,9 @@ export async function makeProject(
   } catch (err) {
     // The Tenant answers 404 to anyone outside the owner, 403 where making is refused.
     if (err instanceof HttpError && (err.status === 403 || err.status === 404))
-      return `You can't create projects for ${owner.login}.`;
+      return template === undefined
+        ? `You can't create projects for ${owner.login}.`
+        : `That template can't be used for ${owner.login}'s projects now. Choose another, or start empty.`;
     if (err instanceof HttpError && err.status < 500) return failure(err);
     throw err;
   }
@@ -227,10 +256,17 @@ export interface OwnerList {
   readonly page: ListPage;
   /** The viewer may make Projects for the owner: New project. */
   readonly canCreate: boolean;
-  /** New project refused: why, and the title that was typed. */
-  readonly refused:
-    | { readonly text: string; readonly title: string }
-    | undefined;
+  /** What New project can start from, for who may make one. */
+  readonly templates: readonly DirectoryProject[];
+  /** New project refused, with what was filled in. */
+  readonly refused: RefusedNew | undefined;
+}
+
+/** A New project refused: why, the title that was typed and the template chosen. */
+export interface RefusedNew {
+  readonly text: string;
+  readonly title: string;
+  readonly template: number | undefined;
 }
 
 /** The list's own query keys, and what a form that came back here did (page.ts `flash`); an address
@@ -302,23 +338,31 @@ export async function ownerList(
     const form = await Astro.request.formData();
     if (form.get("op") !== "create" || !canCreate) return Astro.rewrite("/404");
     const title = field(form, "title", TITLE_MAX);
-    const made = await makeProject(s, owner, title);
+    const template = templateOf(form);
+    const made = await makeProject(s, owner, title, template);
     if (typeof made !== "string") return Astro.redirect(projectHref(made), 303);
-    refused = { text: made, title };
+    refused = { text: made, title, template };
   }
   const search = listSearch(url.searchParams.get("query"));
   const at = cursorAt(url);
-  const page = await load(Astro, async () => {
+  const read = await load(Astro, async () => {
+    const dir = await s.directory();
     s.budget.spend("directory owner projects");
-    return listedProjects(await s.directory(), { owner: owner.id }, seen, {
+    const listed = listedProjects(dir, { owner: owner.id }, seen, {
       query: search.words,
       closed: search.closed,
       visibility: search.visibility,
+      template: search.template,
       sort: sortOf(search),
       first: PROJECTS_LISTED,
       after: cursorOf(at),
     });
+    // Only an organization has templates.
+    const offered = canCreate && owner.org !== undefined;
+    if (offered) s.budget.spend("directory templates");
+    const templates = offered ? ownerTemplates(dir, owner.id, seen) : [];
+    return { page: await listed, templates: await templates };
   });
-  if (page instanceof Response) return page;
-  return { owner, path, search, at, page, canCreate, refused };
+  if (read instanceof Response) return read;
+  return { owner, path, search, at, ...read, canCreate, refused };
 }

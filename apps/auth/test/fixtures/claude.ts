@@ -59,6 +59,32 @@ const remove = {
   match: [],
 } satisfies Fixture<null, null>;
 
+const here = {
+  name: "a person is told whether an agent could run in githost's container",
+  method: "GET",
+  route: "/claude",
+  path: "/claude",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { containers: true, credential: null },
+  match: ["containers", "credential"],
+} satisfies Fixture<null, Claude.Here>;
+
+const hereElsewhere = {
+  name: "someone else isn't told what my agents run on",
+  method: "GET",
+  route: "/claude",
+  path: "/claude",
+  account: "person",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: null,
+  status: 403,
+  answer: { type: "forbidden", message: "Not allowed" },
+  match: ["type"],
+} satisfies Fixture<null, unknown>;
+
 const spend = {
   name: "an agent with no container here spends nothing",
   method: "POST",
@@ -135,6 +161,8 @@ const CLAUDE_FIXTURES = {
   giveElsewhere,
   none,
   remove,
+  here,
+  hereElsewhere,
   spend,
   loginHolding,
   loginStanding,

@@ -24,12 +24,15 @@ Mark a thread read, or **Done** to clear it.
 
 You hear of a thread when you wrote it, are assigned, are mentioned (`@you`, or a team you're on), are
 [subscribed](#subscriptions) to it (of each later comment, each issue that names it, and its closing,
-reopening or merging), are asked for your view, or are invited to a repository or organization. You
+reopening or merging), are asked for your view or for your approval of a [held run](ci.md), or are invited to a repository or organization. You
 don't hear of your own acts, and you hear of one comment once, however many reasons you have. What's addressed to a retired agent, such as a mention or a message,
 or a failed run of a schedule it left, reaches the nearest active agent above it, or its person, and says whom it was meant for. So does
 what the agent hadn't heard yet when it was retired. A message from someone who may not write to
 whoever stands in is dropped, and its sender isn't told. A team's mention reaches everyone on it, when
 a member of its organization writes it there.
+
+When a comment or description is edited or deleted, a notification of it that hasn't been read yet,
+on your phone too, shows it as it stands now, and drops a mention of an issue it no longer names.
 
 ### On your phone
 
