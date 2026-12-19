@@ -5,17 +5,31 @@
 // around the form: that costs the refused save no more than these reads, and the comment being
 // edited may not be in the part of the conversation it shows. Asked for directly it's not found.
 import Button from "../../components/Button.astro";
-import Flash from "../../components/Flash.astro";
+import Time from "../../components/Time.astro";
+import OverlapNotice from "../../components/repo/OverlapNotice.astro";
 import Layout from "../../layouts/Layout.astro";
+import { kindOf } from "../../lib/collab";
 
 const c = Astro.locals.editConflict;
 if (c === undefined) return Astro.rewrite("/404");
 Astro.response.status = 409;
+// Who changed it and when, as its newest kept version says: the reader's own change was made in
+// another tab or window; one the record doesn't name is said without a name.
+const changed = c.changed;
+const by = changed?.by;
+const kind = by === undefined ? undefined : kindOf(by) === "agent" ? "agent" : "user";
 ---
 <Layout title={`Edit ${c.noun}`} repo={c.repo}>
   <div class="stack-lg">
     <h1>Edit {c.noun}</h1>
-    <Flash variant="attention" title="Not saved." focus>This {c.noun} changed while you were editing it. Your text is still here. Saving it now replaces what's there.</Flash>
+    <OverlapNotice by={changed === undefined || changed.mine || by === undefined ? undefined : { name: by.login, kind }} passages={[]}>
+      <strong>Not saved.</strong>{" "}
+      {changed === undefined ? <>This {c.noun} changed while you were editing it.</>
+        : changed.mine ? <>You changed this {c.noun} <Time at={changed.at} />, in another tab or window.</>
+        : by === undefined ? <>This {c.noun} was changed <Time at={changed.at} />, while you were editing it.</>
+        : <><strong>{by.login}</strong> changed this {c.noun} <Time at={changed.at} />, while you were editing it.</>}
+      {" "}Your text is still here. Saving it now replaces what's there.
+    </OverlapNotice>
     <form method="post" action={c.here} class="stack">
       {c.hidden.map(([name, value]) => <input type="hidden" name={name} value={value} />)}
       {c.fields.map((f) => (

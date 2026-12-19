@@ -116,7 +116,7 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
             </label>
           )}
           {ask && !finishing && (
-            <label class="rf-choice rf-ask">
+            <label class:list={["rf-choice", "rf-ask", { "rf-only": !full }]}>
               <input type="radio" name="event" value="ASK" aria-keyshortcuts="K" checked={!full} required />
               <span class="rf-icon" aria-hidden="true"><Icon name="people" /></span>
               <span class="rf-name">Request a review<kbd class="rf-key" aria-hidden="true">K</kbd></span>
@@ -195,6 +195,10 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
   .rf-choice:has(input:checked) .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
   /* The neutral choice fills with the text color, which is pale in dark: its glyph takes the canvas. */
   .rf-ask:has(input:checked) .rf-icon { color: var(--bg-canvas); }
+  /* The only choice, chosen from the start (an author's own pull request): nothing to tell it from,
+     so it reads as a box like the others, not as a selection. */
+  .rf-only:has(input:checked) { border-color: var(--border-default); background: var(--bg-canvas); box-shadow: none; }
+  .rf-only:has(input:checked) .rf-icon { color: var(--tone); background: var(--tint); }
   /* The name field gets a row of its own across the tile, at a control's height, so a name has room. */
   .rf-who { grid-column: 2; position: relative; z-index: 1; width: 100%; min-height: var(--control-sm, 2rem); margin-top: var(--space-2); padding: var(--space-1) var(--space-2); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); background: var(--bg-canvas); }
   /* Names are typed in mono; the prompt is words, in the body face. */

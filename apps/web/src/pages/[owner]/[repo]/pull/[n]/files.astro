@@ -98,7 +98,7 @@ if (Astro.request.method === "POST") {
   } catch (e) {
     // Someone else changed the text this edits: a page with both versions. Its request is its own,
     // as this one's body is read.
-    const conflict = await editConflict(form, e, "pull request", storedTexts(s, found.repoId, num));
+    const conflict = await editConflict(form, e, "pull request", storedTexts(s, found.repoId, num), me?.name);
     if (conflict !== null) {
       Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "pulls", detail: repo, openPulls: found.openPulls } };
       return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));

@@ -2735,8 +2735,12 @@ jobs:
           /name="markdown_was"[^>]*value="The quoting notes need a third pass\."/.test(
             late.html,
           ) &&
-          late.html.includes("Save my version"),
-        `an edit of a comment changed since: ${late.status} ${late.location}`,
+          late.html.includes("Save my version") &&
+          // Its own earlier edit, from the record: made elsewhere, said with when.
+          /You changed this comment <time[^>]*>[^<]+<\/time>, in another tab or window\./.test(
+            late.html,
+          ),
+        `an edit of a comment changed since, saying who changed it and when: ${late.status} ${late.location}`,
       );
       const cv = await audit(`${pr} (edit conflict)`, late.html);
       expect(cv.length === 0, cv.join("\n    "));

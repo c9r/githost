@@ -17,15 +17,15 @@ interface Props {
   /** Whose save it was; undefined when nothing says. */
   by: { name: string; kind: "agent" | "user" | undefined } | undefined;
   passages: readonly Passage[];
-  /** What the saved side and the editor's side are called. */
-  labels: readonly [saved: string, here: string];
-  /** Where it reads as it is now; undefined when it's gone. */
+  /** What the saved side and the editor's side are called, for the passages. */
+  labels?: readonly [saved: string, here: string];
+  /** Where it reads as it is now; undefined when it's gone, or when the page shows it already. */
   href?: string | undefined;
-  link: string;
+  link?: string;
   /** The passages are prose, whose long lines wrap; code's scroll. */
   prose?: boolean;
 }
-const { by, passages, labels, href, link, prose = false } = Astro.props;
+const { by, passages, labels = ["Theirs", "Yours"], href, link = "Open it as it is now", prose = false } = Astro.props;
 ---
 <div class:list={["overlap", { "overlap-prose": prose }]} role="alert" tabindex="-1" data-focus-on-load>
   {by !== undefined && <IdentityMark name={by.name} kind={by.kind} size={20} />}

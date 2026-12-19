@@ -760,7 +760,9 @@ to its page list. Beyond what axe catches:
   saving again replaces theirs on purpose. `lib/projects/project-settings.ts` (`RefusedSave`) does
   both, and so does `lib/edit-conflict.ts` for an issue's or pull request's title and description,
   comments, line comments and reviews: each field carries `<field>_was`, and the object that stores
-  the text compares it in its own transaction. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
+  the text compares it in its own transaction. The page says who changed it and when, from the newest
+  kept version of what clashed, in the shared `OverlapNotice`. Those reads (the text, its version, the
+  person) count toward the page's ceiling in `tests/web/budget.ts`.
 - **Landmarks and names:** one `<main>`; each `<nav>` and `role="search"` has a unique
   `aria-label`; icon-only controls carry `aria-label` with the visible meaning; decorative icons
   are `aria-hidden`.
