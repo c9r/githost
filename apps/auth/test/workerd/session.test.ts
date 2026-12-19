@@ -3819,6 +3819,141 @@ describe("the wake check", () => {
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
   });
 
+  it("tells its creator once if it's still unheard later, and nobody if it listened since", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const told = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
+        (s) => JSON.stringify(s.body).includes("hasn't taken its messages"),
+      );
+    // The look its queue holds for later, run now as the queue would run it.
+    const later = async (): Promise<void> => {
+      const looks = await inAccount(AGENT, (c) =>
+        c.sql
+          .exec<{ payload: string; scheduled: number }>(
+            "SELECT payload, scheduled FROM actor_queue WHERE type = 'session/unheard'",
+          )
+          .toArray(),
+      );
+      for (const look of looks) {
+        const m = JSON.parse(look.payload) as { session: string; at: number };
+        expect(look.scheduled).toBe(m.at + Session.UNHEARD_TOLD_MS);
+        await inAccount(AGENT, (c) =>
+          SessionOps.tellUnheard(c, { session: m.session, at: m.at }),
+        );
+        await inAccount(AGENT, (c) => {
+          c.sql.exec(
+            "DELETE FROM actor_queue WHERE type = 'session/unheard' AND payload = ?",
+            look.payload,
+          );
+        });
+      }
+    };
+    // Heard again before the look: nobody hears of it.
+    await wakeCheck({ at: Date.now() });
+    await call(
+      AGENT,
+      await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+      "POST",
+      "/session/heard",
+      { at: Date.now() },
+    );
+    await later();
+    expect(await told()).toEqual([]);
+    // Still unheard at the look: its creator, the person, hears once, folded by its runner.
+    await wakeCheck({ at: Date.now() + 1 });
+    const at = await inAccount(
+      AGENT,
+      (c) => SessionSql.selectLive(c.sql, AGENT)?.unheardAt,
+    );
+    await later();
+    await later();
+    const lines = await told();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      path: "/deliver",
+      body: {
+        event: "unheard:" + String(AGENT) + ":" + String(at),
+        reason: "account",
+        subject: {
+          type: "AccountNotice",
+          title:
+            "mona/scout is running but hasn't taken its messages for 10 minutes: its machine may have stopped answering, or the plugin that hands them over",
+          many: {
+            title:
+              "{n} of your agents are running but haven't taken their messages for 10 minutes",
+          },
+        },
+      },
+    });
+  });
+
+  it("passes over a lead that isn't taking its own messages, and wakes one that is", async () => {
+    await world();
+    const LEAD = 2 ** 40 + 78;
+    await inAccount(AGENT, (c) => {
+      c.sql.exec(
+        "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+          "ON CONFLICT (accountId) DO UPDATE SET creatorId = excluded.creatorId, chain = excluded.chain",
+        AGENT,
+        LEAD,
+        JSON.stringify([LEAD, ACCOUNTS.person]),
+      );
+    });
+    const leadIs = async (state: string): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName("t" + String(ACCOUNTS.person)),
+        async (_i, st) => {
+          await st.storage.put("listing", {
+            [String(LEAD)]: {
+              accountId: LEAD,
+              run: { state, since: 0, session: null },
+              retiredAt: null,
+              revokedAt: null,
+              readyForYou: false,
+            },
+          });
+        },
+      );
+    };
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const unheardThenLook = async (): Promise<void> => {
+      await call(
+        AGENT,
+        await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+        "POST",
+        "/session/heard",
+        { at: Date.now() },
+      );
+      await wakeCheck({ at: Date.now() + 1 });
+      const live = await inAccount(AGENT, (c) =>
+        SessionSql.selectLive(c.sql, AGENT),
+      );
+      await inAccount(AGENT, (c) =>
+        SessionOps.tellUnheard(c, {
+          session: live?.id ?? "",
+          at: live?.unheardAt ?? 0,
+        }),
+      );
+    };
+    const linesTo = async (to: number): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(to))).filter((s) =>
+        JSON.stringify(s.body).includes("hasn't taken its messages"),
+      );
+    await leadIs("unheard");
+    await unheardThenLook();
+    expect(await linesTo(LEAD)).toEqual([]);
+    expect(await linesTo(ACCOUNTS.person)).toHaveLength(1);
+    await leadIs("asleep");
+    await unheardThenLook();
+    expect(await linesTo(ACCOUNTS.person)).toHaveLength(1);
+    expect(await linesTo(LEAD)).toMatchObject([
+      { body: { reason: "delegated", subject: { type: "Session" } } },
+    ]);
+  });
+
   it("logs how long a session went unheard, and what ended it, once each", async () => {
     await world();
     const id = await started();
