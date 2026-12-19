@@ -265,7 +265,7 @@ function quotedBrief(lines: readonly string[], again: boolean): Brief | null {
   };
   let goal: string | null = null;
   let brief: { by: string; again: boolean; text: string } | null = null;
-  lines.forEach((line, i) => {
+  for (const [i, line] of lines.entries()) {
     if (goal === null && line.startsWith("Your goal")) {
       const head = line.replace(/^Your goal[:,] ?/, "").replace(/[.:]$/, "");
       goal = line.endsWith(":") ? `${head}:\n\n${quote(i + 1)}` : head;
@@ -273,13 +273,12 @@ function quotedBrief(lines: readonly string[], again: boolean): Brief | null {
     const m = FROM.exec(line);
     if (brief === null && m !== null && lines[i - 1] === "")
       brief = { by: m[1] ?? "", again: m[2] !== undefined, text: quote(i + 1) };
-  });
-  const b: { by: string; again: boolean; text: string } | null = brief;
+  }
   return {
-    by: b?.by ?? null,
-    again: b?.again ?? again,
+    by: brief?.by ?? null,
+    again: brief?.again ?? again,
     goal,
-    text: b?.text ?? "",
+    text: brief?.text ?? "",
   };
 }
 
