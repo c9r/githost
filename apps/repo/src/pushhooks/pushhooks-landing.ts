@@ -36,7 +36,7 @@ async function landerMay(
   act: Acts.Def,
   action: Action,
   params: { readonly ref?: string } = {},
-): Promise<CanAnswer | { readonly refused: string }> {
+): Promise<CanAnswer | { readonly refused: string; readonly stopped?: true }> {
   if (act.accountId === null)
     return {
       refused:
@@ -46,7 +46,9 @@ async function landerMay(
     return await canStill(access, act, action, params);
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return { refused: error.message };
+      return error.type === "agent-stopped"
+        ? { refused: error.message, stopped: true }
+        : { refused: error.message };
     throw error;
   }
 }

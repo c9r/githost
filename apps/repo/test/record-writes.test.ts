@@ -13,7 +13,7 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
-import type { Principal } from "@githost/lib/claims";
+import type { Claims, Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -2815,7 +2815,7 @@ async function asked(
   method: string,
   path: string,
   body?: unknown,
-  who: Principal = user(OWNER, "octo"),
+  who: Claims = user(OWNER, "octo"),
   route = path.startsWith("/record")
     ? RecordHttp.routeRecord
     : IssuesHttp.routeIssues,
@@ -3028,6 +3028,41 @@ describe("record: issue files by number", () => {
           q,
           column((await list("files=true&" + q)).json, "number"),
         ]).toEqual([q, want]);
+
+      // Possible duplicates: both kinds, but `except`, and no file for who can't read the contents.
+      const like = async (q: string, who?: Claims, as = access) =>
+        column(
+          (await asked(as, "GET", "/issues/similar?" + q, undefined, who)).json,
+          "number",
+        );
+      expect(await like("title=Wrap+the+header+row")).toEqual([n, row]);
+      expect(await like(`title=Wrap+the+header&except=${String(n)}`)).toEqual(
+        [],
+      );
+      const issuesOnly: Claims = {
+        ...user(OWNER, "octo"),
+        token: {
+          id: "t1",
+          scopes: { issues: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      };
+      const { context } = access;
+      const privately: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...context,
+          entity: { ...context.entity, visibility: "private" },
+        },
+      };
+      const same = "title=Wrap+the+header+row";
+      expect(await like(same, undefined, privately)).toEqual([n, row]);
+      expect(await like(same, issuesOnly, privately)).toEqual([row]);
+      expect((await asked(access, "GET", "/issues/similar")).status).toBe(400);
 
       const said = await asked(
         access,

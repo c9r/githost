@@ -95,6 +95,7 @@ import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
 import * as ListingFillOps from "./listing/listing-fill-ops.ts";
 import * as ListingSql from "./listing/listing-sql.ts";
+import * as SpendOps from "./listing/spend-ops.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -744,7 +745,19 @@ class TenantDomain extends DurableObject<Env> {
       case "listing":
         return key === "GET /agents/listing/rows"
           ? json(ListingOps.rows(access, ListingOps.idsOf(url.searchParams)))
-          : json(ListingOps.list(access, ListingOps.queryOf(url.searchParams)));
+          : key === "GET /agents/incidents"
+            ? json(ListingOps.incidents(access))
+            : key === "GET /agents/spend"
+              ? json(
+                  SpendOps.spend(
+                    access,
+                    SpendOps.boundsOf(url.searchParams, Date.now()),
+                    Date.now(),
+                  ),
+                )
+              : json(
+                  ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
+                );
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":

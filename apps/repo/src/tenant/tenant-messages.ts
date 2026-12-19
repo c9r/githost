@@ -34,6 +34,7 @@ async function receiveTenantMessage(
       LandedActor.receive(access, message);
       return;
     case "listing/fill":
+    case "listing/spend":
       ListingActor.receive(access, message);
       return;
     case "places/free":
