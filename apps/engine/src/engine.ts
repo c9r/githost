@@ -1858,6 +1858,22 @@ export interface CheckResult {
    */
   set_apart_total: number;
   set_apart: { id: string; root: string; is_root: boolean }[];
+  /**
+   * The walked trees' entries whose names a push is now refused for (githost_commit's check_name), by
+   * kind: counts alone, never a name or a path. Absent from an engine from before the count.
+   */
+  names?: NameCounts | undefined;
+}
+/** Entries by the rule their names break (githost_commit's NameFault). */
+export interface NameCounts {
+  /** `.git` in a spelling a file system reads as one. */
+  dot_git: number;
+  /** A `.gitmodules` that's a symlink. */
+  linked_gitmodules: number;
+  /** Past 255 bytes. */
+  too_long: number;
+  /** Empty, `.`, `..`, or a `/` inside. */
+  other: number;
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;
