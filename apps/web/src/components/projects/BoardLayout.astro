@@ -88,7 +88,7 @@ const boardData =
   {laned ? (
     <div class="pj-lanes-room">
     <div class="pj-lanes" data-cols={String(shown.length)} style={`--pj-cols: ${shown.length}`}>
-      <div class:list={["pj-heads", { steered: moves?.field !== undefined }]}>
+      <div class:list={["pj-heads", { steered: moves?.field !== undefined && can.files !== true }]}>
         {shown.map((c, ci) => (
           <div class="pj-head">
             <div class="pj-col-top"><p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
