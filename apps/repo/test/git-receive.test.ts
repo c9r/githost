@@ -271,6 +271,7 @@ async function repository(
         claimWiki: () => Promise.reject(new Error("unused")),
         settle: () => Promise.reject(new Error("unused")),
         restore: async () => {},
+        liveRepos: async (ids: readonly number[]) => new Set(ids),
         wikiOf: async () => null,
         markDeleted: async () => {},
         release: async () => {},

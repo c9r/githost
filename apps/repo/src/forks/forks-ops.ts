@@ -1016,13 +1016,83 @@ function headGone(
   return { marked: marking.length, more };
 }
 
+/**
+ * The one recount of this repository's fork count (forks migration 9): its fork rows checked against
+ * the directory, a page a step, and those it no longer has marked gone. Before migration 8 a parent
+ * wasn't told of a fork's deletion, so those rows were counted. `after`: the last fork id checked.
+ */
+interface ForksRecountMessage {
+  readonly type: "forks/recount";
+  readonly after: number;
+}
+
+/** Fork rows one recount step checks: the directory's MAX_LOOKUP, one call. */
+const RECOUNT_PAGE = 100;
+
+/** A fork younger than this may not be in the directory yet (its row is settled after it's made): left as it is. */
+const RECOUNT_SETTLED_MS = 60 * 60 * 1000;
+
+/**
+ * Once per repository, at a wake: queue the recount where it has fork rows, else mark it done.
+ * Nothing here may stop a repository from starting: a throw is logged and the next wake tries again.
+ */
+function recountBackfill(context: Repo.Context, now: number): void {
+  const { sql } = context;
+  try {
+    if (!ForksSql.recountDue(sql)) return;
+    context.storage.transactionSync(() => {
+      ForksSql.setRecounted(sql);
+      if (ForksSql.selectLiveForks(sql, 0, 1).length > 0)
+        QueueSql.ensure(
+          sql,
+          { type: "forks/recount", after: 0 } satisfies ForksRecountMessage,
+          { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+        );
+    });
+  } catch (error) {
+    console.error(
+      "forks: the recount wasn't queued:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+/** One step of forks/recount: ≤ RECOUNT_PAGE rows against the directory (1 call), the next page queued. */
+async function recountStep(
+  context: Repo.Context,
+  message: ForksRecountMessage,
+  now: number,
+): Promise<void> {
+  const { sql } = context;
+  const page = ForksSql.selectLiveForks(sql, message.after, RECOUNT_PAGE);
+  if (page.length === 0) return;
+  const live = await context.ports.directory.liveRepos(
+    page.map((f) => f.repoId),
+  );
+  const last = page[page.length - 1]?.repoId ?? message.after;
+  context.storage.transactionSync(() => {
+    for (const f of page)
+      if (!live.has(f.repoId) && f.createdAt < now - RECOUNT_SETTLED_MS)
+        ForksSql.markForkGone(sql, f.repoId, true);
+    if (page.length === RECOUNT_PAGE)
+      QueueSql.enqueue<ForksRecountMessage>(
+        sql,
+        { type: "forks/recount", after: last },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+  });
+}
+
 export type {
+  ForksRecountMessage as RecountMessage,
   ForksHeadGoneMessage as HeadGoneMessage,
   ForksCopyRefsMessage as CopyRefsMessage,
   ForksSyncOutgoingMessage as SyncOutgoingMessage,
   ForksFollowMessage as FollowMessage,
 };
 export {
+  recountBackfill,
+  recountStep,
   addPacks,
   borrowedFor,
   loanFor,

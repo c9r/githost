@@ -211,6 +211,7 @@ function fakes(
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
+        liveRepos: async (ids: readonly number[]) => new Set(ids),
         wikiOf: async () => null,
         markDeleted: async (repoId) => {
           calls.push(`markDeleted ${String(repoId)}`);

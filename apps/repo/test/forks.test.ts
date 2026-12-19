@@ -2147,6 +2147,118 @@ describe("forks", () => {
     expect(await count()).toBe(1);
   });
 
+  it("recounts once: a fork deleted before its parent was told leaves the count; a reader's own private fork is counted for them", async () => {
+    await addAccount(env.directory, { id: 4306, login: "recounter" });
+    const claim = await createClaim(user(4306, "recounter"));
+    const made = await service("/repos", claim, {
+      owner: { id: 4306 },
+      name: "recounted",
+      visibility: "public",
+    });
+    const parentId = (made.body as { repoId: number }).repoId;
+    await seed(parentId, 1, `r${String(parentId)}/r1.pack`);
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: 4306 },
+      name: "recounted-fork",
+    });
+    const forkId = (forked.body as Forks.Created).repoId;
+    const asked: number[][] = [];
+    const counted = await runInDurableObject(
+      domain(parentId),
+      async (instance: RepoDomain) => {
+        const real = instance.portsOf();
+        instance.ports = {
+          ...real,
+          directory: {
+            ...real.directory,
+            liveRepos: async (ids) => {
+              asked.push([...ids]);
+              // The deleted one and the new one aren't in the directory: only the old one is marked.
+              return new Set(
+                ids.filter((id) => id !== 990601 && id !== 990602),
+              );
+            },
+          },
+        };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        const { sql } = context;
+        const old = Date.now() - 2 * 60 * 60 * 1000;
+        context.storage.transactionSync(() => {
+          // A fork deleted before the count was kept, and one made a moment ago, not in the directory yet.
+          ForksSql.insertFork(
+            sql,
+            {
+              repoId: 990601,
+              ownerId: 4306,
+              name: "gone",
+              visibility: "public",
+              createdAt: old,
+            },
+            4306,
+          );
+          ForksSql.insertFork(
+            sql,
+            {
+              repoId: 990602,
+              ownerId: 4306,
+              name: "new",
+              visibility: "public",
+              createdAt: Date.now(),
+            },
+            4306,
+          );
+          // Another's private fork, and the reader's own.
+          ForksSql.insertFork(
+            sql,
+            {
+              repoId: 990603,
+              ownerId: 9999,
+              name: "theirs",
+              visibility: "private",
+              createdAt: old,
+            },
+            9999,
+          );
+          ForksSql.insertFork(
+            sql,
+            {
+              repoId: 990604,
+              ownerId: 9998,
+              name: "made",
+              visibility: "private",
+              createdAt: old,
+            },
+            4306,
+          );
+        });
+        const before = ForksSql.selectForkCount(sql);
+        await ForksOps.recountStep(
+          context,
+          { type: "forks/recount", after: 0 },
+          Date.now(),
+        );
+        const out = {
+          before,
+          after: ForksSql.selectForkCount(sql),
+          own: ForksSql.selectOwnForkCount(sql, 4306),
+          other: ForksSql.selectOwnForkCount(sql, 1234),
+        };
+        instance.ports = real;
+        instance.context = undefined;
+        return out;
+      },
+    );
+    expect(asked).toEqual([
+      [forkId, 990601, 990602, 990603, 990604].sort((a, b) => a - b),
+    ]);
+    // 3 public: the real fork, the deleted one and the new one; the deleted one leaves. The reader
+    // made one private fork, which is theirs to count; another reader has none.
+    expect(counted).toEqual({ before: 3, after: 2, own: 1, other: 0 });
+  });
+
   it("adopts a deleted head's pulls: only what each head reaches, then gives its packs back", async () => {
     await addAccount(env.directory, { id: 4304, login: "adopter" });
     const who = user(4304, "adopter");

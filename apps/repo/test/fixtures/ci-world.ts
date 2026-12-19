@@ -102,6 +102,7 @@ const unused = (): Promise<never> =>
 const unusedDirectory: Repo.Ports["directory"] = {
   claimWiki: unused,
   settle: unused,
+  liveRepos: async (ids: readonly number[]) => new Set(ids),
   wikiOf: async () => null,
   markDeleted: unused,
   restore: unused,

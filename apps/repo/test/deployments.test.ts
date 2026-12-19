@@ -139,6 +139,7 @@ function fakes(
       },
       directory: {
         claimWiki: () => Promise.reject(new Error("unused")),
+        liveRepos: async (ids: readonly number[]) => new Set(ids),
         wikiOf: async () => null,
         settle: () => Promise.reject(new Error("unused")),
         restore: async () => undefined,

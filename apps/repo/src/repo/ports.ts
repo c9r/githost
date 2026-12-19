@@ -289,6 +289,11 @@ function directoryPort(env: Env): Directory.Port {
     async wikiOf(parentId) {
       return (await wikiOf(writer().reads, parentId))?.id ?? null;
     },
+    async liveRepos(ids) {
+      return new Set(
+        (await DirectoryRead.reposByIds(writer().reads, ids)).keys(),
+      );
+    },
     // packages/directory's markDeleted and restoreRepo, statement for statement: its wiki's row goes
     // and comes back with it.
     async markDeleted(repoId, deletedBy) {

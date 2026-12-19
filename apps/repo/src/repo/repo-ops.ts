@@ -188,6 +188,7 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
   const { sql, entity } = access.context;
   const usage =
     answer.role === "admin" ? await usageOf(access, entity.tenantId) : null;
+  const viewer = Can.subjectOf(access).accountId;
   return {
     repo: entity,
     permission: answer.role,
@@ -195,7 +196,10 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     // Bounded: at most Protection.MAX_RULES rows.
     protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
     openPulls: IssuesSql.countOpenPulls(sql),
-    forksCount: ForksSql.selectForkCount(sql),
+    // The forks this reader's list shows: the public ones, and their own private ones (≤ 100, by index).
+    forksCount:
+      ForksSql.selectForkCount(sql) +
+      (viewer === null ? 0 : ForksSql.selectOwnForkCount(sql, viewer)),
     inside: answer.inside,
     ...(answer.visitor === true ? { visitor: true } : {}),
     record: RecordSql.hasRecord(sql),
