@@ -753,7 +753,14 @@ interface TeamNamedAnswer {
 
 /** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
 interface GrantsAnswer {
-  readonly grants: readonly (GrantPut & { readonly accountId: number })[];
+  readonly grants: readonly (GrantPut & {
+    readonly accountId: number;
+    /**
+     * The first agent of the tree that gave it (access.giver_root), where an agent did; null when a
+     * person did. A restore gives it back, or the agent would count as itself in a required review.
+     */
+    readonly giverRoot: number | null;
+  })[];
   /** The last account's id when another page may follow (`after`), else null. */
   readonly next: number | null;
 }
@@ -766,7 +773,12 @@ interface ShutOutAnswer {
 }
 
 /** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
-type RestorePut = GrantPut | { readonly role: null };
+type RestorePut =
+  | (GrantPut & {
+      /** As GrantsAnswer's: the first agent of the giving tree, where an agent gave it. */
+      readonly giverRoot?: number | null;
+    })
+  | { readonly role: null };
 
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
