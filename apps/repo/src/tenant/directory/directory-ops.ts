@@ -9,8 +9,6 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
-import type * as DefaultChecks from "../../default-checks/default-checks.ts";
-import { missing } from "../../events/event-permissions.ts";
 import * as DirectoryCursor from "./directory-cursor.ts";
 import type * as Audit from "@githost/lib/audit";
 import * as AuditActs from "../audit-acts.ts";
@@ -332,9 +330,6 @@ function repoCount(
     : { n: counts.public, of: "public" };
 }
 
-/** What a token or a grant must hold to read whether a branch passes: the check, and what's on it. */
-const CHECKS_NEED = ["checks", "issues", "pull_requests"] as const;
-
 /** Rows by a condition, ranked for the reader (≤ `limit`; the caller's condition bounds them). */
 function rankedWhere(
   context: Tenant.Context,
@@ -342,12 +337,12 @@ function rankedWhere(
   where: string,
   args: readonly (string | number)[],
   limit: number,
-): DirectorySql.NamedRow[] {
+): DirectorySql.ListedRow[] {
   const rank = rankSql(reader);
   return context.sql
-    .exec<DirectorySql.NamedRow>(
+    .exec<DirectorySql.ListedRow>(
       "SELECT " +
-        DirectorySql.NAMED_COLUMNS +
+        DirectorySql.REPO_COLUMNS +
         ", COALESCE(o.login, '') AS ownerLogin, r.name_lc AS nameLc, " +
         rank.sql +
         " AS rank FROM repos AS r LEFT JOIN accounts AS o ON o.account_id = r.owner_id WHERE " +
@@ -386,24 +381,10 @@ function byName(
     MAX_SCAN,
   );
   const open = seesPublic(reader, now);
-  const left = missing(reader);
-  const seesChecks = !CHECKS_NEED.some((p) => left.has(p));
   return {
     repos: rows
       .filter((r) => listable(r, granted, open))
-      .map((r) => ({
-        ...entryWithin(reader, r, granted),
-        // Its check, and the issue or pull request that's on it, title and all.
-        // A public repository shows any credential what it shows a visitor.
-        ...(seesChecks || r.visibility === "public"
-          ? {
-              checks:
-                r.checks === null
-                  ? null
-                  : (JSON.parse(r.checks) as DefaultChecks.Val),
-            }
-          : {}),
-      })),
+      .map((r) => entryWithin(reader, r, granted)),
   };
 }
 

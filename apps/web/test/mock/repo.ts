@@ -996,6 +996,8 @@ const reviewEntries = [
     title: "Stream large files",
     authorId: 2 ** 40 + 1,
     involved: [101],
+    // builder-1 asks ada a question in it: Home's Ready for you lists it as mentioning her.
+    mentions: [101],
     updatedAt: now - 4 * H,
     comments: 0,
     role: "admin",
@@ -1329,9 +1331,17 @@ export default {
         .toLowerCase()
         .split(/\s+/)
         .filter((w) => w !== "");
+      // review-requested: and mentions: (reviews-narrow.ts): the entries that name the account.
+      const requestedId = url.searchParams.get("requestedId");
+      const mentionedId = url.searchParams.get("mentionedId");
+      const names = (list: unknown, id: string | null) =>
+        id === null ||
+        (Array.isArray(list) && list.some((x) => String(x) === id));
       return json({
         reviews: reviewEntries.filter(
           (e) =>
+            names("requested" in e ? e.requested : [], requestedId) &&
+            names("mentions" in e ? e.mentions : [], mentionedId) &&
             (kind === null || kind === "" || e.kind === kind) &&
             (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
             words.every((w) => e.title.toLowerCase().includes(w)) &&
@@ -4361,9 +4371,24 @@ const SPOKEN: readonly Listing.Listed[] = [
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
-  (method: string, url: URL, body: unknown) => Response | undefined
+  (
+    method: string,
+    url: URL,
+    body: unknown,
+    /** Whether the caller is builder-1 (its seal), not a person: a Tenant answers its owners only what's theirs. */
+    agent: boolean,
+  ) => Response | undefined
 > = {
-  t1: (method, url, body) => {
+  t1: (method, url, body, agent) => {
+    // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
+    // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
+    if (method === "GET" && url.pathname === "/statuses/latest" && !agent)
+      return json({
+        agents: [
+          { agentId: SCOUT, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
+      });
     // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
     const members = [
       { accountId: 101, role: "owner", state: "active" },
@@ -4847,7 +4872,7 @@ const TENANTS: Record<
       });
     return undefined;
   },
-  t101: (method, url) => {
+  t101: (method, url, _body, agent) => {
     // Her agents as they started one another (/agents/tree), or those below one.
     if (
       method === "GET" &&
@@ -4930,6 +4955,20 @@ const TENANTS: Record<
           },
         ],
         cursor: null,
+      });
+    // ada's agents' newest words (Home, Standing): builder-1 has said nothing yet.
+    // Every agent's words are ada's alone (status-ops readsAll): her agent asking is refused.
+    if (
+      method === "GET" &&
+      url.pathname === "/statuses/latest" &&
+      url.searchParams.get("creatorId") === null &&
+      !agent
+    )
+      return json({
+        agents: [
+          { agentId: BUILDER, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
@@ -5255,6 +5294,44 @@ const FAILING = new Map<string, number>();
  * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
  * Tenant refuses a stranger its membership.
  */
+/**
+ * `GET /agents/home?at=`: what stopped an owner's agents and what they spent (Home's totals). The org
+ * has two agents on scout's spent budget; ada's own spent three times what they usually do today.
+ */
+function agentsHome(url: URL, org: boolean): Response {
+  const at = (url.searchParams.get("at") ?? "").split(",").map(Number);
+  const days = at
+    .slice(1)
+    .map((_, i, all) => (i === all.length - 1 ? 6_300_000 : 2_000_000));
+  return json({
+    incidents: {
+      incidents: org
+        ? [
+            {
+              cause: "budget",
+              about: `account:${String(SCOUT)}`,
+              since: Date.now() - 3 * 3_600_000,
+              until: null,
+              agents: 2,
+              login: "acceptance/scout",
+            },
+          ]
+        : [],
+      total: org ? { incidents: 1, agents: 2 } : { incidents: 0, agents: 0 },
+      filling: false,
+    },
+    spend: {
+      days: org ? days.map(() => 0) : days,
+      lastHour: 0,
+      left: org ? 0 : 12_500_000,
+      unlimited: 0,
+      since: Date.now() - 20 * 86_400_000,
+      leads: [],
+      filling: false,
+    },
+  });
+}
+
 export class TenantDomain {
   readonly name: string;
   constructor(state: { id: { name?: string } }) {
@@ -5291,6 +5368,13 @@ export class TenantDomain {
         },
         failing,
       );
+    if (
+      request.method === "GET" &&
+      url.pathname === "/agents/home" &&
+      request.headers.get("authorization") !== null &&
+      (this.name === "t1" || this.name === "t101")
+    )
+      return agentsHome(url, this.name === "t1");
     // A stranger lists an owner's public repositories, and nothing else.
     if (request.headers.get("authorization") === null) {
       if (this.name === "t102" && url.pathname === "/directory/repos")
@@ -5323,7 +5407,9 @@ export class TenantDomain {
       request.method === "POST" || request.method === "PUT"
         ? await request.json().catch(() => null)
         : null;
-    const answer = TENANTS[this.name]?.(request.method, url, body);
+    const agent =
+      request.headers.get("authorization") === "Bearer v2.seal.builder-1";
+    const answer = TENANTS[this.name]?.(request.method, url, body, agent);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }

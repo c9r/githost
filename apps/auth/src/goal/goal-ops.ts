@@ -248,7 +248,9 @@ function viewFor(access: Account.ContextAccess): Goal.View {
         ? null
         : {
             sentence,
-            body: SessionOps.readsBrief(access, goal.setBy) ? body : null,
+            body: SessionOps.readsBrief(access, goal.setBy, goal.setAt)
+              ? body
+              : null,
             issue,
             state,
             stateAt: goal.stateAt,
@@ -296,7 +298,7 @@ async function history(
     acts: acts.map((act) =>
       act.kind !== "set" ||
       act.goal === null ||
-      SessionOps.readsBrief(access, act.by)
+      SessionOps.readsBrief(access, act.by, act.at)
         ? act
         : { ...act, goal: { ...act.goal, body: null } },
     ),
