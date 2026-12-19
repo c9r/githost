@@ -1,0 +1,86 @@
+---
+/**
+ * The model and effort an agent's next session runs on, in a form: one line that says what it gets,
+ * and Change opens the two selects (program design picture new-agent.html) and a field for a model the
+ * list doesn't have. They post `model` and `effort`, "" for leaving that one as it is, and
+ * `model-name` (lib/runs-on.ts postedRunsOn). Works without JavaScript; with it, the line says what's
+ * picked as it's picked.
+ *
+ * @example <RunsOnFields id="start" next={nextRunsOn(chosen, sessions[0], madeByAgent)} />
+ */
+import { EFFORTS, MODELS, modelLabel } from "@githost/lib/agent-model";
+import { choicesOf, runsOnWords, type NextRunsOn } from "../../lib/runs-on";
+
+interface Props {
+  /** Prefix of the fields' ids, one per form on the page. */
+  id: string;
+  next: NextRunsOn;
+  /** What a refused form was sent with: shown again, open. */
+  sent?: { readonly model: string; readonly effort: string; readonly modelName: string } | null;
+  /** Open from the start: where choosing is what the form is for. */
+  open?: boolean;
+  /** The line under the fields. */
+  hint?: string;
+}
+const { id, next, sent = null, open = false, hint = "Simple work costs less on a smaller model, or at lower effort." } = Astro.props;
+const models = choicesOf(next.model, MODELS, modelLabel);
+const efforts = choicesOf(next.effort, EFFORTS, (e) => e);
+// A refused form's own words come back, else what's chosen for it, else what it gets anyway ("").
+const picked = (was: string | undefined, n: NextRunsOn["model"]) => was !== undefined && was !== "" ? was : n.chosen && n.value !== null ? n.value : "";
+const model = picked(sent?.model, next.model);
+const effort = picked(sent?.effort, next.effort);
+const changed = sent !== null && (sent.model !== "" || sent.effort !== "" || sent.modelName !== "");
+const someChosen = next.model.chosen || next.effort.chosen;
+const fromRole = next.model.role || next.effort.role;
+---
+<details class="ro" data-ro open={open || changed}>
+  <summary>Model: <span data-ro-said>{runsOnWords(next)}</span> <span class="ro-c">Change</span></summary>
+  <div class="ro-f">
+    <div class="field">
+      <label for={`${id}-model`}>Model</label>
+      <select id={`${id}-model`} name="model" aria-describedby={`${id}-runs-hint`}>
+        {models.map((m) => <option value={m.value} selected={m.value === model}>{m.label}</option>)}
+      </select>
+    </div>
+    <div class="field">
+      <label for={`${id}-effort`}>Effort</label>
+      <select id={`${id}-effort`} name="effort" aria-describedby={`${id}-runs-hint`}>
+        {efforts.map((e) => <option value={e.value} selected={e.value === effort}>{e.label}</option>)}
+      </select>
+    </div>
+  </div>
+  <p class="hint" id={`${id}-runs-hint`}>{hint}{fromRole && " What its role’s file says is read again at the start."}{someChosen && " With no choice, it gets what its role’s file says, else what its creator runs on, else githost’s default."}</p>
+  <div class="field ro-name">
+    <label for={`${id}-model-name`}>Another model, by name <span class="muted">(optional)</span></label>
+    <input id={`${id}-model-name`} name="model-name" type="text" class="mono" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" value={sent?.modelName ?? ""} aria-describedby={`${id}-name-hint`} />
+    <span class="hint" id={`${id}-name-hint`}>As Claude Code names it. It’s used instead of the one above.</span>
+  </div>
+</details>
+
+<script>
+  import { pickedWords } from "../../lib/runs-on";
+
+  for (const ro of document.querySelectorAll<HTMLElement>("details[data-ro]")) {
+    const said = ro.querySelector<HTMLElement>("[data-ro-said]");
+    const model = ro.querySelector<HTMLSelectElement>('select[name="model"]');
+    const effort = ro.querySelector<HTMLSelectElement>('select[name="effort"]');
+    const named = ro.querySelector<HTMLInputElement>('input[name="model-name"]');
+    if (said === null || model === null || effort === null || named === null) continue;
+    const pick = (s: HTMLSelectElement) => ({ value: s.value, label: s.selectedOptions[0]?.text ?? "" });
+    const say = () => {
+      said.textContent = pickedWords(pick(model), pick(effort), named.value.trim());
+    };
+    // Only once something is picked: until then the server's words stand.
+    ro.addEventListener("input", say);
+  }
+</script>
+
+<style>
+  .ro > summary { cursor: pointer; list-style: none; font-size: var(--text-sm); }
+  .ro > summary::-webkit-details-marker { display: none; }
+  .ro-c { margin-left: var(--space-2); color: var(--fg-accent); text-decoration: underline; text-underline-offset: 0.2em; }
+  .ro[open] .ro-c { display: none; }
+  .ro-f { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
+  .ro-name { margin-top: var(--space-3); max-width: 24rem; }
+  .ro > .hint { margin: var(--space-2) 0 0; }
+</style>
