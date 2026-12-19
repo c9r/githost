@@ -240,3 +240,20 @@ void test("mentionIds: the mentions as the account ids repo's comment write take
   );
   assert.deepEqual(mentionIds([], new Map()), []);
 });
+
+void test("a name the caret is at the end of is still being typed, whatever follows it", () => {
+  // A line comment's box starts with a suggested change and its newline: typing after the block.
+  const block = "```suggestion\nconst x = 1;\n```\n";
+  const typing = `${block}@ines/rea\n`;
+  assert.deepEqual(mentions(typing, typing.length - 1), []);
+  const done = `${block}@ines/reach-check-bot is this right?\n`;
+  assert.deepEqual(mentions(done, done.length - 1), ["ines/reach-check-bot"]);
+  // In the middle of a draft: the name at the caret waits; the caret elsewhere, it's finished.
+  const middle = "thanks @ines/buil and more";
+  assert.deepEqual(mentions(middle, "thanks @ines/buil".length), []);
+  assert.deepEqual(mentions(middle, middle.length), ["ines/buil"]);
+  // Last in the draft, once the caret has left it, it's finished too.
+  assert.deepEqual(mentions("thanks @ines/builder-7", 0), ["ines/builder-7"]);
+  // A mention inside a suggestion block is code, not a mention.
+  assert.deepEqual(mentions("```\n@ines/bot\n```\n", 99), []);
+});
