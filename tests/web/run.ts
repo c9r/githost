@@ -15817,6 +15817,20 @@ jobs:
           /No other issue here has .zzqx. in its title/.test(none.html),
         `no title: ${none.status}`,
       );
+      // A parent is named the same way: by words from its title, then taken off again.
+      const parented = await b.post(at(third), {
+        action: "parent",
+        from: "",
+        parent: "Publish the",
+      });
+      const under = await side(third);
+      expect(
+        (parented.location ?? "").includes("done=") &&
+          under.includes("Sub-issue of") &&
+          under.includes(`#${then}<`),
+        `a parent by its title: ${parented.status} ${parented.location}`,
+      );
+      await b.post(at(third), { action: "parent", from: then, parent: "" });
       const reader = browser();
       await reader.post("/signin", {
         name: AGENT_LOGIN("critic"),
