@@ -16,7 +16,7 @@ import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
-import { flash } from "../../../../lib/page";
+import { flash, unsent } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
 import { deleteRepository, editAbout, setArchived, setMergeSettings, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
 
@@ -41,6 +41,8 @@ const canEdit = viewerCan(repo, "members:admin") && !archived;
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
   if (form.get("action") === "about" && canEdit) {
+    const gone = unsent(form, { description: "description", default_branch: "default branch" });
+    if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
     const description = String(form.get("description") ?? "").trim();
     const branch = String(form.get("default_branch") ?? "").trim().replace(/^refs\/heads\//, "");
     try {
