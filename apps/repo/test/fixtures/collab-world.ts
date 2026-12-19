@@ -135,6 +135,7 @@ const ports: Repo.Ports = {
   directory: {
     claimWiki: () => Promise.reject(new Error("unused")),
     settle: () => Promise.reject(new Error("unused")),
+    wikiOf: async () => null,
     markDeleted: () => Promise.reject(new Error("unused")),
     restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),

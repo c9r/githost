@@ -605,7 +605,9 @@ type WakeMessage =
       readonly kind: "took" | "gone";
       readonly agentId: number;
       readonly at: number;
-    };
+    }
+  /** Lines only others asked for wait: let in if a budget covers the agent. */
+  | { readonly kind: "cover"; readonly agentId: number; readonly at: number };
 
 /** What a client needs to call an Inbox (backend-client): the namespace, and the caller's seal for this call. */
 interface InboxDomainAccess {

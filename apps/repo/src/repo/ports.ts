@@ -286,32 +286,40 @@ function directoryPort(env: Env): Directory.Port {
     async settle(repoId) {
       await settleRepo(writer(), repoId);
     },
-    // packages/directory's markDeleted and restoreRepo, statement for statement.
+    async wikiOf(parentId) {
+      return (await wikiOf(writer().reads, parentId))?.id ?? null;
+    },
+    // packages/directory's markDeleted and restoreRepo, statement for statement: its wiki's row goes
+    // and comes back with it.
     async markDeleted(repoId, deletedBy) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE id = ? AND state = 'ready'",
+          "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE (id = ? OR wiki_of = ?) AND state = 'ready'",
         )
-        .bind(Date.now(), deletedBy, repoId)
+        .bind(Date.now(), deletedBy, repoId, repoId)
         .run();
     },
     async restore(repoId) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE id = ? AND state = 'deleted'",
+          "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE (id = ? OR wiki_of = ?) AND state = 'deleted'",
         )
-        .bind(Date.now(), repoId)
+        .bind(Date.now(), repoId, repoId)
         .run();
     },
     async release(repoId) {
+      // Its wiki's too, so a new repository by the name can have a wiki.
+      const both = "(SELECT id FROM repos WHERE id = ? OR wiki_of = ?)";
       await env.directory.batch([
         env.directory
-          .prepare("DELETE FROM repo_redirects WHERE repo_id = ?")
-          .bind(repoId),
+          .prepare("DELETE FROM repo_redirects WHERE repo_id IN " + both)
+          .bind(repoId, repoId),
         env.directory
-          .prepare("DELETE FROM repo_tenants WHERE id = ?")
-          .bind(repoId),
-        env.directory.prepare("DELETE FROM repos WHERE id = ?").bind(repoId),
+          .prepare("DELETE FROM repo_tenants WHERE id IN " + both)
+          .bind(repoId, repoId),
+        env.directory
+          .prepare("DELETE FROM repos WHERE id = ? OR wiki_of = ?")
+          .bind(repoId, repoId),
       ]);
     },
     async codeOwners(ownerId, names) {

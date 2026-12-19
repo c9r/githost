@@ -74,6 +74,7 @@ import * as PushOps from "./push/push-ops.ts";
 import * as PushSql from "./push/push-sql.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as SlotsOps from "./slots/slots-ops.ts";
+import * as AsksSql from "./asks/asks-sql.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
 import * as StreamOps from "./stream/stream-ops.ts";
 import * as StreamSql from "./stream/stream-sql.ts";
@@ -93,6 +94,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...InboxSql.migrations,
   ...ThreadsSql.migrations,
   ...SlotsSql.migrations,
+  ...AsksSql.migrations,
   ...WakeSql.migrations,
   ...WatchesSql.migrations,
   ...DecisionsSql.migrations,
@@ -590,9 +592,12 @@ class InboxDomain extends DurableObject<Env> {
       case "slots": {
         const now = context.ports.now();
         if (key === "POST /deliveries/take") {
-          // A take is a listen too: an agent that stops taking is woken for what waits.
-          context.storage.transactionSync(() => WakeOps.listen(context, now));
-          return json(SlotsOps.take(context, now, scope));
+          const turn = url.searchParams.get("turn") === "1";
+          // A take is a listen too: an agent that stops taking is woken for what waits. One beside a
+          // turn starting isn't: the plugin's own take listens.
+          if (!turn)
+            context.storage.transactionSync(() => WakeOps.listen(context, now));
+          return json(SlotsOps.take(context, now, scope, turn));
         }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
@@ -606,6 +611,12 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "wake": {
+        if (key === "POST /let-in") {
+          const at = context.ports.now();
+          context.storage.transactionSync(() => WakeOps.letIn(context, at));
+          SlotsOps.offer(context, at);
+          return noContent();
+        }
         asleepOf(await readObject(request));
         const now = context.ports.now();
         context.storage.transactionSync(() => WakeOps.asleep(context, now));

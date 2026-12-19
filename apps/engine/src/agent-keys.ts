@@ -424,7 +424,11 @@ async function askUse(
   return verdictOf(answers[0]);
 }
 
-/** What a KeyDoor (index.ts) is given for one host: whose container calls it, and the stand-ins that go there. */
+/**
+ * What a KeyDoor (index.ts) is given for one host: whose container calls it, and the stand-ins that go there.
+ * A running container's intercept keeps these across a deploy, so a field added here must be optional, with
+ * its absence meaning what the door did before it (KeyDoor.fetch says why).
+ */
 interface KeyDoorProps {
   readonly caller: KeyCaller;
   readonly host: string;

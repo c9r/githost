@@ -129,7 +129,7 @@ void test("[[links]] in rendered HTML, never inside code or a link", () => {
   );
   assert.match(
     out,
-    /<a class="wk-link wk-new" href="\/acme\/x\/wiki\/_new\?name=Mapping-draft" title="Not written yet: start it">the draft<\/a>/,
+    /<a class="wk-link wk-new" href="\/acme\/x\/wiki\/_new\?name=Mapping-draft" title="Not written yet: create it">the draft<\/a>/,
   );
   const read = wikiLinks(html, { repo: "acme/x", index, canWrite: false });
   assert.match(

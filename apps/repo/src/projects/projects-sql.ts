@@ -990,6 +990,25 @@ function updateView(sql: SqlStorage, v: Projects.ViewVal, at: number): void {
   );
 }
 
+/**
+ * Places view `number` after view `after` (first for null), numbering every view's position 1..n
+ * in its new order: a Project has at most MAX_VIEWS, so the rows this touches are bounded.
+ */
+function moveView(sql: SqlStorage, number: number, after: number | null): void {
+  const order = sql
+    .exec<{ number: number }>(
+      "SELECT number FROM views WHERE number != ? ORDER BY position, view_id",
+      number,
+    )
+    .toArray()
+    .map((r) => r.number);
+  order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, number);
+  sql.exec(
+    "UPDATE views SET position = (SELECT key + 1 FROM json_each(?) WHERE value = views.number)",
+    JSON.stringify(order),
+  );
+}
+
 function deleteView(sql: SqlStorage, number: number): boolean {
   return (
     sql
@@ -1125,6 +1144,7 @@ export {
   selectLiveItems,
   countViews,
   deleteView,
+  moveView,
   insertView,
   selectView,
   selectViews,
