@@ -575,6 +575,92 @@ describe("the owner's listing row", () => {
     });
   });
 
+  /** The object as it next wakes: its context built again by the request that follows. */
+  function asleep(): Promise<void> {
+    return runInDurableObject(
+      env.TenantDomain.getByName(T),
+      (instance: TenantDomain) => {
+        instance.context = undefined;
+      },
+    );
+  }
+
+  /** Two agents of one name in the directory, and a listing still to fill. */
+  function twoOfOneName(sql: SqlStorage): void {
+    sql.exec(
+      "INSERT OR REPLACE INTO accounts (account_id, login, kind, name, owner_id, chain) VALUES " +
+        "(?, 'mona/Bot', 'Bot', '', ?, NULL), (?, 'mona/bot', 'Bot', '', ?, NULL)",
+      AGENT,
+      A.person,
+      CHILD,
+      A.person,
+    );
+    sql.exec("DELETE FROM agent_listing");
+    ListingSql.setFillAfter(sql, 0);
+  }
+
+  it("wakes holding two agents with one name: it answers with both, and by name with the newer", async () => {
+    await within(twoOfOneName);
+    await asleep();
+    expect(
+      await ok("GET", "/agents/listing?sort=tree", await personSeal()),
+    ).toMatchObject({
+      agents: [
+        { accountId: AGENT, login: "Bot" },
+        { accountId: CHILD, login: "bot" },
+      ],
+    });
+    await within((sql) => {
+      expect(ListingSql.fillAfter(sql)).toBeNull();
+      expect(ListingSql.selectByLogin(sql, "mona/BOT")?.accountId).toBe(
+        Math.max(AGENT, CHILD),
+      );
+    });
+  });
+
+  it("wakes to a fill that fails: it answers, with nothing half written, and a message fills it later", async () => {
+    await within((sql) => {
+      twoOfOneName(sql);
+      sql.exec("DELETE FROM actor_queue WHERE type = 'listing/fill'");
+      // The second agent's row is refused, once the first's is in.
+      sql.exec(
+        "CREATE TRIGGER refused BEFORE INSERT ON agent_listing WHEN NEW.login = 'bot' " +
+          "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+    });
+    await asleep();
+    const before = Date.now();
+    expect(
+      await ok("GET", "/agents/listing?sort=tree", await personSeal()),
+    ).toMatchObject({ agents: [] });
+    await within((sql) => {
+      expect(ListingSql.fillAfter(sql)).toBe(0);
+      expect(
+        sql.exec("SELECT account_id FROM agent_listing").toArray(),
+      ).toEqual([]);
+      const queued = sql
+        .exec<{ scheduled: number }>(
+          "SELECT scheduled FROM actor_queue WHERE type = 'listing/fill'",
+        )
+        .toArray();
+      expect(queued).toHaveLength(1);
+      expect(queued[0]?.scheduled).toBeGreaterThan(before);
+      sql.exec("DROP TRIGGER refused");
+      sql.exec(
+        "UPDATE actor_queue SET scheduled = 0 WHERE type = 'listing/fill'",
+      );
+    });
+    await runInDurableObject(
+      env.TenantDomain.getByName(T),
+      (instance: TenantDomain) => instance.alarm(),
+    );
+    await within((sql) => {
+      expect(ListingSql.fillAfter(sql)).toBeNull();
+      expect(ListingSql.select(sql, AGENT)?.login).toBe("Bot");
+      expect(ListingSql.select(sql, CHILD)?.login).toBe("bot");
+    });
+  });
+
   it("says since when an agent is revoked, until it's restored", async () => {
     const grantOf = (
       seq: number,

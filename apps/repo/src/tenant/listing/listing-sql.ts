@@ -7,10 +7,12 @@ import { isAgentId } from "@githost/directory/read";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/listing/0001-listing.sql";
+import migration0002 from "../../../migrations/listing/0002-names.sql";
 import type * as Listing from "./listing.ts";
 
 const listingMigrations: readonly Migration[] = [
   { aspect: "listing", version: 1, name: "listing", sql: migration0001 },
+  { aspect: "listing", version: 2, name: "names", sql: migration0002 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
@@ -156,7 +158,10 @@ function select(sql: SqlStorage, accountId: number): Listing.Row | undefined {
   return row === undefined ? undefined : fromRow(row);
 }
 
-/** The one with this name (or `owner/name`, any case); undefined when none. */
+/**
+ * The one with this name (or `owner/name`, any case); undefined when none. Of two, one that isn't
+ * revoked, then the newest.
+ */
 function selectByLogin(
   sql: SqlStorage,
   login: string,
@@ -165,7 +170,8 @@ function selectByLogin(
     .exec<Row>(
       "SELECT " +
         COLUMNS +
-        " FROM agent_listing WHERE login = ? COLLATE NOCASE LIMIT 1",
+        " FROM agent_listing WHERE login = ? COLLATE NOCASE " +
+        "ORDER BY revoked_at IS NOT NULL, account_id DESC LIMIT 1",
       nameOf(login),
     )
     .toArray()[0];
@@ -480,7 +486,10 @@ function setFillAfter(sql: SqlStorage, after: number | null): void {
     .toArray();
 }
 
-/** The next `limit` agents of `ownerId`'s the directory holds above `after`, the retired left out. */
+/**
+ * The next `limit` agents of `ownerId`'s the directory holds above `after`, the retired left out. It
+ * names no index: it runs as a Tenant first wakes, and a hint for one the object lacks would fail it.
+ */
 function agentIdsAfter(
   sql: SqlStorage,
   ownerId: number,
@@ -489,7 +498,7 @@ function agentIdsAfter(
 ): number[] {
   return sql
     .exec<{ id: number }>(
-      "SELECT account_id AS id FROM accounts INDEXED BY accounts_owner WHERE owner_id = ? " +
+      "SELECT account_id AS id FROM accounts WHERE owner_id = ? " +
         "AND account_id > ? AND kind = 'Bot' AND retired_at IS NULL ORDER BY account_id LIMIT ?",
       ownerId,
       after,
