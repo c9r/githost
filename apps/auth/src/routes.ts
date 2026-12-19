@@ -712,6 +712,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A runner credential (the bearer) removes its own runner, found by the credential alone and checked as /runner/verify checks it, recorded as removed by itself. 204; the one 401 otherwise, and from then on.",
+    // verify's reads, and the runner's row with the two indexes its removal moves it between.
+    rows: { read: 10, written: 5 },
   },
   {
     aspect: "runner",
