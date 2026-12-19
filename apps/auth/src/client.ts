@@ -99,6 +99,31 @@ async function callAccount(
   return response;
 }
 
+/**
+ * One call to the Account at `ref` whose body is text sent as it is (a transcript part from the
+ * plugin, which is JSON lines): through the plain namespace, so a caller without a stream binding
+ * (mcp's tools) can send it.
+ */
+async function callAccountText(
+  access: ClientAccountAccess,
+  ref: Account.Ref,
+  method: ClientMethod,
+  path: string,
+  text: string,
+): Promise<DomainResponse> {
+  const stub = access.AccountDomain.getByName(Account.objectName(ref));
+  const response = await fetchDomain(stub, "https://account.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      "Content-Type": "application/x-ndjson",
+    },
+    body: text,
+  });
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
 /** One call to the Account at `ref` whose body is bytes. */
 async function callAccountBytes(
   access: ClientAccountStreamAccess,
@@ -172,6 +197,7 @@ export {
   callAccountStream,
   callAccount,
   callAccountBytes,
+  callAccountText,
   callService,
   query,
   segment,

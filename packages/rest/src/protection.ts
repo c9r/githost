@@ -163,7 +163,13 @@ function enforceAdminsOf(b: Body): boolean {
 }
 
 /** The names a rule's shape needs, and its Shaping. 1 call (0 when it names nobody). */
-async function shapeRule(deps: Deps, d: DirectoryRepo, v: Protection.Val) {
+async function shapeRule(
+  deps: Deps,
+  d: DirectoryRepo,
+  v: Protection.Val,
+  /** The branch asked for, which the URLs name. */
+  branch: string,
+) {
   const names = await namesOf(deps, [], v.rule.bypass);
   return protectionShape(
     {
@@ -173,6 +179,7 @@ async function shapeRule(deps: Deps, d: DirectoryRepo, v: Protection.Val) {
         names.accounts.get(id) ?? { id, login: "ghost", type: "User" },
     },
     v,
+    branch,
   );
 }
 
@@ -210,7 +217,7 @@ export async function putProtection(
     mergeQueue: queueOf(b),
   };
   const v = await putRule(deps.collab, found.repo.id, branch, rule);
-  return await shapeRule(deps, found.repo, v);
+  return await shapeRule(deps, found.repo, v, branch);
 }
 
 /** `GET /repos/:owner/:repo/branches/:branch/protection`: 404 when it isn't protected. 3 calls. */
@@ -222,7 +229,12 @@ export async function getProtection(
 ) {
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
-  return await shapeRule(deps, d, await getRule(deps.collab, d.id, branch));
+  return await shapeRule(
+    deps,
+    d,
+    await getRule(deps.collab, d.id, branch),
+    branch,
+  );
 }
 
 /** `DELETE /repos/:owner/:repo/branches/:branch/protection`: 404 when it isn't protected. 2 calls. */

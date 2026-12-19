@@ -3,7 +3,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/account/0001-initial.sql";
 import migration0002 from "../../migrations/account/0002-placeholder.sql";
-import { hasTable, type Migration } from "@githost/lib/migrate";
+import type { Migration } from "@githost/lib/migrate";
 import * as Account from "./account.ts";
 
 /** The account aspect's migrations, spread into the Domain's list. Append only. */
@@ -16,12 +16,10 @@ const ACCOUNT_COLUMNS =
   "accountId, login, type, name, bio, siteAdmin, ownerId, createdAt, revokedAt, retiredAt, placeholder";
 
 /**
- * The account, or undefined when this object was never constructed: a fresh object has no Account
- * table, which the gate answers 404. Any other failure throws: a schema this code can't read (an
- * object not yet migrated, say) is a fault to see, never an account that doesn't exist.
+ * The account, or undefined when its row isn't there. The Domain reads it only once its schema is
+ * built (lib/migrate.ts Schema): a fresh object never gets here, so any failure is a fault to see.
  */
 function selectAccount(sql: SqlStorage): Account.Val | undefined {
-  if (!hasTable(sql, "Account")) return undefined;
   const row = sql
     .exec<Account.Row>("SELECT " + ACCOUNT_COLUMNS + " FROM Account")
     .toArray()[0];

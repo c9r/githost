@@ -1146,6 +1146,9 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
+  // The sign-in check above signed this browser in, unless WEB_ONLY left that check out.
+  if (only.length > 0)
+    await b.post("/signin", { name: "ada", token: ada.token });
   {
     const started = await b.post("/acceptance/atlas/wiki/_new", {
       action: "save",
@@ -1185,8 +1188,7 @@ jobs:
     ["/agents", [">Agents</h1>", "Everyone here"]],
     // Every agent on the instance, for its administrator.
     ["/agents?everyone=1", ["builder", "critic"]],
-    // The pull request it opened is one of its page's pull requests (Ready for you, Going wrong or
-    // its open ones), with its size, not a bare "Opened" row of Its work, which still stands below.
+    // The pull request it opened is in its page's Open pull requests, with its size, not a bare "Opened" row of Its work, which still stands below.
     [
       "/agents/acceptance-agents/builder",
       [
@@ -1641,7 +1643,7 @@ jobs:
       const edit = await b.get(`${at}/_compare/${next}`);
       expect(
         edit.status === 200 &&
-          edit.html.includes("Undo this edit") &&
+          edit.html.includes("Revert changes") &&
           /<ins>[^]*streaming/.test(edit.html),
         `one edit doesn't show what it changed: ${edit.status}`,
       );
@@ -1654,7 +1656,7 @@ jobs:
       // The edit that started the page has nothing before it to go back to.
       const start = await b.get(`${at}/_compare/${first}`);
       expect(
-        start.status === 200 && !start.html.includes("Undo this edit"),
+        start.status === 200 && !start.html.includes("Revert changes"),
         `the first edit: ${start.status}`,
       );
       // Take out the older of two edits: the later one, on another line, stays.
