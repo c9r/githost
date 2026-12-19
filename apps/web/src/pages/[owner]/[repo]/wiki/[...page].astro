@@ -130,20 +130,24 @@ const lastEdit = async (path: string, ref?: string) => {
 /**
  * A page that isn't here now: where its file was and when it went, or null when nothing says it was
  * ever here. At the root, its file's own history says. In a folder, the deletion githost wrote
- * ("Delete <Title>") is found by commit search and checked against the files it took out; one
- * deleted from a folder with git, under other words, isn't found.
+ * ("Delete <Title>") is found among the latest edits or, older, by commit search (whose index follows
+ * a few seconds behind), and checked against the files it took out. One deleted from a folder with
+ * git, under other words, isn't found.
  */
 const wentFrom = async (name: string): Promise<{ at: number; file: string } | null> => {
   const said = `Delete ${titleOf(name)}`;
-  const [root, found] = await Promise.all([
+  const [root, latest, found] = await Promise.all([
     lastEdit(`${name}.md`).catch(() => null),
+    code.commits(wiki, { limit: 30 }).catch(() => null),
     code.searchCommits(wiki, { q: `"${said}"`, page: 1, per_page: 5 }, Astro.url.origin).catch(() => null),
   ]);
   if (root !== null) return { at: root.at, file: `${name}.md` };
-  const hit = found?.items.find((c) => subject(c.commit.message) === said);
+  const recent = latest?.find((c) => subject(c.message) === said);
+  const searched = found?.items.find((c) => subject(c.commit.message) === said);
+  const hit = recent !== undefined ? { sha: recent.oid, at: recent.committer.at } : searched !== undefined ? { sha: searched.sha, at: Date.parse(searched.commit.committer.date) } : undefined;
   if (hit === undefined) return null;
   const file = ((await code.commit(wiki, hit.sha).catch(() => null))?.files ?? []).find((f) => f.status === "deleted" && nameOfFile(f.path) === name);
-  return file === undefined ? null : { at: Date.parse(hit.commit.committer.date), file: file.path };
+  return file === undefined ? null : { at: hit.at, file: file.path };
 };
 let write: { isNew: boolean; name: string; typed?: string | undefined; problemTitle?: string | undefined; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; version?: boolean | undefined; overlap?: { undo: boolean; by: Editor | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined } | undefined;
 let tooLarge = false;
