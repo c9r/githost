@@ -748,6 +748,32 @@ html:has(.drawer[open]) {
    (checked by tests/ui/rule.ts); controls center on the row. */
 .repo-title-row > .repo-actions {
   align-self: center;
+  margin-left: auto;
+}
+/* Fork and its count, joined as GitHub's are: the count opens the forks. */
+.repo-fork {
+  display: inline-flex;
+  align-items: stretch;
+}
+.repo-fork > .btn:has(+ .repo-fork-n) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.repo-fork-n {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-default);
+  border-inline-start: 0;
+  border-start-end-radius: var(--radius-control);
+  border-end-end-radius: var(--radius-control);
+  color: var(--fg-default);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+.repo-fork-n:hover {
+  color: var(--fg-accent);
 }
 .repo-title-row {
   display: flex;

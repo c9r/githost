@@ -1,7 +1,7 @@
 // The RunnerQueue Domain's typed client (backend-client): one function per route in
 // runner-queue-routes.ts, each one DO subrequest, but `GET /channel`, which api forwards as a
 // WebSocket upgrade. Callers: api's runner registration routes as the owner (create, view, revoke,
-// setCapacity); repo's ci dispatch, Account's sessions and the wake consumer (enqueue); api's
+// setCapacity); auth's actor queue after a runner's row is revoked (revoke); repo's ci dispatch, Account's sessions and the wake consumer (enqueue); api's
 // runner routes, forwarding the runner's seal (take, ack, state, agent, report).
 
 import { pathSegment as seg } from "../client-url.ts";
@@ -61,7 +61,7 @@ async function viewRunnerQueue(
   ).json<RunnerQueue.ViewAnswer>();
 }
 
-/** `POST /revoke` (the owner). Idempotent. */
+/** `POST /revoke` (the owner, or auth's `runner-removed` seal acting for the owner). Idempotent. */
 async function revokeRunnerQueue(
   access: RunnerQueue.DomainAccess,
   ref: RunnerQueue.Ref,

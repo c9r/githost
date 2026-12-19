@@ -7,8 +7,9 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import {
+  listedProjects,
+  NEWEST_NUMBER,
   projectByNumber,
-  ownerProjects,
 } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
@@ -199,11 +200,18 @@ describe("a Project", () => {
     expect(a.ownerType).toBe("User");
     const found = await projectByNumber(reads(env.directory), "P4801", 2);
     expect(found?.id).toBe(b.id);
-    const page = await ownerProjects(reads(env.directory), OWNER, {
-      query: "road",
-      first: 10,
-      before: undefined,
-    });
+    const page = await listedProjects(
+      reads(env.directory),
+      { owner: OWNER },
+      { viewerId: OWNER, insideOf: OWNER },
+      {
+        query: "road",
+        closed: undefined,
+        sort: NEWEST_NUMBER,
+        first: 10,
+        after: undefined,
+      },
+    );
     expect(page.projects.map((p) => p.title)).toEqual(["Roadmap"]);
   });
 
@@ -2588,6 +2596,102 @@ describe("its items follow their issues", () => {
     expect(await paused()).toContain("10,001 open items");
   });
 
+  it("sets an item, and pages its archived items, for the same rows at 100 items as at 200", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Growing");
+    const P = projectOf(p.id);
+    const { field: points } = await ok(
+      call<{ field: Projects.FieldVal }>(P, owner, "POST", "/fields", {
+        name: "Points",
+        dataType: "NUMBER",
+      }),
+    );
+    const ids: number[] = [];
+    const add = async (n: number) => {
+      for (let i = 0; i < n; i++)
+        ids.push(
+          (
+            await ok(
+              call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+                title: "Item " + String(ids.length + 1),
+              }),
+            )
+          ).item.itemId,
+        );
+    };
+    await add(100);
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: ids.slice(10, 16),
+        archived: true,
+      }),
+    );
+    // The last item: everything else is ahead of it.
+    const set = (n: number) =>
+      rowsOf(P, () =>
+        ok(
+          call(P, owner, "PATCH", "/items/" + String(ids[99]), {
+            values: [{ fieldId: points.fieldId, value: { number: n } }],
+          }),
+        ),
+      );
+    const archivedPages = async () => {
+      const first = await ok(
+        call<Projects.FramedItems>(
+          P,
+          owner,
+          "GET",
+          "/items?archived=yes&first=3",
+        ),
+      );
+      const second = await rowsOf(P, () =>
+        ok(
+          call<Projects.FramedItems>(
+            P,
+            owner,
+            "GET",
+            "/items?archived=yes&first=3&after=" +
+              encodeURIComponent(first.page.after ?? ""),
+          ),
+        ),
+      );
+      const firstRows = await rowsOf(P, () =>
+        ok(call(P, owner, "GET", "/items?archived=yes&first=3")),
+      );
+      return {
+        first: firstRows.read,
+        second: second.read,
+        ids: first.page.rows.map((r) => r.itemId),
+      };
+    };
+    await set(1);
+    const setAt100 = await set(2);
+    const pagesAt100 = await archivedPages();
+    expect(pagesAt100.ids).toEqual(ids.slice(10, 13));
+    await add(100);
+    await set(3);
+    const setAt200 = await set(4);
+    const pagesAt200 = await archivedPages();
+    expect(setAt200.read).toBeLessThanOrEqual(setAt100.read);
+    expect(pagesAt200.first).toBeLessThanOrEqual(pagesAt100.first);
+    expect(pagesAt200.second).toBeLessThanOrEqual(pagesAt100.second);
+    const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      [
+        "SELECT item_id FROM items WHERE (position, item_id) < (1, 1) ORDER BY position DESC, item_id DESC LIMIT 1",
+        "SELECT item_id FROM items WHERE archived_at IS NOT NULL AND (position, item_id) > (1, 1) ORDER BY position, item_id LIMIT 4",
+      ].map((q) =>
+        state.storage.sql
+          .exec<{ detail: string }>("EXPLAIN QUERY PLAN " + q)
+          .toArray()
+          .map((r) => r.detail)
+          .join("; "),
+      ),
+    );
+    expect(plans[0]).toContain("items_position");
+    expect(plans[1]).toContain("items_archived_order");
+    for (const plan of plans) expect(plan).not.toContain("TEMP B-TREE");
+  });
+
   it("reads its open items once a wake, at open items × (1 + values set) rows", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Many");
@@ -2867,6 +2971,21 @@ describe("its items follow their issues", () => {
     expect((await factsOf(pullItem)).reviewers).toEqual([
       { person: member, word: "approved" },
     ]);
+    // Who only commented counts too, as GitHub's field has them, after who was asked and who gave a verdict.
+    await ok(
+      call(R, owner, "POST", path + "/reviews", {
+        event: "COMMENT",
+        body: "One question on the units",
+      }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(pullItem)).reviewers).toEqual([
+      { person: member, word: "approved" },
+      {
+        person: { id: OWNER, login: "p4801", type: "User" },
+        word: "commented",
+      },
+    ]);
 
     // Items from before the two were kept are told once, by the migration.
     await runInDurableObject(P, (_o, state: DurableObjectState) => {
@@ -2887,7 +3006,7 @@ describe("its items follow their issues", () => {
     await ok(call(R, owner, "GET", "/issues/" + String(issue)));
     await runDurableObjectAlarm(R);
     expect((await factsOf(issueItem)).linkedPulls).toHaveLength(1);
-    expect((await factsOf(pullItem)).reviewers).toHaveLength(1);
+    expect((await factsOf(pullItem)).reviewers).toHaveLength(2);
   });
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {

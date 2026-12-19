@@ -91,3 +91,44 @@ export function indentStyle(text: string): { "--ind": string } | undefined {
   // Unindented: none, as content.css's default (0ch) says, and a long diff's rows carry less.
   return n === 0 ? undefined : { "--ind": `${String(n)}ch` };
 }
+
+/**
+ * One row of a split view (githost/githost#294): a hunk's header or a note across both sides, or
+ * a line of the old file beside one of the new. Each side is the index of its line in the parsed
+ * patch, so highlighting, threads and comment links find it as the unified view does.
+ */
+export type SplitRow =
+  | { t: "hunk" | "meta"; at: number }
+  | { t: "pair"; left: number | null; right: number | null };
+
+/**
+ * A parsed patch side by side, as GitHub's split view sets it: an unchanged line on both sides, and
+ * each run of removed lines beside the added lines that follow it, line for line; the longer run's
+ * rest beside nothing.
+ */
+export function splitRows(lines: DiffLine[]): SplitRow[] {
+  const out: SplitRow[] = [];
+  let dels: number[] = [];
+  let adds: number[] = [];
+  const flush = () => {
+    for (let k = 0; k < Math.max(dels.length, adds.length); k++)
+      out.push({ t: "pair", left: dels[k] ?? null, right: adds[k] ?? null });
+    dels = [];
+    adds = [];
+  };
+  lines.forEach((l, i) => {
+    if (l.t === "del") {
+      // A removal after additions starts a new run: the additions before it had nothing to stand beside.
+      if (adds.length > 0) flush();
+      dels.push(i);
+    } else if (l.t === "add") adds.push(i);
+    else {
+      flush();
+      out.push(
+        l.t === "ctx" ? { t: "pair", left: i, right: i } : { t: l.t, at: i },
+      );
+    }
+  });
+  flush();
+  return out;
+}

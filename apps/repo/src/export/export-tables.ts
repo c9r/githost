@@ -58,6 +58,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // a link its two ends don't agree on.
   issue_parents_elsewhere: { repo_id: "repo" },
   sub_issues_elsewhere: { repo_id: "repo" },
+  // One end of a dependency with another repository's issue (issues-deps-away.ts), likewise; it counts
+  // in its issue's Blocked until a close or reopen there, or a drop, would tell it otherwise.
+  issue_dependencies_elsewhere: { repo_id: "repo" },
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
@@ -308,6 +311,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Forks: the fork ledger. A restore is a repository of its own.
   fork_network: "a fork network's id: a restore is a repository of its own",
   forks: "a fork network's members: a restore is a repository of its own",
+  fork_count:
+    "how many of those are public and not deleted: derived with forks, and a restore, a repository of its own, starts at none",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
   fork_pull_heads:
@@ -368,6 +373,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   issue_closing:
     "closing-keyword ranges in flight: a restore must not close issues again",
   open_pulls: "derived: kept by triggers on issues as the rows are restored",
+  issue_state_counts:
+    "derived: kept by triggers on issues as the rows are restored",
+  reaction_counts:
+    "derived: kept by triggers on reactions as the rows are restored",
 
   // Pulls: marks and derived.
   pulls_sweep:

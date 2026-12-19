@@ -428,6 +428,7 @@ export function pullOf(
     title: i.title,
     body: i.body,
     user: who(i.author.accountId),
+    via: i.author.via ?? null,
     labels: i.labels.map(labelOf),
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     assignees: i.assignees.map(who),
@@ -734,6 +735,7 @@ export function commentOf(
     body: c.body,
     ...(html === undefined ? {} : { body_html: html }),
     user,
+    via: c.author.via ?? null,
     actor: user,
     created_at: writtenAt(c.createdAt),
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
@@ -822,6 +824,7 @@ export function eventOf(
   const base = {
     id: e.eventId,
     actor: e.actor === null ? null : who(e.actor.accountId),
+    via: e.actor?.via ?? null,
     event: d.event,
     created_at: iso(e.at),
     commit_id: null,
@@ -868,7 +871,11 @@ export function eventOf(
     case "blocked_by_removed":
     case "blocking_added":
     case "blocking_removed":
-      return { ...base, related: { number: d.issue } };
+      // One in another repository is named on the API's timeline only where the reader can open it
+      // (access-set): here, without a read, the page says only that it's elsewhere.
+      return d.repoId === undefined
+        ? { ...base, related: { number: d.issue } }
+        : { ...base, elsewhere: true };
     case "issue_type_added":
     case "issue_type_changed":
     case "issue_type_removed":
@@ -1044,6 +1051,7 @@ export function issueOf(
     body: i.body,
     ...(html === undefined ? {} : { body_html: html }),
     user: who(i.author.accountId),
+    via: i.author.via ?? null,
     labels: i.labels.map(labelOf),
     assignees: i.assignees.map(who),
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
@@ -1224,6 +1232,7 @@ export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
   return {
     id: r.reviewId,
     user: who(r.author.accountId),
+    via: r.author.via ?? null,
     body: r.body === "" ? null : r.body,
     state: r.state,
     commit_id: r.commitOid,
@@ -1262,6 +1271,7 @@ export function lineCommentOf(
     commit_id: c.commitOid,
     original_commit_id: c.originalCommitOid,
     user: who(c.author.accountId),
+    via: c.author.via ?? null,
     body: c.body,
     created_at: iso(c.createdAt),
     updated_at: iso(c.updatedAt ?? c.createdAt),

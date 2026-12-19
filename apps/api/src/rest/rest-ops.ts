@@ -326,7 +326,7 @@ function refuseFineGrainedWrite(
     status: 403,
     type: "forbidden",
     message:
-      "fine-grained tokens can't change accounts or organizations; use a session or a full-access token",
+      "this token can't change accounts or organizations: sign in on the web, or use a full-access token from Settings › Tokens",
   });
 }
 
