@@ -1,7 +1,7 @@
 // The events an account's Tenant refused from its streams (repo's ingest), as a site administrator
 // reads them and applies them again once a deploy has fixed what refused them:
 // - `GET /api/v3/admin/accounts/:login/refused?after=&limit=` → {refused: [{stream, seq, type,
-//   refused_at, event}], next}, oldest first, each event whole.
+//   refused_at, why, event}], next}, oldest first, each event whole, with why it was refused or stays (null when kept before reasons were).
 // - `POST /api/v3/admin/accounts/:login/refused/replay {stream: {kind, id}, seq}` → {applied, stream,
 //   seq, why?}: applied, it's forgotten; refused again, it's kept and `why` says why.
 // The login is a person or an organization: its Tenant is the one its repositories and agents live

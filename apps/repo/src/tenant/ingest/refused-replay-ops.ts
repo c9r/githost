@@ -21,11 +21,16 @@ import * as ReplaySql from "./refused-replay-sql.ts";
 /**
  * The types the replay on wake applies: none can widen anyone's reach whenever it applies. Each sets
  * what a repository shows (its facts, checks, labels, tags) or adds to what readers of it already
- * see (its feed, its reviews), and its stream's visibility and grants decide who that is.
+ * see (its feed, its reviews), and its stream's visibility and grants decide who that is; or it's an
+ * agent's state that pages show (its run, its spend, a session's moment), which gives nobody access
+ * (access-set, 2026-12-19). Grants never: they're authority, and an outdated one is superseded anyway.
  */
 const AUTOMATIC: ReadonlySet<Ingest.StreamEvent["type"]> = new Set<
   Ingest.StreamEvent["type"]
 >([
+  "account/run",
+  "account/spend",
+  "account/session",
   "repo/facts",
   "repo/checks",
   "repo/label",
@@ -38,6 +43,21 @@ const AUTOMATIC: ReadonlySet<Ingest.StreamEvent["type"]> = new Set<
 
 /** Kept events one message replays: each is at most what one event of a delivery costs. */
 const STEP = 20;
+
+/** A kept event's type, for the log ("?" when it can't be read as one). */
+function typeOf(raw: string): string {
+  try {
+    const v: unknown = JSON.parse(raw);
+    return typeof v === "object" &&
+      v !== null &&
+      "type" in v &&
+      typeof v.type === "string"
+      ? v.type
+      : "?";
+  } catch {
+    return "?";
+  }
+}
 
 /** ingest/replay: the next STEP kept events. */
 interface ReplayMessage {
@@ -94,6 +114,8 @@ function step(context: Tenant.Context, now: number): void {
           row.kind +
           " " +
           String(row.id) +
+          " " +
+          typeOf(row.event) +
           " seq " +
           String(row.seq) +
           ": " +
@@ -101,7 +123,7 @@ function step(context: Tenant.Context, now: number): void {
             ? "applied"
             : out.kind === "kept"
               ? "kept (" + out.why + ")"
-              : "superseded by seq " + String(out.newer)),
+              : "superseded by " + out.by + " " + String(out.newer)),
       );
     }
     const last = rows.at(-1);

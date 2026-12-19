@@ -3,6 +3,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/refused-replay/0001-refused-replay.sql";
+import whyMigration0001 from "../../../migrations/rejected-why/0001-rejected-why.sql";
 
 const migrations: readonly Migration[] = [
   {
@@ -10,6 +11,13 @@ const migrations: readonly Migration[] = [
     version: 1,
     name: "refused-replay",
     sql: migration0001,
+  },
+  // Changes only ingest's `rejected`, so it's listed after ingest's (tenant-domain's MIGRATIONS).
+  {
+    aspect: "rejected-why",
+    version: 1,
+    name: "rejected-why",
+    sql: whyMigration0001,
   },
 ];
 

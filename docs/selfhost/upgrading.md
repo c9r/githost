@@ -33,8 +33,10 @@ What narrows someone's authority is never left undone. An agent's grant, revocat
 
 Once a deploy has fixed what refused one, apply it again, as a site administrator:
 
-- `GET /api/v3/admin/accounts/<login>/refused` lists what the person's or organization's home refused, oldest first, each event whole (`?after=<next>` for the next page).
-- `POST /api/v3/admin/accounts/<login>/refused/replay {"stream": {"kind": "account", "id": 42}, "seq": 7}` applies one again. `{"applied": true}` forgets it; `{"applied": false, "why": …}` keeps it.
+- `GET /api/v3/admin/accounts/<login>/refused` lists what the person's or organization's home refused, oldest first, each event whole with why it was refused, or why it stays after a replay (`?after=<next>` for the next page).
+- `POST /api/v3/admin/accounts/<login>/refused/replay {"stream": {"kind": "account", "id": 42}, "seq": 7}` applies one again. `{"applied": true}` forgets it; `{"applied": false, "why": …}` keeps it, with that reason. A 409 `superseded` means a newer one has applied since, so it's forgotten too.
+
+A home also replays on its own, the first time it wakes on a new version: twenty kept events at a time, oldest first, each logged as `tenant t<id>: replayed <stream> <type> seq <n>: applied | kept (<why>) | superseded by seq|version <n>`. On its own it applies only what can't give anyone more access: a repository's facts, checks, labels, tags, feed and reviews, and an agent's run, spend and session moments. An event a newer one has outdated is forgotten. Everything else (a grant, a revocation, a name, a visibility, a membership) stays kept as `authority: replay by hand` for the route above.
 
 A replayed event applies as of now, after what its stream delivered since. A grant older than the agent's changes nothing, and a state event (a name, a profile, a plan, a cap, a chain, a visibility, a repository's facts) that a newer one of its kind has replaced is refused `409 superseded`, so a replay never sets one back.
 

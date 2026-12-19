@@ -1098,12 +1098,14 @@ describe("ingest", () => {
           seq: 2,
           type: "repo/renamed",
           refused_at: ANY_TEXT,
+          why: SAYS_NO_BAD_NAMES,
           event: renamed(2, "bad"),
         },
       ],
       next: null,
     });
-    // A newer name has applied since: replaying the old one would set it back, so it's refused.
+    // A newer name has applied since: replaying the old one would set it back, so it's refused, and
+    // forgotten, since nothing is left to decide.
     const stale = await call(t, "POST", "/ingest/replay", ADMIN, {
       stream,
       seq: 2,
@@ -1136,8 +1138,8 @@ describe("ingest", () => {
       stream,
       seq: 4,
     });
-    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toMatchObject({
-      refused: [{ seq: 2 }],
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toEqual({
+      refused: [],
       next: null,
     });
     expect(
@@ -1155,7 +1157,7 @@ describe("ingest", () => {
     await other.text();
   });
 
-  it("replays what it refused once its code changes: only what can't widen reach, and never over a newer one", async () => {
+  it("replays what it refused once its code changes: only what can't widen reach, never over a newer one, and forgets what's outdated", async () => {
     const t = tenantName("person");
     const stream = { kind: "repo" as const, id: REPOS.personRepo };
     const agent = { kind: "account" as const, id: A.agent };
@@ -1201,32 +1203,75 @@ describe("ingest", () => {
       sql.exec("DROP TRIGGER refuse_bad");
       // Kept as an older code would have kept them: a feed entry, which may apply unattended, and
       // a visibility and a grant, which wait for an administrator whatever the code.
-      IngestSql.insertRejected(sql, stream, 51, keptAt, {
-        type: "feed/event",
-        seq: 51,
-        at: 0,
-        repoId: REPOS.personRepo,
-        actorId: A.agent,
-        actorHome: A.person,
-        kind: "push",
-        payload: {},
-        involved: [],
-        subject: null,
-        title: null,
-      });
-      IngestSql.insertRejected(sql, stream, 52, keptAt, {
-        type: "repo/visibility",
-        seq: 52,
-        at: 0,
-        repoId: REPOS.personRepo,
-        visibility: "public",
-      });
+      IngestSql.insertRejected(
+        sql,
+        stream,
+        51,
+        keptAt,
+        {
+          type: "feed/event",
+          seq: 51,
+          at: 0,
+          repoId: REPOS.personRepo,
+          actorId: A.agent,
+          actorHome: A.person,
+          kind: "push",
+          payload: {},
+          involved: [],
+          subject: null,
+          title: null,
+        },
+        "unreadable",
+      );
+      IngestSql.insertRejected(
+        sql,
+        stream,
+        52,
+        keptAt,
+        {
+          type: "repo/visibility",
+          seq: 52,
+          at: 0,
+          repoId: REPOS.personRepo,
+          visibility: "public",
+        },
+        "unreadable",
+      );
       IngestSql.insertRejected(
         sql,
         agent,
         53,
         keptAt,
         grantEvent(53, A.agent, 9, null),
+        "unreadable",
+      );
+      // A grant older than the one held (version 3): outdated, so it's forgotten, not kept.
+      IngestSql.insertRejected(
+        sql,
+        agent,
+        54,
+        keptAt,
+        grantEvent(54, A.agent, 1, null),
+        "unreadable",
+      );
+      // An agent's run, which pages show and which gives nobody access: applied unattended.
+      IngestSql.insertRejected(
+        sql,
+        agent,
+        55,
+        keptAt,
+        {
+          type: "account/run",
+          seq: 55,
+          at: 0,
+          accountId: A.agent,
+          state: "none",
+          since: null,
+          session: null,
+          goal: null,
+          stopped: null,
+        },
+        "unreadable",
       );
     });
     const queued = (sql: SqlStorage): number =>
@@ -1281,11 +1326,22 @@ describe("ingest", () => {
       before,
     );
     const kept = (await ok(t, "GET", "/ingest/refused", ADMIN)) as {
-      refused: readonly { stream: Ingest.StreamRef; seq: number }[];
+      refused: readonly {
+        stream: Ingest.StreamRef;
+        seq: number;
+        why: string | null;
+      }[];
     };
+    // 2 (outdated by 3) and the old grant 54 are forgotten; the feed entry and the run applied. What
+    // stays says why: what the replay found, where it found something.
     expect(
-      kept.refused.map((r) => r.stream.kind + " " + String(r.seq)).sort(),
-    ).toEqual(["account 53", "repo 2", "repo 52"]);
+      kept.refused
+        .map((r) => [r.stream.kind + " " + String(r.seq), r.why])
+        .sort(),
+    ).toEqual([
+      ["account 53", "authority: replay by hand"],
+      ["repo 52", "authority: replay by hand"],
+    ]);
   });
 
   it("refuses a batch that isn't contiguous", async () => {

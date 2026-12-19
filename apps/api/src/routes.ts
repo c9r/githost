@@ -478,7 +478,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?after=&limit=(≤100): the events the account's Tenant refused from its streams and keeps, oldest first, each whole: {refused: [{stream, seq, type, refused_at, event}], next}. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /ingest/refused on S(api, admin) (1). 404 for anyone not a site administrator; 422 for an agent (its events are its owner's).",
+      "?after=&limit=(≤100): the events the account's Tenant refused from its streams and keeps, oldest first, each whole: {refused: [{stream, seq, type, refused_at, why, event}], next}. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /ingest/refused on S(api, admin) (1). 404 for anyone not a site administrator; 422 for an agent (its events are its owner's).",
   },
   {
     aspect: "admin",

@@ -1320,7 +1320,7 @@ function applyBatch(
           ? "unreadable"
           : refusal(context, batch.stream, epoch, event, now);
       if (why !== undefined) {
-        IngestSql.insertRejected(context.sql, batch.stream, seq, now, raw);
+        IngestSql.insertRejected(context.sql, batch.stream, seq, now, raw, why);
         RetentionOps.written(context, now);
         console.error(
           "tenant t" +
@@ -1366,6 +1366,8 @@ function refusedShape(row: IngestSql.RejectedRow) {
     seq: row.seq,
     type,
     refused_at: new Date(row.at).toISOString(),
+    // Why it was refused, or why it stays (the last replay's); null for one kept before reasons were.
+    why: row.why,
     event,
   };
 }
@@ -1442,26 +1444,50 @@ function replay(context: Tenant.Context, body: unknown) {
       status: 409,
       type: "superseded",
       message:
-        "seq " +
+        (out.by === "seq" ? "seq " : "version ") +
         String(out.newer) +
-        " of this stream, a newer " +
+        " of this stream's " +
         out.type +
-        ", has applied since: replaying this one would set it back",
+        " has applied since, so this one is forgotten: replaying it would set it back",
     });
   return out.kind === "applied"
     ? { applied: true, stream, seq }
     : { applied: false, stream, seq, why: out.why };
 }
 
-/** What replaying a kept event did: applied (and forgotten), kept with why, or left as superseded. */
+/**
+ * What replaying a kept event did: applied (and forgotten), kept with why, or superseded (and
+ * forgotten): a newer one of its kind applied since, by seq, or for a grant by its version.
+ */
 type Replayed =
   | { readonly kind: "applied" }
   | { readonly kind: "kept"; readonly why: string }
-  | {
-      readonly kind: "superseded";
-      readonly type: string;
-      readonly newer: number;
-    };
+  | ({ readonly kind: "superseded"; readonly type: string } & Outdated);
+
+/** What outdates a kept event: a later seq of a latest-wins type, or a newer grant version held. */
+type Outdated = { readonly by: "seq" | "version"; readonly newer: number };
+
+/**
+ * Whether a newer event of its kind has applied since `event`: a later seq of a state type (STATES),
+ * or, for a grant, a newer version held here (ReachSql's upsert takes no older one anyway).
+ */
+function supersededBy(
+  context: Tenant.Context,
+  stream: StreamRef,
+  event: StreamEvent,
+): Outdated | undefined {
+  if (STATES.has(event.type)) {
+    const newer = IngestSql.selectLatest(context.sql, stream, event.type);
+    return newer > event.seq ? { by: "seq", newer } : undefined;
+  }
+  if (event.type === "account/grant") {
+    const held = ReachSql.selectGrant(context.sql, event.accountId)?.version;
+    return held !== undefined && held > event.version
+      ? { by: "version", newer: held }
+      : undefined;
+  }
+  return undefined;
+}
 
 /**
  * A kept event (`raw`, as it arrived) applied again as delivered now, in the caller's transaction:
@@ -1477,15 +1503,20 @@ function replayKept(
   only?: ReadonlySet<StreamEvent["type"]>,
 ): Replayed {
   const event = parseEvent(JSON.parse(raw));
-  if (event !== null && only !== undefined && !only.has(event.type))
-    return { kind: "kept", why: "authority: replay by hand" };
+  // Outdated, whoever replays it: it could only set back what a newer one set. It leaves the list,
+  // since nothing is left to decide.
+  const outdated =
+    event === null ? undefined : supersededBy(context, stream, event);
+  if (event !== null && outdated !== undefined) {
+    IngestSql.deleteRejected(context.sql, stream, seq);
+    return { kind: "superseded", type: event.type, ...outdated };
+  }
+  if (event !== null && only !== undefined && !only.has(event.type)) {
+    const why = "authority: replay by hand";
+    IngestSql.setRejectedWhy(context.sql, stream, seq, why);
+    return { kind: "kept", why };
+  }
   const epoch = IngestSql.selectStream(context.sql, stream).epoch;
-  const newer =
-    event !== null && STATES.has(event.type)
-      ? IngestSql.selectLatest(context.sql, stream, event.type)
-      : 0;
-  if (event !== null && newer > event.seq)
-    return { kind: "superseded", type: event.type, newer };
   const why =
     event === null
       ? "unreadable"
@@ -1498,6 +1529,7 @@ function replayKept(
           }
         })();
   if (why === undefined) IngestSql.deleteRejected(context.sql, stream, seq);
+  else IngestSql.setRejectedWhy(context.sql, stream, seq, why);
   const entity = TenantSql.select(context.sql);
   if (entity !== undefined) context.entity = entity;
   return why === undefined ? { kind: "applied" } : { kind: "kept", why };

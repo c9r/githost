@@ -61,17 +61,38 @@ function insertRejected(
   seq: number,
   at: number,
   event: unknown,
+  why: string,
 ): void {
   // The raw event came out of JSON.parse, so it serializes back to a string.
   sql
     .exec(
-      "INSERT INTO rejected (stream_kind, stream_id, seq, at, event) VALUES (?, ?, ?, ?, ?) " +
+      "INSERT INTO rejected (stream_kind, stream_id, seq, at, event, why) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT DO NOTHING RETURNING seq",
       stream.kind,
       stream.id,
       seq,
       at,
       JSON.stringify(event),
+      why,
+    )
+    .toArray();
+}
+
+/** Why a kept event stays, as its last replay found. */
+function setRejectedWhy(
+  sql: SqlStorage,
+  stream: Ingest.StreamRef,
+  seq: number,
+  why: string,
+): void {
+  sql
+    .exec(
+      "UPDATE rejected SET why = ? WHERE stream_kind = ? AND stream_id = ? AND seq = ? AND why IS NOT ? RETURNING seq",
+      why,
+      stream.kind,
+      stream.id,
+      seq,
+      why,
     )
     .toArray();
 }
@@ -94,10 +115,12 @@ type RejectedRow = {
   readonly seq: number;
   readonly at: number;
   readonly event: string;
+  /** Why it was refused, or stays; null for one kept before reasons were (rejected-why). */
+  readonly why: string | null;
 };
 
 const REJECTED_COLUMNS =
-  "stream_kind AS kind, stream_id AS id, seq, at, event FROM rejected";
+  "stream_kind AS kind, stream_id AS id, seq, at, event, why FROM rejected";
 
 /** A page of kept events, oldest first, after `after` (when it was refused, then stream and seq). */
 function selectRejected(
@@ -218,6 +241,7 @@ export {
   anyRejected,
   clearLatest,
   deleteRejected,
+  setRejectedWhy,
   insertRejected,
   pruneRejected,
   selectOneRejected,
