@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -425,6 +426,8 @@ async function main(): Promise<void> {
       idleMs: 2500,
     }),
   );
+  // The computer's network, for its socket alone: it can go silent or be cut.
+  const net = await network(PORT);
   const log = createWriteStream(join(tmp, "githostd.log"));
   // On Linux githostd starts no agent unless Claude Code's sandbox can run, and the fake has none. So
   // these stand in for its two programs, and the walk runs on a computer without them.
@@ -439,6 +442,7 @@ async function main(): Promise<void> {
       CLAUDE_CONFIG_DIR: join(home, "claude"),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
+      GITHOSTD_CHANNEL: `ws://127.0.0.1:${net.port}/api/runner/channel`,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -450,11 +454,21 @@ async function main(): Promise<void> {
   let session = "";
   const state = async (): Promise<Sessions> =>
     ok<Sessions>("GET", sessionsPath, person.token);
-  // A transcript githost hasn't got yet is "not yet" to the caller; githost failing is an error.
+  // To its end: a page holds one stored part, and `Link` names the next. A transcript githost hasn't
+  // got yet is "not yet" to the caller; githost failing is an error.
   const readTranscript = async (path: string): Promise<Answer<unknown>> => {
-    const a = await call("GET", path, person.token);
-    must(a.status < 500, `GET ${path} → ${a.status}: ${a.text.slice(0, 300)}`);
-    return a;
+    let text = "";
+    let at = path;
+    for (let n = 0; n < 50; n++) {
+      const a = await call("GET", at, person.token);
+      must(a.status < 500, `GET ${at} → ${a.status}: ${a.text.slice(0, 300)}`);
+      text += a.text;
+      const next = /<([^>]+)>; rel="next"/.exec(a.headers.get("link") ?? "");
+      if (next?.[1] === undefined) return { ...a, text };
+      const to = new URL(next[1], BASE);
+      at = to.pathname + to.search;
+    }
+    throw new Error(`more than 50 pages at ${path}`);
   };
   const transcript = async (): Promise<Answer<unknown>> =>
     readTranscript(`${sessionsPath}/${session}/transcript?offset=0`);
@@ -471,6 +485,27 @@ async function main(): Promise<void> {
       await until("running", 120, async () =>
         (await state()).sessions[0]?.state === "running" ? true : undefined,
       );
+    },
+  );
+
+  // The runner's own view of itself, with its credential (MECHANISMS.md §8).
+  const runnerToken = readFileSync(join(home, "runner-token"), "utf8").trim();
+  interface RunnerView {
+    readonly asked_at: number | null;
+    readonly online: boolean;
+    readonly left_at: number | null;
+    readonly left_how: string | null;
+  }
+  const runnerView = async (): Promise<RunnerView> =>
+    ok<RunnerView>("GET", "/api/runner", runnerToken);
+
+  await check(
+    "socket: the computer took its start down its socket, online, and never asked for work over HTTP",
+    async () => {
+      const v = await runnerView();
+      must(v.online, `online is ${String(v.online)}`);
+      must(v.asked_at === null, `it took over HTTP at ${String(v.asked_at)}`);
+      must(v.left_at === null, `it left at ${String(v.left_at)}`);
     },
   );
 
@@ -576,6 +611,67 @@ async function main(): Promise<void> {
       );
       await until("asleep after the mention", 90, async () =>
         (await state()).state === "asleep" ? true : undefined,
+      );
+    },
+  );
+
+  await check(
+    "a dropped connection: silent, then cut, with a session running, which goes on running",
+    async () => {
+      // A long turn, so the session runs throughout.
+      const script = join(folder, ".fake-claude.json");
+      const was = readFileSync(script, "utf8");
+      const busy = JSON.parse(was) as Record<string, unknown>;
+      writeFileSync(script, JSON.stringify({ ...busy, busyMs: 150_000 }));
+      const r = await call(
+        "POST",
+        `${sessionsPath}/${session}/wake`,
+        person.token,
+      );
+      must(r.status >= 200 && r.status < 300, `wake → ${r.status} ${r.text}`);
+      const mine = async () =>
+        (await state()).sessions.find((x) => x.id === session);
+      await until("running", 60, async () =>
+        (await mine())?.state === "running" ? true : undefined,
+      );
+      const native = (await mine())?.native_id;
+      const still = async (when: string): Promise<void> => {
+        const s = await mine();
+        if (s === undefined) throw new Error(`${when}: no such session`);
+        must(s.state === "running", `${when}: githost says ${String(s.state)}`);
+        must(s.native_id === native, `${when}: another conversation`);
+        must((await runnerView()).online, `${when}: githost says it's offline`);
+      };
+      // Undisturbed until now, it has never asked for work over HTTP.
+      const quiet = await runnerView();
+      must(
+        quiet.asked_at === null,
+        `it took over HTTP at ${String(quiet.asked_at)}`,
+      );
+      // As a laptop that slept or changed networks: nothing passes, and nobody is told. githostd
+      // pings each minute, and gives up on one not answered.
+      let before = net.opened();
+      net.silence();
+      await until("a new socket after the silence", 100, async () =>
+        net.opened() > before ? true : undefined,
+      );
+      await until("online after the silence", 30, async () =>
+        (await runnerView()).online ? true : undefined,
+      );
+      await still("after the silence");
+      before = net.opened();
+      net.cut();
+      await until("gone as it's cut", 30, async () =>
+        (await runnerView()).left_at !== null ? true : undefined,
+      );
+      await until("a new socket after the cut", 60, async () =>
+        net.opened() > before && (await runnerView()).online ? true : undefined,
+      );
+      await still("after the cut");
+      // And work still comes down it: the turn ends, the session sleeps.
+      writeFileSync(script, was);
+      await until("asleep", 180, async () =>
+        (await mine())?.state === "asleep" ? true : undefined,
       );
     },
   );
@@ -785,11 +881,68 @@ async function main(): Promise<void> {
     },
   );
 
+  await check(
+    "silent death: githostd killed without a word, githost sees the computer gone (failed), with no heartbeat",
+    async () => {
+      const pid = runnerProc.pid;
+      if (pid === undefined) throw new Error("githostd has no pid");
+      process.kill(-pid, "SIGKILL");
+      await until("failed", 60, async () => {
+        const v = await runnerView();
+        return !v.online && v.left_how === "failed" ? true : undefined;
+      });
+    },
+  );
+
   console.log(
     failed === 0
       ? "all checks passed"
       : `${failed} check(s) failed; logs in ${tmp}`,
   );
+}
+
+/** A proxy to `to` on a port of its own, whose open connections can go silent or be cut. */
+async function network(to: number): Promise<{
+  readonly port: number;
+  /** How many connections it has carried. */
+  opened(): number;
+  /** Nothing more passes on those open now, and neither end is told. */
+  silence(): void;
+  /** Those open now end. */
+  cut(): void;
+}> {
+  let count = 0;
+  let open: (readonly [Socket, Socket])[] = [];
+  const server = createServer((near) => {
+    count++;
+    const far = connect(to, "127.0.0.1");
+    near.pipe(far).pipe(near);
+    for (const s of [near, far]) s.on("error", () => undefined);
+    open.push([near, far]);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  server.unref();
+  return {
+    port: (server.address() as AddressInfo).port,
+    opened: () => count,
+    silence() {
+      for (const [near, far] of open) {
+        near.unpipe(far);
+        far.unpipe(near);
+        // Read and dropped, so writes into it go on succeeding, as into a dead connection.
+        near.resume();
+        far.resume();
+      }
+      open = [];
+    },
+    cut() {
+      for (const [near, far] of open) {
+        near.destroy();
+        far.destroy();
+      }
+      open = [];
+    },
+  };
 }
 
 function must1<T>(v: T | undefined, what: string): T {

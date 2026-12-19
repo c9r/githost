@@ -2169,6 +2169,32 @@ async function routeIssues(
     return await only("PATCH", () =>
       IssuesOps.subIssueRoute(call, "reprioritize", owner, name, b),
     );
+  if (s.length === 4 && c === "dependencies") {
+    if (d === "blocking")
+      return await only("GET", () =>
+        IssuesOps.listDependencies(call, owner, name, b, "blocking"),
+      );
+    if (d === "blocked_by") {
+      if (method === "GET")
+        return await IssuesOps.listDependencies(
+          call,
+          owner,
+          name,
+          b,
+          "blocked_by",
+        );
+      return await only("POST", () =>
+        IssuesOps.addBlockedBy(call, owner, name, b),
+      );
+    }
+  }
+  if (s.length === 5 && c === "dependencies" && d === "blocked_by") {
+    const by = s[4];
+    if (by !== undefined)
+      return await only("DELETE", () =>
+        IssuesOps.removeBlockedBy(call, owner, name, b, by),
+      );
+  }
   if (s.length === 3 && c === "parent")
     return await only("GET", () => IssuesOps.getParent(call, owner, name, b));
   if (s.length === 3 && c === "lock")
