@@ -12,9 +12,13 @@
 //!   (`githostd guard`, a PreToolUse hook in the session's settings), and decides from where the
 //!   path really leads, links followed. A guard that can't answer refuses.
 //! - **Claude Code itself** reads a file a message names with `@`, and any CLAUDE.md it comes to,
-//!   which may be a link. No call is made, so the guard isn't asked, but its `Read` rules hold
-//!   there. They say every name but the session's own (`rules`), since a list of what's there would
-//!   miss an agent that arrives later.
+//!   which may be a link. No call is made, so the guard isn't asked. The first is turned off
+//!   (`NO_MENTIONS`): the model gets the path and reads it with a tool. The second leaves out every
+//!   file that's hidden, by where a link leads (`excludes`).
+//!
+//! Not with `Read` permission rules, which would hold for both: Claude Code gives them to the sandbox
+//! too, and ones that cover an agent that arrives later are too many for a Mac's, where no command
+//! then runs at all (2.1.348).
 //!
 //! The tools write only where the shell may. Anywhere else would undo the rest: a hook in the
 //! folder's own settings, a line in the person's shell profile or a repository's git hook runs
@@ -58,6 +62,24 @@ impl Walls {
     pub fn new(p: &Places) -> Walls {
         let real = |x: &Path| resolve(Path::new("/"), x).unwrap_or_else(|| x.to_path_buf());
         let projects = p.claude.join("projects");
+        // What else Claude Code keeps there of its sessions' words and files, the computer's other
+        // ones included, and the person's own sign-in. Not the whole folder: a session's shell
+        // starts from a snapshot kept in it.
+        let others = [
+            ".credentials.json",
+            "backups",
+            "daemon",
+            "daemon.log",
+            "debug",
+            "file-history",
+            "history.jsonl",
+            "jobs",
+            "paste-cache",
+            "plans",
+            "sessions",
+            "tasks",
+            "todos",
+        ];
         let mut read = vec![
             real(p.workdir),
             real(p.tmp),
@@ -65,7 +87,8 @@ impl Walls {
             // Its own conversation's: Claude Code keeps a long result there, for it to read.
             real(&projects.join(project(&real(p.workdir)))),
         ];
-        let hidden = vec![real(p.home), real(p.root), real(&projects)];
+        let mut hidden = vec![real(p.home), real(p.root), real(&projects)];
+        hidden.extend(others.iter().map(|n| real(&p.claude.join(n))));
         let exe = real(p.exe);
         if hidden.iter().any(|h| under(&exe, h)) {
             read.push(exe);
@@ -90,68 +113,33 @@ impl Walls {
         (hidden, read)
     }
 
-    /// Claude Code's `Read` rules for what's hidden, its paths as it takes absolute ones (`//`).
-    /// `own_names` is what githostd keeps in its folder by name, there yet or not.
-    pub fn rules(&self, own_names: &[&str]) -> Vec<String> {
-        let mut paths = Vec::new();
+    /// Claude Code's `claudeMdExcludes`: the instructions it never takes into a session, wherever a
+    /// link to them is. All that's hidden but the session's folder, each step of the way down to it
+    /// as "every name but this one", so an agent that arrives later is left out too.
+    pub fn excludes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut all = |p: String| {
+            out.push(format!("{p}/**"));
+            out.push(p);
+        };
+        let workdir = &self.write[0];
         for h in &self.hidden {
-            let base = literal(&h.display().to_string());
-            let inside: Vec<Vec<String>> = self
-                .read
-                .iter()
-                .filter(|r| {
-                    !self
-                        .hidden
-                        .iter()
-                        .any(|x| x != h && x.starts_with(h) && r.starts_with(x))
-                })
-                .filter_map(|r| r.strip_prefix(h).ok())
-                .map(|r| {
-                    r.components()
-                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                        .collect()
-                })
-                .collect();
-            // githostd's own folder: its entries by name, since several of them lead to the
-            // session's. In those, and the others, all but the one way down to each.
-            let home = h == &self.hidden[0];
-            if home {
-                let mut names: Vec<String> = own_names.iter().map(|n| n.to_string()).collect();
-                names.extend(
-                    std::fs::read_dir(h)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|e| e.file_name().to_string_lossy().into_owned()),
-                );
-                names.sort();
-                names.dedup();
-                names.retain(|n| {
-                    !inside.iter().any(|p| p[0] == *n) && !self.hidden.contains(&h.join(n))
-                });
-                paths.extend(names.iter().map(|n| format!("{base}/{}", literal(n))));
-            }
-            for p in &inside {
-                let mut at = base.clone();
-                for (i, name) in p.iter().enumerate() {
-                    if !(home && i == 0) {
-                        paths.extend(all_but(name).iter().map(|n| format!("{at}/{n}")));
-                    }
-                    at = format!("{at}/{}", literal(name));
-                }
+            let mut at = literal(&h.display().to_string());
+            let Ok(down) = workdir.strip_prefix(h) else {
+                all(at);
+                continue;
+            };
+            for name in down.components() {
+                let name = literal(&name.as_os_str().to_string_lossy());
+                all(format!("{at}/!({name})"));
+                at = format!("{at}/{name}");
             }
         }
-        // Linux shows every process's environment there, another session's key to its token
-        // included, and the files it has open and the folder it's in. Only these: the sandbox
-        // takes the rules too, and much of what runs in it reads the rest of /proc.
+        // Linux shows every process's environment there.
         if cfg!(target_os = "linux") {
-            paths.extend(
-                ["environ", "cmdline", "cwd", "root", "fd", "task"]
-                    .iter()
-                    .map(|n| format!("/proc/*/{n}")),
-            );
+            all("/proc".into());
         }
-        paths.iter().map(|p| format!("Read(/{p})")).collect()
+        out
     }
 
     /// Why this tool call is refused, if it is.
@@ -222,52 +210,26 @@ impl Walls {
     }
 }
 
-/// A name as a pattern that means only itself.
+/// A path as a pattern that means only itself.
 fn literal(s: &str) -> String {
     s.chars()
         .flat_map(|c| {
-            let special = matches!(c, '*' | '?' | '[' | ']' | '\\' | '!' | '#');
+            let special = "*?[]{}()!+@|\\".contains(c);
             special.then_some('\\').into_iter().chain([c])
         })
         .collect()
 }
 
-/// The letters in an agent's name, a session's id and Claude Code's folder names.
-const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
-
-/// Patterns that between them match every name but `name`: those that end before it does, differ at
-/// some letter, or go on after it. Each set says the letters that differ, in either case, as Claude
-/// Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them, not without it.
-fn all_but(name: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut so_far = String::new();
-    for c in name.chars() {
-        if !so_far.is_empty() {
-            out.push(so_far.clone());
-        }
-        let others: String = LETTERS
-            .chars()
-            .filter(|l| !l.eq_ignore_ascii_case(&c))
-            .collect();
-        out.push(format!("{so_far}[{others}]*"));
-        so_far.push_str(&literal(&c.to_string()));
-    }
-    out.push(format!("{so_far}?*"));
-    out
-}
-
-/// How long the guard may take, and how long Claude Code waits for it: longer, so it's always the
-/// guard that gives up, which refuses the call.
-const GUARD_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
-const HOOK_SECS: u64 = 600;
+/// In a session's environment: a file named with `@` isn't read into the message.
+pub const NO_MENTIONS: (&str, &str) = ("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1");
 
 /// The settings' hook: asks `githostd guard` before every tool call. Claude Code goes on with the
-/// call when a hook fails in any way but exiting 2, so every failure is made that.
+/// call when a hook fails in any way but exiting 2, or takes too long, so every failure is made that.
 pub fn hooks(exe: &str, rules: &str) -> Value {
     json!({ "PreToolUse": [{ "hooks": [{
         "type": "command",
         "command": format!("{exe} guard --rules {rules} || exit 2"),
-        "timeout": HOOK_SECS
+        "onFailure": "block"
     }] }] })
 }
 
@@ -333,12 +295,6 @@ pub fn sandbox_works(_env: &[(String, String)]) -> Result<(), String> {
 /// `githostd guard --rules <file>`: the call Claude Code is about to make, on stdin. 0 lets it
 /// go on; 2 refuses it, with why on stderr, which the model reads.
 pub fn guard(rules: &Path, call: &[u8]) -> Result<(), String> {
-    // Claude Code goes on with a call whose hook it has stopped waiting for, so this gives up first.
-    std::thread::spawn(|| {
-        std::thread::sleep(GUARD_LIMIT);
-        eprintln!("githostd couldn't check this call in time");
-        std::process::exit(2);
-    });
     let walls: Walls = std::fs::read(rules)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
@@ -591,72 +547,21 @@ mod tests {
         assert!(!read.contains(&c.at("g/sessions")) && !read.contains(&c.at("g")));
     }
 
-    /// A pattern of `all_but`'s against a name.
-    fn matches(pattern: &str, name: &str) -> bool {
-        let (mut p, mut n) = (pattern.chars().peekable(), name.chars());
-        while let Some(c) = p.next() {
-            match c {
-                '*' => return true,
-                '?' if n.next().is_none() => return false,
-                '?' => {}
-                '[' => {
-                    let set: String = p.by_ref().take_while(|c| *c != ']').collect();
-                    match n.next() {
-                        Some(c) if set.contains(c) => {}
-                        _ => return false,
-                    }
-                }
-                c if n.next() != Some(c) => return false,
-                _ => {}
-            }
-        }
-        n.next().is_none()
-    }
-
     #[test]
-    fn every_name_but_its_own_is_matched() {
-        let all = all_but("run-1");
-        assert!(!all.iter().any(|p| matches(p, "run-1")), "{all:?}");
-        for other in ["r", "run", "run-", "run-2", "run-10", "x", "un-1", "runner"] {
-            assert!(all.iter().any(|p| matches(p, other)), "{other} in {all:?}");
-        }
-    }
-
-    #[test]
-    fn the_rules_cover_who_comes_later_and_never_its_own() {
-        let c = computer("rules");
-        let rules = c
-            .walls
-            .rules(&["runner-token", "config.json", "sessions", "tmp"]);
-        let covered = |p: &str| {
-            let p = c.at(p);
-            rules.iter().any(|r| {
-                let r = r.strip_prefix("Read(/").unwrap().strip_suffix(')').unwrap();
-                // A rule covers what it names and all beneath it.
-                let (r, p): (Vec<_>, Vec<_>) = (r.split('/').collect(), p.split('/').collect());
-                r.len() <= p.len() && r.iter().zip(&p).all(|(r, p)| matches(r, p))
-            })
-        };
+    fn instructions_are_left_out_wherever_they_are_hidden_but_in_its_own_folder() {
+        let c = computer("excludes");
+        let out = c.walls.excludes();
         for p in [
-            "g/runner-token",
-            "g/config.json",
-            "g/agents/o/sib/notes",
-            "g/agents/o/later/notes",
-            "g/agents/p/me/notes",
-            "g/tmp/s2/x",
-            "g/sessions/s2/settings.json",
-            "claude/projects/other/c.jsonl",
+            "g/!(agents)",
+            "g/!(agents)/**",
+            "g/agents/!(o)/**",
+            "g/agents/o/!(me)/**",
+            "claude/projects/**",
         ] {
-            assert!(covered(p), "{p} in {rules:#?}");
+            assert!(out.contains(&c.at(p)), "{p} in {out:?}");
         }
-        for p in [
-            "g/agents/o/me/a",
-            "g/tmp/s1/x",
-            "g/sessions/s1/gitconfig",
-            "elsewhere/tool",
-        ] {
-            assert!(!covered(p), "{p} in {rules:#?}");
-        }
+        assert!(!out.iter().any(|p| p.starts_with(&c.at("g/agents/o/me"))));
+        assert_eq!(literal("/a (b)/c"), "/a \\(b\\)/c");
     }
 
     #[test]

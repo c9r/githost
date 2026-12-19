@@ -2015,7 +2015,11 @@ impl Runner {
             for (k, d) in [("CARGO_HOME", "cargo"), ("npm_config_cache", "npm")] {
                 env.insert(k.into(), caches.join(d).display().to_string().into());
             }
-            walls = Some((f, w.rules(GITHOSTD_OWN)));
+            env.insert(
+                crate::walls::NO_MENTIONS.0.into(),
+                crate::walls::NO_MENTIONS.1.into(),
+            );
+            walls = Some((f, w.excludes()));
         }
         let mut settings = json!({
             "autoMemoryEnabled": false,
@@ -2023,12 +2027,12 @@ impl Runner {
             "env": env,
             "sandbox": sandbox
         });
-        if let Some((f, mut deny)) = walls {
+        if let Some((f, excludes)) = walls {
             settings["hooks"] = crate::walls::hooks(&exe, &quote(&f.display().to_string()));
+            settings["claudeMdExcludes"] = json!(excludes);
             // It would make a folder the session can write the one whose settings, and hooks,
             // Claude Code takes. git's own worktrees work from its shell.
-            deny.push("EnterWorktree".into());
-            settings["permissions"] = json!({ "deny": deny });
+            settings["permissions"] = json!({ "deny": ["EnterWorktree"] });
         }
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox, for every session, Remote Control's included: a
