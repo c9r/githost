@@ -7,6 +7,9 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   accountsByIds,
   accountsByLogins,
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  batch,
   isAgentId,
   type DirectoryAccount,
 } from "@githost/directory/read";
@@ -427,8 +430,9 @@ export async function orgTeamMembers(
 /**
  * `GET /orgs/:org/teams/:team_slug/memberships/:username`: their team membership (`active`, with
  * their role on the team, `member` or `maintainer`), 404 when they aren't on the team or there's no such user.
- * Members only (others 404, anonymous 401). Calls: directory accountsByLogins, Tenant
- * membersWhich, Tenant teamNamed with the account (3).
+ * Members only (others 404, anonymous 401). An agent goes by its `owner/name`, as PUT takes it. Calls:
+ * one directory batch (the org, and the person or the agent), Tenant membersWhich, Tenant teamNamed
+ * with the account (3).
  */
 export async function orgTeamMembership(
   deps: Deps,
@@ -438,8 +442,12 @@ export async function orgTeamMembership(
 ) {
   const viewer = signedIn(deps);
   if (!TEAM_SLUG.test(slug)) throw notFound();
-  const found = await accountsByLogins(deps.directory, [orgLogin, login]);
-  const org = found.get(orgLogin.toLowerCase());
+  const agentLogin = login.includes("/");
+  const [accounts, agents] = await batch(deps.directory, [
+    accountsByLoginsQuery(agentLogin ? [orgLogin] : [orgLogin, login]),
+    agentsByLoginsQuery(agentLogin ? [login] : []),
+  ] as const);
+  const org = accounts.find((a) => a.asked === orgLogin.toLowerCase());
   if (org?.type !== "Organization") throw notFound();
   const which = await membersWhich(
     deps.tenant,
@@ -447,8 +455,17 @@ export async function orgTeamMembership(
     { ids: [viewer.accountId] },
   );
   if (which.caller === null) throw notFound();
-  const person = found.get(login.toLowerCase());
-  if (person === undefined || person.type === "Organization") throw notFound();
+  const user = agentLogin
+    ? undefined
+    : accounts.find((a) => a.asked === login.toLowerCase());
+  const agent = agents[0];
+  const person =
+    user !== undefined && user.type !== "Organization"
+      ? { id: user.id, login: user.login }
+      : agent !== undefined
+        ? { id: agent.id, login: agent.owner + "/" + agent.name }
+        : undefined;
+  if (person === undefined) throw notFound();
   const { onTeam, role } = await teamNamed(
     deps.tenant,
     { tenantId: org.id },

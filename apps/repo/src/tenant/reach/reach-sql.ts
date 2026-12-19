@@ -1348,12 +1348,12 @@ function listAccess(
   repoId: number,
   after: number,
   limit: number,
-): AccessRow[] {
+): (AccessRow & { readonly giverRoot: number | null })[] {
   return sql
-    .exec<AccessRow>(
+    .exec<AccessRow & { readonly giverRoot: number | null }>(
       "SELECT " +
         ACCESS_COLUMNS +
-        " FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+        ", giver_root AS giverRoot FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
       repoId,
       after,
       limit,
