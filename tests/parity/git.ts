@@ -1802,7 +1802,7 @@ const RELEASES: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/releases/store.ts:196",
     check: "releases/latest never returns a draft or a prerelease.",
-    system: "apps/repo/src/releases/releases-sql.ts:200",
+    system: "apps/repo/src/releases/releases-sql.ts:204",
     anchor:
       '" FROM releases WHERE draft = 0 AND prerelease = 0 AND latest_at IS NOT -1 " +',
     status: "same",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1825",
+    system: "apps/api/src/service.ts:1835",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
