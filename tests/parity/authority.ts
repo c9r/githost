@@ -365,7 +365,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1638",
       check:
         "Disabling auto-merge follows the base's merge rule, not only the enabler.",
-      system: "apps/repo/src/merge/merge-http.ts:159",
+      system: "apps/repo/src/merge/merge-http.ts:180",
       anchor:
         "const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);",
       status: "same",
@@ -462,7 +462,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check: "Merge routes check access before saying whether a pull exists.",
-      system: "apps/repo/src/merge/merge-http.ts:107",
+      system: "apps/repo/src/merge/merge-http.ts:120",
       anchor: 'if (pull === undefined) await allows(access, "pulls:read");',
       status: "same",
       how: "",
@@ -4691,7 +4691,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:221",
       check:
         'Every issue read route (GET /issues, /issues/:n, /issues/:n/page, /issues/:n/lists, /issues/:n/comments, /issues/comments/:id, reactions lists, /issues/:n/timeline, /labels, /milestones) runs can("issues:read") first: role >= read (visibility floor, grant, token repo list) and a token holding issues:read.',
-      system: "apps/repo/src/issues/issues-http.ts:178",
+      system: "apps/repo/src/issues/issues-http.ts:210",
       anchor: 'const thing = url.searchParams.get("thing");',
       status: "same",
       how: "",
@@ -4703,7 +4703,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:390",
       check:
         'Issue write routes (POST /issues, PATCH /issues/:n, POST /issues/:n/comments, PATCH/DELETE /issues/comments/:id, POST/DELETE reactions) require can("issues:write"): a signed-in caller (anonymous 401) with read role and a token/grant/job holding issues:write.',
-      system: "apps/repo/src/issues/issues-http.ts:174",
+      system: "apps/repo/src/issues/issues-http.ts:160",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -4715,7 +4715,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:564",
+      system: "apps/repo/src/issues/issues-http.ts:596",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4836,7 +4836,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:473",
+      system: "apps/repo/src/issues/issues-http.ts:505",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
       status: "different",
       how: "As A-25: requested reviewers need a role here, read included; assignees as main.",
@@ -5026,7 +5026,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:533",
+      system: "apps/repo/src/issues/issues-http.ts:565",
       anchor: "slice(0, MAX_PICKER_Q)",
       status: "same",
       how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
@@ -5074,7 +5074,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1980",
+      system: "apps/api/src/service.ts:2042",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -5470,7 +5470,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:765",
       check:
         "PUT /pulls/:n/merge requires can(pulls:merge, target): write role, contents:write and pull_requests:write on a token, the base in the caller's merge ref scope.",
-      system: "apps/repo/src/merge/merge-http.ts:130",
+      system: "apps/repo/src/merge/merge-http.ts:143",
       anchor: 'const answer = await can(access, "pulls:merge", { ref });',
       status: "same",
       how: "",
@@ -5493,7 +5493,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1598",
       check: "PUT /pulls/:n/auto-merge requires can(pulls:merge, target).",
-      system: "apps/repo/src/merge/merge-http.ts:150",
+      system: "apps/repo/src/merge/merge-http.ts:171",
       anchor: 'await can(access, "pulls:merge", { ref }),',
       status: "same",
       how: "",
@@ -5505,7 +5505,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1638",
       check:
         "DELETE /pulls/:n/auto-merge: only who enabled it, the pull's author, or can(pulls:merge, target) (write role, contents:write + pull_requests:write, base in merge ref scope).",
-      system: "apps/repo/src/merge/merge-http.ts:159",
+      system: "apps/repo/src/merge/merge-http.ts:180",
       anchor:
         "const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);",
       status: "same",
@@ -5613,7 +5613,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:766",
       check:
         "PUT /pulls/:n/merge requires can(pulls:merge, base ref): write role, token contents:write+pull_requests:write, base inside the caller's ref scopes.",
-      system: "apps/repo/src/merge/merge-http.ts:130",
+      system: "apps/repo/src/merge/merge-http.ts:143",
       anchor: 'const answer = await can(access, "pulls:merge", { ref });',
       status: "same",
       how: "",
@@ -5914,7 +5914,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1599",
       check: "PUT /pulls/:n/auto-merge requires can(pulls:merge) on the base.",
-      system: "apps/repo/src/merge/merge-http.ts:150",
+      system: "apps/repo/src/merge/merge-http.ts:171",
       anchor: 'await can(access, "pulls:merge", { ref }),',
       status: "same",
       how: "",
@@ -5938,7 +5938,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1641",
       check:
         "DELETE /pulls/:n/auto-merge: only its enabler, the pull's author, or someone with can(pulls:merge) on the base turns it off.",
-      system: "apps/repo/src/merge/merge-http.ts:159",
+      system: "apps/repo/src/merge/merge-http.ts:180",
       anchor:
         "const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);",
       status: "same",
@@ -6118,7 +6118,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1570",
       check: "GET /pulls/:n/merge requires pulls:read.",
-      system: "apps/repo/src/merge/merge-http.ts:115",
+      system: "apps/repo/src/merge/merge-http.ts:131",
       anchor:
         'const answer = await can(access, "pulls:read", { ref, merger: true });',
       status: "same",
@@ -6516,7 +6516,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:1064",
+      system: "apps/repo/src/record/record-http.ts:1057",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6528,10 +6528,10 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:744",
-      anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
-      status: "same",
-      how: "",
+      system: "apps/repo/src/issues/issues-http.ts:486",
+      anchor: 'if (title.trim() === "" || title.length > Issues.MAX_TITLE)',
+      status: "different",
+      how: "GET /issues/similar refuses a title past 1,024 characters (400) instead of cutting it: the longest an issue's title can be. The web's New issue hint still sends the first 256.",
       owner: "collab-port",
     },
     {
@@ -7096,7 +7096,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2578",
+      system: "apps/api/src/service.ts:2638",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7512,7 +7512,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2589",
+      system: "apps/api/src/service.ts:2649",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7561,7 +7561,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:2456",
+      system: "apps/api/src/service.ts:2518",
       anchor: "rateOf(routing.request) === undefined",
       status: "same",
       how: "",
@@ -7988,7 +7988,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:426",
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:552",
+      system: "apps/api/src/graphql/graphql-plan.ts:560",
       anchor: '"MAX_DEPTH_EXCEEDED"',
       status: "same",
       how: "",
@@ -8000,7 +8000,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:433",
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:563",
+      system: "apps/api/src/graphql/graphql-plan.ts:571",
       anchor: '"MAX_NODE_LIMIT_EXCEEDED"',
       status: "same",
       how: "",
@@ -8012,7 +8012,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:356",
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
-      system: "apps/api/src/graphql/graphql-plan.ts:447",
+      system: "apps/api/src/graphql/graphql-plan.ts:455",
       anchor: '"MISSING_PAGINATION_BOUNDARIES",',
       status: "same",
       how: "",
@@ -8024,7 +8024,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:440",
       check:
         "A GraphQL request may touch at most MAX_REPOS 3 repositories, counting every repository named anywhere in arguments, node ids included (scanIds, plan.ts:161-168).",
-      system: "apps/api/src/graphql/graphql-plan.ts:566",
+      system: "apps/api/src/graphql/graphql-plan.ts:574",
       anchor: "if (repos.length > MAX_REPOS)",
       status: "same",
       how: "",
@@ -8036,7 +8036,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:449",
       check:
         "A GraphQL plan whose worst-case subrequests exceed MAX_PLAN 10 is refused; an unbatched source under a list is refused (plan.ts:254), and every `contexts` must share one cursor (plan.ts:300).",
-      system: "apps/api/src/graphql/graphql-plan.ts:578",
+      system: "apps/api/src/graphql/graphql-plan.ts:586",
       anchor: "if (subrequests > MAX_PLAN)",
       status: "same",
       how: "",
@@ -8061,7 +8061,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:152",
       check:
         "GraphQL's account-level writes (createRepository) apply the v3 router's fineGrainedWrite rule to the user route they call.",
-      system: "apps/api/src/graphql/graphql-data.ts:852",
+      system: "apps/api/src/graphql/graphql-data.ts:875",
       anchor: "async createRepository(",
       status: "different",
       how: "createRepository is REST's createUserRepo on the caller's seal with an S(create) claim, as POST /user/repos makes it: repo's service and the Tenant decide who may create, the token's limits included.",
@@ -8604,7 +8604,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3189",
       check:
         "MCP `promote` acts as the caller through POST …/conversations/:subject/promote, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/board-tools.ts:349",
+      system: "apps/mcp/src/tools/board-tools.ts:381",
       anchor: "IssuesClient.promote(collab(ctx, token), repoId, number, {",
       status: "different",
       how: "promote takes the issue's number and calls the Repo's POST /issues/:n/promote as the caller (S(mcp, collab)). A number an issue file holds asks for contents:write and the path grants, and writes against the file's blob as indexed. Different: main refused a database issue (422); here it asks can() for issues:write and edits the parent only for its author or triage, opening the child in the same transaction.",

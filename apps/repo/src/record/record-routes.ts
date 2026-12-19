@@ -122,15 +122,6 @@ const RECORD_ROUTES: readonly Route[] = [
   },
   {
     aspect: "record",
-    method: "GET",
-    path: "/record/similar",
-    accepts: read,
-    subrequests: 1,
-    summary:
-      "Open issue files with titles like ?title= (contents:read): at least two shared words, or all of the shorter title's; at most 5, from the newest 500. Record.Similar.",
-  },
-  {
-    aspect: "record",
     method: "POST",
     path: "/record/issues",
     accepts: write,

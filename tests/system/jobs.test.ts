@@ -90,7 +90,7 @@ jobs:
 /** What a job does to its own repository with its GITHUB_TOKEN: git from its shallow clone, gh, an action. */
 const WRITES = `name: Writes
 on: workflow_dispatch
-permissions: {contents: write, issues: write}
+permissions: {contents: write, issues: write, pull-requests: read}
 jobs:
   write:
     runs-on: ubuntu-latest
@@ -104,7 +104,9 @@ jobs:
           script: |
             const i = await github.rest.issues.create({ ...context.repo, title: "From an action" });
             core.info("made issue " + i.data.number);
-      - {run: 'gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/1" --jq .title', env: {GH_TOKEN: "\${{ github.token }}"}}
+      - {run: 'gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/2" --jq .title', env: {GH_TOKEN: "\${{ github.token }}"}}
+      - {run: 'echo "one=$(gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/1" --jq .title)"', env: {GH_TOKEN: "\${{ github.token }}"}}
+      - {run: 'echo "all=$(gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls" --jq length)"', env: {GH_TOKEN: "\${{ github.token }}"}}
 `;
 
 const field = (v: unknown, k: string): unknown =>
@@ -315,7 +317,9 @@ void describe("a run's jobs on serve:system", () => {
     await git("init", "-q", "-b", "main");
     await git("add", ".");
     await git("commit", "-qm", "Workflows");
-    await git("branch", "side");
+    await git("switch", "-q", "-c", "side");
+    await git("commit", "-q", "--allow-empty", "-m", "On the side");
+    await git("switch", "-q", "main");
     await git(
       "remote",
       "add",
@@ -418,6 +422,11 @@ void describe("a run's jobs on serve:system", () => {
   });
 
   void it("push, and call the API, as their own token lets them", async () => {
+    await call("POST", "/pulls", {
+      title: "From the side",
+      head: "side",
+      base: "main",
+    });
     await call("POST", "/actions/workflows/writes.yml/dispatches", {
       ref: "main",
     });
@@ -425,8 +434,10 @@ void describe("a run's jobs on serve:system", () => {
     ok(r !== undefined);
     const l = await r.log("write");
     strictEqual(r.conclusion, "success", l);
-    match(l, /made issue 1/);
+    match(l, /made issue 2/);
     match(l, /Z From an action/);
+    match(l, /Z one=From the side/);
+    match(l, /Z all=1/);
     const commits: unknown = JSON.parse(
       await call("GET", "/commits?per_page=1"),
     );

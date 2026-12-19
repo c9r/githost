@@ -1301,6 +1301,23 @@ function selectLinkFacts(
   };
 }
 
+/** The text of each of `numbers` that's an issue or pull request here. */
+function selectTexts(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly isPull: number;
+  readonly body: string;
+}[] {
+  return sql
+    .exec<{ number: number; isPull: number; body: string }>(
+      "SELECT number, is_pull AS isPull, body FROM issues WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers.slice(0, Issues.MAX_TEXTS)),
+    )
+    .toArray();
+}
+
 /**
  * How many open pulls the repository has: the repo header's count, and its Tenant row's. One row
  * the triggers keep (migration 0007), never a count over the issues.
@@ -3341,6 +3358,7 @@ export {
   countStates,
   countOpenPulls,
   selectLinkFacts,
+  selectTexts,
   fromLabelRow,
   fromMilestoneRow,
 };

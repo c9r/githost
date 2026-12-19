@@ -318,6 +318,7 @@ const projectView: Tool = {
       ProjectsClient.viewItems(access(ctx, token), found.id, viewAsked ?? 0, {
         first: limit ?? 30,
         after: str(a, "after") ?? null,
+        texts: false,
       }),
     );
     const view = got.view;
