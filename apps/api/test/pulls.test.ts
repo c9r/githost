@@ -29,6 +29,12 @@ describe("REST v3 pulls", () => {
       ["GET", "/pulls/5", undefined, 200],
       ["PATCH", "/pulls/5", { body: "Shorter." }, 200],
       ["PUT", "/pulls/5/merge", { merge_method: "squash" }, 200],
+      [
+        "PUT",
+        "/pulls/5/update-branch",
+        { expected_head_sha: "e".repeat(40) },
+        202,
+      ],
       ["POST", "/pulls/5/reviews", { event: "APPROVE" }, 200],
       ["GET", "/pulls/5/comments", undefined, 200],
       ["POST", "/pulls/5/comments", { body: "b", path: "a", line: 1 }, 201],
@@ -48,6 +54,9 @@ describe("REST v3 pulls", () => {
     expect(statuses).toEqual(asked.map((a) => a[3]));
     const repo = w.sent.filter((s) => s.to === "repo");
     expect(repo.every((s) => s.authorization !== null)).toBe(true);
+    expect(repo.find((s) => s.path === "/pulls/5/update-branch")?.body).toEqual(
+      { method: "merge", expected: "e".repeat(40) },
+    );
     expect(
       repo.find((s) => s.path === "/pulls/5/comments" && s.method === "POST")
         ?.body,

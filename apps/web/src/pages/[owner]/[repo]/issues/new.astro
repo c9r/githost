@@ -124,7 +124,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
           <div class="field">
             <label for="title">Title</label>
             <input id="title" name="title" type="text" required maxlength="256" value={values.title} autocomplete="off" />
-            <SimilarIssues client:idle input="title" endpoint={`${repoPath(name)}/similar`} issueBase={`${repoPath(name)}/issues/`} rootName={rootName} />
+            <SimilarIssues client:idle input="title" endpoint={`${repoPath(name)}/similar`} repoBase={repoPath(name)} />
           </div>
           <div class="field">
             <label for="project">Project</label>
@@ -164,6 +164,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
         <div class="field">
           <label for="title">Title</label>
           <input id="title" name="title" type="text" required maxlength="1024" value={values.title} autocomplete="off" />
+          <SimilarIssues client:idle input="title" endpoint={`${repoPath(name)}/similar`} repoBase={repoPath(name)} />
         </div>
         <div class="field">
           <label for="body">Description</label>
