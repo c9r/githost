@@ -3101,7 +3101,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:988",
+      system: "apps/repo/src/inbox/inbox-domain.ts:993",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3125,7 +3125,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:915",
+      system: "apps/repo/src/inbox/inbox-domain.ts:920",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3657,7 +3657,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1094",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1099",
       anchor:
         "watches.map((w) => (reaches(scope, w.repoId) ? w.repoId : null)),",
       status: "same",
@@ -3670,7 +3670,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1183",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1188",
       anchor: ".filter((m) => muteShown(scope, m))",
       status: "same",
       how: "",
@@ -8256,7 +8256,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2438",
       check:
         "send: 1 to 5 distinct recipients (MAX_TO) and a non-empty text of at most 16 KB (MAX_MESSAGE) before any route.",
-      system: "apps/mcp/src/tools/inbox-tools.ts:358",
+      system: "apps/mcp/src/tools/inbox-tools.ts:387",
       anchor: "if (unique.length > MAX_TO)",
       status: "same",
       how: "",
@@ -8460,7 +8460,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2398",
       check:
         "MCP `send` acts as the caller through POST /api/v3/users/:login/messages per recipient (which refused fine-grained tokens; see that row), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/inbox-tools.ts:364",
+      system: "apps/mcp/src/tools/inbox-tools.ts:393",
       anchor: 'name: "send",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
