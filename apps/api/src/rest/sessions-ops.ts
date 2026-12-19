@@ -56,7 +56,6 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
-import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -857,18 +856,14 @@ async function wholeTranscript(
   login: string,
   id: string,
 ): Promise<Response> {
-  const key = call.url.searchParams.get("key");
-  const whole =
-    key === null
-      ? await (async () => {
-          const r = await resolve(call, login, false);
-          return await SessionClient.getWholeTranscript(
-            access(call, r),
-            ref(r),
-            id,
-          );
-        })()
-      : await linkedTranscript(call, login, id, key);
+  // Only as the caller, checked as they ask (auth's requireReader): there's no key or link that
+  // opens a transcript to anyone else.
+  const r = await resolve(call, login, false);
+  const whole = await SessionClient.getWholeTranscript(
+    access(call, r),
+    ref(r),
+    id,
+  );
   if (!whole.ready)
     return json(
       {
@@ -897,42 +892,6 @@ async function wholeTranscript(
     if (v !== null) headers.set(name, v);
   }
   return new Response(whole.response.body, { headers });
-}
-
-/**
- * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
- * the authority in place of a caller: the agent by its login (1), then auth's whole read on
- * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
- */
-async function linkedTranscript(
-  call: RestCall,
-  login: string,
-  id: string,
-  key: string,
-): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
-  const caller = await callerOf(call, READ_METER);
-  const found = [
-    ...(
-      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
-    ).values(),
-  ][0];
-  if (found === undefined) throw notFound();
-  const token = await serviceClaim(
-    call.env.SERVICE_KEYS,
-    {
-      callee: "auth",
-      purpose: "transcript-link",
-      acting: { kind: "anonymous" },
-      rid: caller.rid,
-    },
-    caller.now,
-  );
-  return await SessionClient.getWholeTranscript(
-    { AccountDomain: call.env.AccountDomain, token },
-    { accountId: found.id },
-    id,
-    key,
-  );
 }
 
 /** How long a whole transcript's downloader waits before asking again, in seconds. */

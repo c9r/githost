@@ -31,6 +31,11 @@ interface GoalWords {
   readonly issue: GoalIssue | null;
 }
 
+/** A goal's words as a reader has them: `body` null for one who may see the goal and not its brief. */
+interface GoalShown extends Omit<GoalWords, "body"> {
+  readonly body: string | null;
+}
+
 /** `idle`: nothing pending on it and it isn't done. `done` and `cleared`: the agent has no goal now. */
 const STATES = ["working", "says_done", "idle", "done", "cleared"] as const;
 type GoalState = (typeof STATES)[number];
@@ -99,6 +104,13 @@ type GoalAct = GoalActSaid & {
   readonly version: number;
 };
 
+/** An act as a reader of the history has it. */
+type GoalActShown =
+  | Exclude<GoalAct, { readonly kind: "set" }>
+  | (Omit<Extract<GoalAct, { readonly kind: "set" }>, "goal"> & {
+      readonly goal: GoalShown | null;
+    });
+
 /** PUT /goal: the goal set anew, or cleared. */
 interface GoalSetBody {
   readonly goal: GoalWords | null;
@@ -146,7 +158,7 @@ interface GoalRestBody extends Pick<
 interface GoalView {
   /** Null when it has none now: never set, cleared, or called done. */
   readonly goal:
-    | (GoalWords & {
+    | (GoalShown & {
         readonly state: Exclude<GoalState, "done" | "cleared">;
         readonly stateAt: number;
         readonly setBy: number;
@@ -162,7 +174,7 @@ interface GoalView {
 
 /** GET /goal/history: newest first; `next` is the `before` of the next page. */
 interface GoalHistory {
-  readonly acts: readonly GoalAct[];
+  readonly acts: readonly GoalActShown[];
   readonly next: number | null;
 }
 
@@ -206,6 +218,7 @@ function leadOf(reason: string): string {
 export type {
   GoalAct as Act,
   GoalActSaid as ActSaid,
+  GoalActShown as ActShown,
   GoalCallBody as CallBody,
   GoalCalled as Called,
   GoalClaim as Claim,
