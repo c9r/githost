@@ -844,7 +844,11 @@ export function eventOf(
         ...(d.heldOpen === undefined ? {} : { held_open: d.heldOpen }),
       };
     case "merged":
-      return { ...base, commit_id: d.commitOid };
+      return {
+        ...base,
+        commit_id: d.commitOid,
+        ...(d.bypass === undefined ? {} : { bypass: d.bypass }),
+      };
     case "cross-referenced": {
       if (e.source === null) return base;
       const source = sourceOf(e.source, places);
