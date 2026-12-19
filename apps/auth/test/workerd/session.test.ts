@@ -4525,6 +4525,42 @@ describe("the owner's list", () => {
     expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
   });
 
+  it("says its own spent budget stops it before its first session and while one is open, until it's funded or someone stops it", async () => {
+    await world();
+    const money = (change: (c: Account.Context) => void) =>
+      inAccount(AGENT, (c) => {
+        change(c);
+        c.storage.transactionSync(() => {
+          SessionOps.restop(c);
+        });
+      });
+    const budget = {
+      stopped: {
+        cause: "budget",
+        about: { kind: "account", id: String(ACCOUNTS.person) },
+        until: null,
+      },
+    };
+    await money((c) => {
+      Money.given(c, 5);
+      Money.spent(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "none", ...budget });
+    await money((c) => {
+      Money.given(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "none", stopped: null });
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await money((c) => {
+      Money.spent(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "running", ...budget });
+    // Someone stopped it: that's what it waits on now, and they chose it.
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await lastRun()).toMatchObject({ state: "none", stopped: null });
+  });
+
   it("has each agent it already had tell its home its run and spend, once, from the owner's next wake", async () => {
     await world();
     const id = await started();
