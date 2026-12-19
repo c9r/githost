@@ -1736,7 +1736,7 @@ fn a_turn_the_gateway_refused_at_the_budget_says_so_as_it_sleeps() {
     let (_, _, said) = fake.wait_call(60, |c| {
         c.1 == "/api/runner/sessions/s-finn-1/state" && c.2["state"] == "asleep"
     });
-    assert_eq!(said["cause"], "budget-spent", "{said}");
+    assert_eq!(said["cause"], "budget", "{said}");
     let why = said["why"].as_str().unwrap_or_default();
     assert!(why.contains("budget is spent"), "{said}");
     assert!(!why.contains("API Error"), "the harness's words: {said}");
