@@ -5437,7 +5437,7 @@ void describe("server rendering", () => {
     assert.equal(bareDone.status, 200);
     assert.match(
       await bareDone.text(),
-      /<details class="gl-not" open[\s\S]*Say what shows it/,
+      /<details class="gf-open" open[\s\S]*Say what shows it/,
     );
     const bare = await answer({
       agent: String(2 ** 40 + 1),
@@ -5448,7 +5448,7 @@ void describe("server rendering", () => {
     assert.equal(bare.status, 200);
     assert.match(
       await bare.text(),
-      /<details class="gl-not" open[\s\S]*Say what&#39;s missing|<details class="gl-not" open[\s\S]*Say what's missing/,
+      /<details class="gf-open" open[\s\S]*Say what&#39;s missing|<details class="gf-open" open[\s\S]*Say what's missing/,
     );
     const refused = await answer({
       agent: String(2 ** 40 + 5),
@@ -5485,6 +5485,20 @@ void describe("server rendering", () => {
       changed.headers.get("location"),
       "/agents?answered=ada%2Fledger-bot#a-ledger-bot",
     );
+    // A page that edits the brief (an agent's own) sends the brief written, not the one it had: the
+    // mock takes ledger-bot's own brief or none, and refuses any other.
+    const briefSent = (body: string) =>
+      answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "The March ledger balances",
+        keep: "1",
+        brief: "1",
+        body,
+      });
+    assert.equal((await briefSent("")).status, 303);
+    assert.equal((await briefSent("A brief the mock refuses.")).status, 200);
     // No words is the form again, open, saying so; a goal it may not set says it didn't go through.
     const blank = await (
       await answer({
@@ -5497,7 +5511,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       blank,
-      /<details class="gl-not gl-set" open[\s\S]*Say what it(&#39;|')s for, in a sentence\./,
+      /<details class="gf-open gf-set" open[\s\S]*Say what it(&#39;|')s for, in a sentence\./,
     );
     const theirs = await (
       await answer({

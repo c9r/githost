@@ -38,7 +38,7 @@ const here = (params: Record<string, string>) => {
   return `/agents${at === "" ? "" : `?${at}`}`;
 };
 // An answer to an agent that says its goal is done (components/agents/GoalBeside.astro).
-const answer = await goalAnswer(services, Astro.request, Astro.url, here);
+const answer = await goalAnswer(services, Astro.request.method === "POST" ? await Astro.request.formData() : null, Astro.url, here);
 if (answer !== null && "redirect" in answer) return Astro.redirect(answer.redirect, 303);
 // A listing refused (404) is never a missing page here: the owner is the reader or one of its orgs.
 // An agent may be refused its own where its grant doesn't reach its owner's whole Tenant: it's told so,

@@ -1,0 +1,140 @@
+---
+/**
+ * What a reader can do with an agent's goal, where the goal is shown (/agents' line under the words,
+ * components/agents/GoalBeside.astro; the agent's own page):
+ *
+ * - When the agent says it's done and the reader may answer: "Done…" or "Not yet…", each with a few
+ *   words the agent reads and the goal keeps (what shows it's met, what's missing). Where somebody else
+ *   set it, it says they haven't answered, and the reader's buttons are the quiet ones.
+ * - Otherwise, for whoever may change it: "Change goal…", or "Set its next goal…" after Done, whether
+ *   or not a session is live, saying when the agent reads it (after the step it's on, woken to it, or
+ *   when it's next started). A change keeps the brief and the issue the goal had. Given the brief
+ *   (`goal.body` a string), the form edits it too.
+ *
+ * Each posts to `action` (`action=goal-call` or `goal-set`), which hands it to lib/account/goal-row.ts's
+ * goalAnswer, and comes back with what came of it (`acted`): words refused come back in their fields.
+ *
+ * @example <GoalForms goal={{ state: "working", sentence: "Radius search ships", setBy: "ines", version: 3, mayCall: false, body: "" }} login="ines/maps" agentId={7} shown="maps" viewer="ines" mayChange session="asleep" action="/agents/ines/maps" acted={null} cancel="/agents/ines/maps" open="change" />
+ */
+import { GOAL_SENTENCE_MAX, type GoalActed } from "../../lib/account/goal-row";
+import { agentShown } from "../../lib/format";
+
+interface Props {
+  goal: {
+    readonly state: "working" | "says_done" | "idle" | "done";
+    /** Its sentence as the reader is shown it: what a change starts from. */
+    readonly sentence: string;
+    /** Who set it, by login. */
+    readonly setBy: string;
+    /** Which setting of it this is; an answer names it, and is refused once it's set anew. */
+    readonly version: number | null;
+    /** The reader may answer it. */
+    readonly mayCall: boolean;
+    /** Its brief, to edit with a change; null where the reader can't read it, undefined where not read. Both keep it. */
+    readonly body?: string | null | undefined;
+  };
+  /** The agent's login and id, and how the page names it. */
+  login: string;
+  agentId: number;
+  shown: string;
+  /** The signed-in reader's login, lowercase. */
+  viewer: string;
+  /** The reader may change its goal. */
+  mayChange: boolean;
+  /** Its session, which says when it reads a goal set now: running, asleep, or none live. */
+  session: "working" | "asleep" | "none";
+  /** Where the forms post: the page, as it's open. */
+  action: string;
+  /** What came of a post on this goal just now; null where there was none. */
+  acted: GoalActed | null;
+  /** Where Cancel leads, beside a change; no Cancel where there's none. */
+  cancel?: string | undefined;
+  /** "change": the change (or next goal) form open from the start, as a page's own ?goal=1 asks. */
+  open?: "change" | undefined;
+}
+const { goal: g, login, agentId, shown, viewer, mayChange, session, action, acted, cancel, open } = Astro.props;
+const called = acted?.called ?? null;
+const owner = login.slice(0, login.indexOf("/"));
+const nameOf = (who: string) => (who.includes("/") ? agentShown(who, owner) : who);
+const asks = g.state === "says_done" && g.mayCall;
+const mine = g.setBy.toLowerCase() === viewer;
+// After Done, the next goal, its sentence alone; otherwise a change to this one.
+const next = g.state === "done";
+const changing = open === "change" || called === "no-sentence" || called === "too-long" || (called === "refused" && acted?.typed !== undefined);
+const brief = !next && typeof g.body === "string";
+const when = session === "working" ? `${shown} reads this after the step it's on.` : session === "asleep" ? `${shown} wakes to read this.` : `${shown} starts on this when it's next started.`;
+const id = (part: string) => `goal-${part}-${String(agentId)}`;
+---
+{called === "refused" && !changing && <p class="gf-note" role="status">That answer didn't go through: the goal may have changed, or it isn't yours to answer now.</p>}
+{asks ? (
+  <div class="gf-acts">
+    {!mine && <p class="gf-other">{nameOf(g.setBy)} set it, and hasn't answered yet. You can answer for them.</p>}
+    {(["done", "not_yet"] as const).map((verdict) => {
+      const field = id(verdict === "done" ? "done" : "why");
+      const missing = called === "no-reason" && acted?.verdict === verdict;
+      return (
+        <details class="gf-open" open={missing}>
+          <summary class:list={["btn btn-sm", { "btn-primary": mine && verdict === "done" }]}>{verdict === "done" ? "Done…" : "Not yet…"}<span class="sr-only">: {shown}'s goal</span></summary>
+          <form class="gf-form" method="post" action={action}>
+            <input type="hidden" name="action" value="goal-call" />
+            <input type="hidden" name="agent" value={agentId} />
+            <input type="hidden" name="login" value={login} />
+            <input type="hidden" name="verdict" value={verdict} />
+            {g.version !== null && <input type="hidden" name="version" value={g.version} />}
+            <label for={field}>{verdict === "done" ? `What shows it's done? ${shown} reads this, and the goal is met.` : `What's still missing? ${shown} reads this and goes on with its goal.`}</label>
+            <textarea id={field} name="reason" rows="2" required aria-describedby={missing ? `${field}-e` : undefined}></textarea>
+            {missing && <p class="gf-note" id={`${field}-e`}>{verdict === "done" ? "Say what shows it, in a few words: it's kept with the goal." : "Say what's missing, so it knows what to do next."}</p>}
+            <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit">{verdict === "done" ? "Mark the goal met" : "Send it back"}</button>
+          </form>
+        </details>
+      );
+    })}
+  </div>
+) : mayChange && (
+  <details class="gf-open gf-set" open={changing}>
+    <summary class="btn btn-sm">{next ? "Set its next goal…" : "Change goal…"}</summary>
+    <form class="gf-form" method="post" action={action}>
+      <input type="hidden" name="action" value="goal-set" />
+      <input type="hidden" name="agent" value={agentId} />
+      <input type="hidden" name="login" value={login} />
+      {!next && <input type="hidden" name="keep" value="1" />}
+      {brief && <input type="hidden" name="brief" value="1" />}
+      <label for={id("sentence")}>{next ? `What should ${shown} do next?` : `${shown}'s goal`}</label>
+      <textarea id={id("sentence")} name="sentence" rows="3" required maxlength={GOAL_SENTENCE_MAX} aria-describedby={`${id("when")}${changing && called !== null ? ` ${id("e")}` : ""}`}>{acted?.typed ?? (next ? "" : g.sentence)}</textarea>
+      {called === "no-sentence" && <p class="gf-note" id={id("e")}>Say what it's for, in a sentence.</p>}
+      {called === "too-long" && <p class="gf-note" id={id("e")}>That's more than {GOAL_SENTENCE_MAX.toLocaleString("en-US")} characters: put the rest in its brief{brief ? ", below" : ", on its page"}.</p>}
+      {called === "refused" && changing && <p class="gf-note" id={id("e")}>That didn't go through: it may not be yours to set now.</p>}
+      {brief && (
+        <>
+          <label for={id("brief")}>Its brief <span class="gf-quiet">(Markdown, optional)</span></label>
+          <textarea id={id("brief")} name="body" rows="8" aria-describedby={id("who")}>{acted?.typedBody ?? g.body}</textarea>
+          <p class="gf-quiet" id={id("who")}>Anyone who can see this agent reads its goal. Only those above it read its brief.</p>
+        </>
+      )}
+      <p class="gf-quiet" id={id("when")}>{when}{!next && !brief && " Its brief stays as it is."}</p>
+      <div class="gf-send">
+        <button class="btn btn-sm btn-primary" type="submit">{next ? "Set its goal" : "Change goal"}</button>
+        {cancel !== undefined && <a class="btn btn-sm" href={cancel}>Cancel</a>}
+      </div>
+    </form>
+  </details>
+)}
+<style>
+  .gf-note { margin: 0; color: var(--fg-danger); font-size: var(--text-sm); }
+  .gf-quiet { margin: 0; color: var(--fg-muted); font-size: var(--text-meta); font-weight: normal; }
+  .gf-acts { display: flex; flex-wrap: wrap; gap: var(--space-2) 0.625rem; align-items: flex-start; margin-top: var(--space-1); }
+  .gf-other { flex-basis: 100%; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .gf-open > summary { list-style: none; }
+  .gf-open > summary::-webkit-details-marker { display: none; }
+  .gf-open > summary::before { content: none; }
+  .gf-open[open] { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
+  .gf-open[open] > summary { width: fit-content; }
+  .gf-set { margin-top: var(--space-1); }
+  .gf-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); }
+  .gf-form label { color: var(--fg-default); }
+  .gf-form textarea { width: 100%; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-body); resize: vertical; }
+  .gf-send { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  @media (max-width: 40rem) {
+    .gf-acts :global(.btn), .gf-set :global(.btn) { min-height: 44px; }
+  }
+</style>

@@ -27,7 +27,7 @@ const q = Astro.url.searchParams;
 const before = role === null ? undefined : (q.get("before") ?? undefined);
 const here = (params: Record<string, string>) => orgAgentsPath(o.login, Object.keys(params).length > 0 ? params : undefined);
 // An answer to an agent that says its goal is done (components/agents/GoalBeside.astro).
-const answer = role === null ? null : await goalAnswer(services, Astro.request, Astro.url, here);
+const answer = role === null ? null : await goalAnswer(services, Astro.request.method === "POST" ? await Astro.request.formData() : null, Astro.url, here);
 if (answer !== null && "redirect" in answer) return Astro.redirect(answer.redirect, 303);
 const [page, stopped] = role === null
   ? [null, null]
