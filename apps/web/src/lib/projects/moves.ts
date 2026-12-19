@@ -163,6 +163,46 @@ export function itemRefOf(text: string): ItemRef | undefined {
   return { owner: m[1] ?? "", repo: m[2] ?? "", number: Number(m[3]) };
 }
 
+/** Add item's `#` picker (lib/projects/pick.ts): `#name`, `#owner/name`. */
+const PICK_REPOS = new RegExp(`^#(?:(${NAME})/)?([A-Za-z0-9._-]{0,100})$`);
+/** And a repository's issues: `owner/repo#words`, or `#12`. */
+const PICK_ISSUES = new RegExp(`^(${NAME})/(${NAME})#(.{0,256})$`);
+
+/** What Add item's text asks the picker for; undefined when it's a draft's title. */
+export type PickAsk =
+  | {
+      readonly kind: "repos";
+      readonly owner: string | null;
+      readonly words: string;
+    }
+  | {
+      readonly kind: "issues";
+      readonly owner: string;
+      readonly repo: string;
+      /** Words a title holds; "" for the most recently updated. */
+      readonly words: string;
+      /** Asked for by number. */
+      readonly number: number | null;
+    };
+
+/** What `text` asks the picker for: `#name`, `#owner/name`, or `owner/repo#words` (or `#12`). */
+export function pickAskOf(text: string): PickAsk | undefined {
+  const r = PICK_REPOS.exec(text);
+  if (r !== null)
+    return { kind: "repos", owner: r[1] ?? null, words: r[2] ?? "" };
+  const i = PICK_ISSUES.exec(text);
+  if (i === null) return undefined;
+  const words = (i[3] ?? "").trim();
+  const n = /^[1-9]\d{0,9}$/.test(words) ? Number(words) : null;
+  return {
+    kind: "issues",
+    owner: i[1] ?? "",
+    repo: i[2] ?? "",
+    words: n === null ? words : "",
+    number: n,
+  };
+}
+
 /** Adding an item: an issue or pull request it names (itemRefOf), else a draft by its title. */
 export interface AddForm {
   readonly op: "add";
