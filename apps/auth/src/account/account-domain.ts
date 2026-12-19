@@ -56,6 +56,7 @@ import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as GoalDomain from "../goal/goal-domain.ts";
+import * as PageDomain from "../page/page-domain.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as MachineDomain from "../machine/machine-domain.ts";
@@ -341,6 +342,8 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
+      case "GET /page":
+        return await PageDomain.getPage(access, url);
       case "GET /tree":
         return await AgentsDomain.getTree(access);
       case "POST /revoke":
@@ -794,10 +797,7 @@ class AccountDomain extends DurableObject<Env> {
    * isSiteAdminReading); the public view to anyone else.
    */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
-    const full =
-      AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdminReading(access));
+    const full = await AccountOps.readsWhole(access);
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(
