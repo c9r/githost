@@ -105,7 +105,7 @@ const rowOf = (b: Blocker): Row =>
     : b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
-      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: pushes ? `Merge ${REF} into it, or rebase it onto ${REF}, then push, so checks run on what will be merged.` : `It needs ${REF}'s latest commits first, so checks run on what will be merged.` }
+      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: pushes ? `Merge ${REF} into it, or rebase it onto ${REF}, then push, so checks run on what will land.` : `It needs ${REF}'s latest commits first, so checks run on what will land.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 // What holds it, named in the headline's line rather than counted ("1 requirement not met" left the
 // reader to find which): a few words per blocker, its row below saying what to do.

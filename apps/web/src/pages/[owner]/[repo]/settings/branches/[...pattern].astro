@@ -155,7 +155,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
         )}
         <div class="set-body rq-foot">
           {rows.length > 0 && <p class="hint rq-help" id="rq-help">“githost runs it”: only githost's own run of the workflow job counts, never a check run or status someone posts with its name. “Anyone with write can report it”: either counts.</p>}
-          <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it merges, so checks run on what will be merged</label>
+          <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it lands, so checks run on what will land</label>
         </div>
         <div class="set-foot">
           <Button type="submit" name="action" value="save">{own ? "Save checks" : "Protect " + pattern}</Button>
