@@ -36,6 +36,7 @@ import {
   changeOf,
   isIdList,
   isReason,
+  netChangeOf,
   parseText,
   reachOf,
   repoRefOf,
@@ -300,9 +301,8 @@ const MAX_ASKS = 20;
  * one of the same owner, known here without asking anyone; anyone else by id, judged at settle
  * (onlyOthers).
  */
-function askOf(context: Ctx.Context, d: Inbox.Delivery): number {
+function askOf(context: Ctx.Context, actor: Inbox.Delivery["actor"]): number {
   const self = context.entity.accountId;
-  const { actor } = d;
   if (!isAgentId(self) || actor === null || actor.accountId === self)
     return OWN;
   const chain = ChainSql.select(context.sql);
@@ -313,6 +313,26 @@ function askOf(context: Ctx.Context, d: Inbox.Delivery): number {
     (isAgentId(id) &&
       (chain.chain.includes(id) || actor.ownerId === chain.owner));
   return own ? OWN : id;
+}
+
+/**
+ * Whether a message from `sender` may wait: it's to an agent, from outside its tree (onlyOthers, for
+ * a line with no repository). Said alike whatever its budget, which is its owner's business, and
+ * before the agent has ever called, when only the directory says whose it is (`home`).
+ */
+function mayWait(
+  context: Ctx.Context,
+  sender: { readonly id: number; readonly owner: number | null },
+  home: number,
+): boolean {
+  const self = context.entity.accountId;
+  return !(
+    !isAgentId(self) ||
+    sender.id === self ||
+    sender.id === home ||
+    sender.owner === home ||
+    ChainSql.select(context.sql)?.chain.includes(sender.id) === true
+  );
 }
 
 /**
@@ -414,7 +434,7 @@ function deliverSlot(
     watch = old === undefined ? d.watch : widen(old, d.watch);
   }
   forgetWords(seen, now);
-  noteAsk(context, key, askOf(context, d), (row?.due ?? null) !== null);
+  noteAsk(context, key, askOf(context, d.actor), (row?.due ?? null) !== null);
   SlotsSql.upsert(sql, {
     key,
     repoId: d.repo?.repoId ?? null,
@@ -474,6 +494,124 @@ function lookSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
   if (open) return;
   AsksSql.forget(sql, key);
   ThreadsSql.readKeys(sql, [key], t);
+}
+
+/**
+ * What was written and already told of was edited or deleted (`rewrite`). The old words go at once,
+ * from wherever this Inbox keeps them: the pending change, a delivery a session holds, the unread line
+ * and the pushes waiting for it. The new ones only go into the pending change, and an unread line
+ * settles again for them: that folds them in without ringing, and it's what asks whether the
+ * principal still reads the repository, so nobody is given words written after they lost it.
+ *
+ * Nobody is told: whoever heard the old words, or never heard of them, hears nothing. An older edit
+ * that arrives late, by way of a retired agent's Inbox, changes nothing newer: new words are taken
+ * only where an older version is held.
+ */
+function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
+  const sql = context.sql;
+  const key = keyOf(d);
+  const row = SlotsSql.select(sql, key);
+  if (row === undefined) return;
+  const st = stateOf(d);
+  const seen = SlotsSql.heldOf(row.seen);
+  const now = SlotsSql.heldOf(row.now);
+  const line = SlotsSql.selectLine(sql, key);
+  const leased =
+    (line?.leased ?? null) === null
+      ? null
+      : SlotsSql.heldOf(line?.leased ?? "{}");
+  const was = stored(line?.change ?? null, netChangeOf);
+  let items = was?.items ?? [];
+  let held = false;
+  let said = false;
+  let renewed = false;
+  for (const [k, value] of Object.entries(st.now)) {
+    const n0 = now[k];
+    if (n0 !== undefined && n0[1] >= st.v) continue;
+    const same = sameText(k, n0);
+    if (items.some(same)) {
+      said = true;
+      items = items.filter((c) => !same(c));
+    }
+    const heard = n0 !== undefined && seen[k]?.[0] === n0[0];
+    for (const at of [now, leased]) {
+      const h = at?.[k];
+      if (at === null || h === undefined) continue;
+      held = true;
+      if (value === "" || heard) delete at[k];
+      else at[k] = [value, st.v, h[2]];
+    }
+    if (now[k] === undefined) delete seen[k];
+    else renewed = true;
+  }
+  if (!held && !said) return;
+  const thread = ThreadsSql.selectByKey(sql, key);
+  const open = thread !== undefined && thread.unread === 1 && thread.done === 0;
+  const again = renewed && open && row.due === null;
+  SlotsSql.rewrite(sql, key, {
+    seen,
+    now,
+    leased,
+    change:
+      was === undefined
+        ? null
+        : JSON.stringify({ by: was.by, items, text: lineOf(items) }),
+    // As it is now: whether the settle asks for access is its visibility's to say.
+    repo: d.repo === null ? row.repo : JSON.stringify(d.repo),
+    due: again ? t : null,
+  });
+  if (again)
+    armMark(
+      sql,
+      SlotsSql.SETTLE_MARK,
+      t,
+      SETTLE_BIT.ask,
+      settleMessage(SETTLE_BIT.ask),
+    );
+  if (!said || !open) return;
+  if (items.length > 0) {
+    pushAsItStands(context, key);
+    return;
+  }
+  PushSql.dropKey(sql, key);
+  // It said nothing else. What's pending still settles, and folds into it.
+  if (renewed || row.due !== null) return;
+  ThreadsSql.withdraw(sql, key);
+  SlotsSql.settleNothing(sql, key, t);
+  AsksSql.forget(sql, key);
+}
+
+/** The pushes waiting for an unread line say what it says now. */
+function pushAsItStands(context: Ctx.Context, key: string): void {
+  const thread = ThreadsSql.getByKey(context.sql, key);
+  if (thread === undefined || thread.change === null) return;
+  PushOps.rewrite(context, {
+    threadId: thread.threadId,
+    key,
+    repo: thread.repo,
+    subject: thread.subject,
+    reason: thread.reason,
+    change: thread.change,
+    actor: thread.actor,
+    at: thread.updatedAt,
+  });
+}
+
+/** Whether a line's item is the one facet `k` made: a written text by its id, else as `held` says it. */
+function sameText(
+  k: string,
+  held: Held[string] | undefined,
+): (c: Inbox.Change) => boolean {
+  if (k.startsWith(WROTE)) {
+    const [, what, id] = k.split(":");
+    return (c) => c.kind === "wrote" && c.what === what && c.id === Number(id);
+  }
+  const made =
+    held === undefined
+      ? undefined
+      : changeOf(changeFor(k, "", held[0], held[2], undefined));
+  const text = made === undefined ? undefined : JSON.stringify(made);
+  return (c) => JSON.stringify(c) === text;
 }
 
 /** A slot that fired with a net change: what the thread, the channel and every push say. */
@@ -644,6 +782,7 @@ function fireSlot(
   if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     ThreadsSql.fold(sql, write);
     SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));
+    pushAsItStands(context, key);
     PushSql.count(sql, "fold", 1, t);
     return undefined;
   }
@@ -654,7 +793,13 @@ function fireSlot(
       { repoId: repo.repoId, watchId: match.watchId },
       row.at,
     );
-  SlotsSql.settleRing(sql, key, t, tokenOf(now), JSON.stringify(settled));
+  SlotsSql.settleRing(
+    sql,
+    key,
+    t,
+    hashOf(tokenOf(now)),
+    JSON.stringify(settled),
+  );
   return {
     threadId,
     key,
@@ -1220,6 +1365,12 @@ function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
       )
       .toSorted(),
   );
+  return hashOf(text);
+}
+
+/** 64-bit FNV-1a, in hex. A ring's token is one too: it's only compared, and the words it's of are
+ * somebody's, who may take them back. */
+function hashOf(text: string): string {
   let h = FNV_OFFSET;
   for (const byte of new TextEncoder().encode(text))
     h = BigInt.asUintN(64, (h ^ BigInt(byte)) * FNV_PRIME);
@@ -1610,10 +1761,12 @@ export {
   deliverSlot as deliver,
   differing,
   lookSlot as look,
+  mayWait,
   messageState,
   offer,
   pending,
   readSubjects,
+  rewriteSlot as rewrite,
   settle,
   settlePolicy,
   socketScope,

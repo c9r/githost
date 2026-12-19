@@ -377,6 +377,12 @@ const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind ===
 // agent with nowhere to open an issue for it, and one retired or revoked, has no box.
 // Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
 const mayWrite = a !== null && !revoked && retired === null && !isSelf;
+// Someone else's agent: not the viewer's, nor one they're above, nor (an agent viewing) its owner's other.
+const viewerName = me.name.toLowerCase();
+const outside = a !== null && !a.chain.some((l) => l.toLowerCase() === viewerName) && viewerName.split("/")[0] !== login.split("/")[0]?.toLowerCase();
+// Someone else's agent may not read it right away, said alike whatever its budget (githost#200):
+// where nothing above explains a wait, the box says that much before sending.
+const waitsSaid = waits ?? (outside ? "It may not read this right away." : null);
 const writeTo = !mayWrite || a.writeTo === null || (a.writeTo.kind === "open" && a.writeTo.repos.length === 0) ? null : a.writeTo;
 // Words another page wrote for them to send (the codespace page's "Tell it…"): filled in, never sent.
 const writeDraft = (Astro.url.searchParams.get("draft") ?? "").slice(0, 16384);
@@ -486,13 +492,13 @@ const haltRunner = live === undefined ? null : (() => {
       {on !== null && (
         <OnCard status={on.latest} links={a.links} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} comments={a.saidTo ?? []} before={on.before} live={live}>
           {a.saidTo === null && <CouldntRead what={`what you said to ${short} in comments`} />}
-          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waits} inCard />}
+          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waitsSaid} inCard />}
         </OnCard>
       )}
       {/* Its stream is shown whole to the people it answers to, who read its sessions too: refused to
           them, it's a read that failed, never an agent with nothing to say. */}
       {on === null && sess !== null && <CouldntRead what={`what ${short} is on`} />}
-      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waits} />}
+      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waitsSaid} />}
       {asks.length > 0 && (
         <section aria-labelledby="asks-h" class="pf-sec">
           <div class="pf-head"><h2 id="asks-h">Said to you</h2><span class="pf-sub">in comments, newest first</span></div>
