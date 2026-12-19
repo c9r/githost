@@ -622,7 +622,12 @@ type WakeMessage =
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number };
+  | {
+      /** It listens again after a wake or a gone; or nothing has listened for a while. */
+      readonly kind: "took" | "gone";
+      readonly agentId: number;
+      readonly at: number;
+    };
 
 /** What a client needs to call an Inbox (backend-client): the namespace, and the caller's seal for this call. */
 interface InboxDomainAccess {

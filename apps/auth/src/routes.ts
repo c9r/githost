@@ -1003,7 +1003,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session/heard",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
-    summary: "The agent took its inbox (a took message).",
+    summary:
+      "The agent took its inbox (a took message), or nothing has listened for it for a while (a gone one): its session on a person's own machine wakes or sleeps by it.",
   },
   {
     aspect: "session",

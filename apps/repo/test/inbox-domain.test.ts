@@ -463,6 +463,10 @@ async function runQueue(name: string): Promise<void> {
   }
 }
 
+/** The wakes said, without the word that nothing listens any more (its own test has that). */
+const said = (): Inbox.WakeMessage[] =>
+  fake.wakes.filter((m) => m.kind !== "gone");
+
 /** Move the clock past every settle window, then run the queue. */
 async function settle(name: string, ms = 10 * 60_000): Promise<void> {
   fake.skew += ms;
@@ -2807,7 +2811,7 @@ describe("the agents' channel and the wake", () => {
     // Never listened: nothing to wake.
     await deliver(name, delivery(1, { event: "n1" }));
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     const first = await openChannel(name);
     await until(() => first.frames.length >= 2);
     first.ws.close(1000, "bye");
@@ -2822,16 +2826,16 @@ describe("the agents' channel and the wake", () => {
     // The wake queue refusing: nothing is marked said, and the successor sends it.
     fake.wakeThrows = true;
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     fake.wakeThrows = false;
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
-    expect(fake.wakes[0]).toMatchObject({
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toMatchObject({
       kind: "wake",
       agentId: A.agent,
       reasons: ["mention"],
     });
-    const w = fake.wakes[0];
+    const w = said()[0];
     expect(
       w?.kind === "wake" ? [...w.authors].toSorted((a, b) => a - b) : [],
     ).toEqual([A.stranger, A.member].toSorted((a, b) => a - b));
@@ -2852,19 +2856,19 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(2, { event: "m2" }));
     await settle(name);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // Nothing listened (its runner refused, say): said again after its backoff, then later each time.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(said()).toHaveLength(2);
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(said()).toHaveLength(2);
     // The same person, the same reason, a new message: woken a minute after the last, not at the backoff.
     await deliver(name, delivery(3, { event: "m3" }));
     await settle(name, 35_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(said()).toHaveLength(3);
     // And nothing new since: the backoff again.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(said()).toHaveLength(3);
   });
 
   it("offers again what a session that went asleep held, and closes its channels", async () => {
@@ -2883,6 +2887,29 @@ describe("the agents' channel and the wake", () => {
     expect(next.frames[0]).toEqual({ kind: "hello", pending: 1 });
     expect(next.frames[1]?.kind).toBe("ready");
     next.ws.close(1000, "bye");
+  });
+
+  it("says once that nothing listens any more, with nothing waiting, and that it's back when it listens again", async () => {
+    const name = await fresh("agent");
+    const { ws } = await openChannel(name);
+    ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    // The queue refusing: it isn't marked told, and goes a minute later.
+    fake.wakeThrows = true;
+    await settle(name, 6 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    fake.wakeThrows = false;
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([{ kind: "gone", agentId: A.agent }]);
+    await settle(name, 60 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    const back = await openChannel(name);
+    await runQueue(name);
+    expect(fake.wakes.at(-1)).toMatchObject({ kind: "took", agentId: A.agent });
+    expect(fake.wakes).toHaveLength(2);
+    back.ws.close(1000, "bye");
   });
 
   it("wakes an agent for what comes just after it went asleep, with its channel still open", async () => {
@@ -3417,10 +3444,10 @@ describe("what a credential's permissions show", () => {
     await ok(name, "POST", "/deliveries/take", as("agent"));
     await deliver(name, delivery(1, { event: "w1", repo: closed }));
     await settle(name, 5 * 60_000);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     await deliver(name, delivery(2, { event: "w2" }));
     await settle(name, 5 * 60_000);
-    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
+    expect(said()).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 });
 
@@ -3991,7 +4018,7 @@ describe("who's asking", () => {
       delivery(2, { event: "b1", actor: null, reason: "budget" }),
     );
     await settle(name);
-    expect(fake.wakes).toMatchObject([
+    expect(said()).toMatchObject([
       { kind: "wake", authors: [], reasons: ["budget"] },
     ]);
   });

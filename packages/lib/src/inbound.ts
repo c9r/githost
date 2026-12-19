@@ -53,7 +53,7 @@ interface InboundWakeMessage {
   readonly at: number;
 }
 
-/** Something takes the agent's deliveries again, after a wake was asked for. */
+/** Something takes the agent's deliveries again, after a wake was asked for or it was said gone. */
 interface InboundTookMessage {
   readonly kind: "took";
   readonly agentId: number;
@@ -61,7 +61,18 @@ interface InboundTookMessage {
   readonly at: number;
 }
 
-type InboundWakeQueueMessage = InboundWakeMessage | InboundTookMessage;
+/** Nothing has listened for the agent's deliveries for a while (the Inbox's GONE_AFTER_MS). */
+interface InboundGoneMessage {
+  readonly kind: "gone";
+  readonly agentId: number;
+  /** The Inbox's clock when it found so. A take after it wins, whichever arrives first. */
+  readonly at: number;
+}
+
+type InboundWakeQueueMessage =
+  | InboundWakeMessage
+  | InboundTookMessage
+  | InboundGoneMessage;
 
 /** A session's states, as the runner reports them. */
 const SESSION_STATES = [
@@ -253,7 +264,7 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
 /** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
-  if (v["kind"] === "took") return true;
+  if (v["kind"] === "took" || v["kind"] === "gone") return true;
   return (
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
@@ -470,6 +481,7 @@ function isCredentialLeakedMessage(
 export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeMessage as WakeMessage,
+  InboundGoneMessage as GoneMessage,
   InboundTookMessage as TookMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,

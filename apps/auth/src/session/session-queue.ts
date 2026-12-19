@@ -2,9 +2,10 @@
 // (lib's Inbound; repo never calls auth). Ported from the gateway's src/runners/wake-consumer.ts.
 //
 // githost-wake: the agent's Inbox has a delivery waiting and nothing takes it (`wake`), or something
-// took again after one (`took`). Per wake: the agent's Account says whether its session wakes
-// (POST /session/wake-check), whoever caused it; then the runner's RunnerQueue gets the wake. ≤ 2
-// calls a message; a took is 1 (POST /session/heard).
+// took again after one (`took`), or nothing has listened for a while (`gone`). Per wake: the agent's
+// Account says whether its session wakes (POST /session/wake-check), whoever caused it; then the
+// runner's RunnerQueue gets the wake. ≤ 2 calls a message; a took or a gone is 1 (POST
+// /session/heard).
 //
 // githost-session-moved: a runner moved a session; the agent's Account applies it if its seq is
 // newer (POST /session/moved, which tells the agent's Inbox of a move to asleep). 1 call a message.
@@ -66,8 +67,11 @@ async function wakeOne(
     AccountDomain: env.AccountDomain,
     token: await sealFor(env, "inbox/wake", "auth", message.agentId),
   };
-  if (message.kind === "took") {
-    await SessionClient.sessionHeard(access, ref, { at: message.at });
+  if (message.kind !== "wake") {
+    await SessionClient.sessionHeard(access, ref, {
+      at: message.at,
+      ...(message.kind === "gone" ? { gone: true } : {}),
+    });
     return { heard: true };
   }
   const check = await SessionClient.wakeCheck(access, ref, {
