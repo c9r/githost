@@ -4,6 +4,7 @@ import { pathSegment as seg, queryString as query } from "../client-url.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Status from "../tenant/status/status.ts";
+import type * as SaidAbout from "./said-about.ts";
 import type * as Said from "./said.ts";
 
 /** `POST /statuses` (the agent acting): who can read it now. 403 when it stays with its home. */
@@ -17,18 +18,73 @@ async function keepSaid(
   ).json<Said.Readers>();
 }
 
+/** How one repository took its copy: who can read it there, or the refusal, or no answer. */
+type Taken =
+  | { readonly kind: "kept"; readonly readers: Said.Readers }
+  | { readonly kind: "refused"; readonly type: string }
+  | { readonly kind: "unknown" };
+
+async function give(
+  access: CollabAccess,
+  repoId: number,
+  def: Said.Def,
+): Promise<Taken> {
+  try {
+    return { kind: "kept", readers: await keepSaid(access, repoId, def) };
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500)
+      return { kind: "refused", type: error.type ?? "" };
+    console.error("said: r" + String(repoId), error);
+    return { kind: "unknown" };
+  }
+}
+
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+const either = new Intl.ListFormat("en", { type: "disjunction" });
+
+/** Who reads a status in the other repositories it names, beside what's said of its issue's: "" for nobody. */
+function othersSay(
+  others: readonly { readonly repo: string; readonly taken: Taken }[],
+): string {
+  const where = (test: (t: Taken) => boolean): string[] =>
+    others.filter((o) => test(o.taken)).map((o) => o.repo);
+  const open = where((t) => t.kind === "kept" && t.readers.open);
+  const roles = where(
+    (t) => t.kind === "kept" && t.readers.shown && !t.readers.open,
+  );
+  const unknown = where((t) => t.kind === "unknown");
+  return [
+    open.length === 0
+      ? ""
+      : " It's shown to everyone who can read " + list.format(open) + " too.",
+    roles.length === 0
+      ? ""
+      : " People with access to " + either.format(roles) + " can read it too.",
+    unknown.length === 0
+      ? ""
+      : " " +
+        list.format(unknown) +
+        " didn't answer, so take it that whoever can read " +
+        (unknown.length === 1 ? "it" : "them") +
+        " can read this.",
+  ].join("");
+}
+
 /**
- * Give what an agent just said at `homeId` to the repository it named (1 call), and say who can read
- * it, in a sentence for the agent. One that names nothing, or that the repository refuses, stays with
- * those the agent answers to and those around it (tenant/status/status-around-ops.ts), who see one
- * about a repository only when they read it. Agents a person made directly (`maker`) don't see each
- * other's that name nothing. A failure that isn't a refusal may have kept it: the agent is told to
- * take it as read, never that it's private.
+ * Give what an agent just said at `homeId` to the repository of the issue it named and to the others its
+ * words name (`copies`): a call each, 1 + Status.MAX_COPIES at most. Answers who can read it, in a
+ * sentence for the agent. Another repository that refuses it isn't spoken of: it was only named.
+ *
+ * One that names no issue, or that its repository refuses, stays with those the agent answers to and
+ * those around it (tenant/status/status-around-ops.ts), who see one about a repository only when they
+ * read it. Agents a person made directly (`maker`) don't see each other's that name nothing. A failure
+ * that isn't a refusal may have kept it: the agent is told to take it as read, never that it's private.
  */
 async function shareSaid(
   access: CollabAccess,
   homeId: number,
   said: Status.Val,
+  copies: readonly SaidAbout.Copy[],
   maker: "person" | "agent",
 ): Promise<string> {
   const { issue } = said;
@@ -36,57 +92,71 @@ async function shareSaid(
     return maker === "agent"
       ? "Those you answer to can read it, and so can the agents beside you and the ones you made."
       : "Those you answer to can read it, and so can the agents you made. Name the issue, and whoever can read its repository sees this too.";
-  const narrow =
-    "Those you answer to can read it, and so can the agents beside you and the ones you made that can read " +
-    issue.repo;
-  try {
-    const { visibility, open, shown } = await keepSaid(access, issue.repoId, {
-      homeId,
-      statusId: said.id,
-      at: said.at,
-      text: said.text,
+  const def = { homeId, statusId: said.id, at: said.at, text: said.text };
+  const [taken, ...others] = await Promise.all([
+    give(access, issue.repoId, {
+      ...def,
       issue:
         "number" in issue ? { number: issue.number } : { path: issue.path },
-    });
-    // Said alike for a repository that's private and for one that isn't there: this mustn't tell them apart.
-    if (!shown)
-      return (
-        narrow +
-        ". It isn't on the issue: it names a repository that not everyone can read, or that isn't here."
-      );
-    if (!open)
-      return (
-        "People with access to " +
-        issue.repo +
-        " can read this." +
-        // A private one's statuses stay with them, whatever it becomes.
-        (visibility === "private"
-          ? ""
-          : " If it's opened to everyone later, they can read it too.")
-      );
+      first: null,
+    }),
+    ...copies.map((copy) =>
+      give(access, copy.repoId, { ...def, issue: copy.issue, first: issue }),
+    ),
+  ]);
+  return (
+    issueSays(issue.repo, taken) +
+    othersSay(
+      copies.flatMap(({ repo }, n) => {
+        const t = others[n];
+        return t === undefined ? [] : [{ repo, taken: t }];
+      }),
+    )
+  );
+}
+
+/** Who reads a status in the repository of the issue it named. */
+function issueSays(repo: string, taken: Taken): string {
+  const narrow =
+    "Those you answer to can read it, and so can the agents beside you and the ones you made that can read " +
+    repo;
+  if (taken.kind === "unknown")
     return (
-      (visibility === "public" ? "Anyone" : "Anyone signed in") +
-      " can read this. Start with a sentence anybody could follow: what you're doing, and what it will do for people. Details for colleagues come after it."
+      repo +
+      " didn't answer, so take it that whoever can read " +
+      repo +
+      " can read this."
     );
-  } catch (error) {
-    if (!(error instanceof HttpError) || error.status >= 500) {
-      console.error("said: r" + String(issue.repoId), error);
-      return (
-        issue.repo +
-        " didn't answer, so take it that whoever can read " +
-        issue.repo +
-        " can read this."
-      );
-    }
+  if (taken.kind === "refused")
     return (
       narrow +
       ". It isn't on the issue: " +
-      (error.type === "no-role"
-        ? "you have no role in " + issue.repo
-        : "you can't comment in " + issue.repo) +
+      (taken.type === "no-role"
+        ? "you have no role in " + repo
+        : "you can't comment in " + repo) +
       "."
     );
-  }
+  const { visibility, open, shown } = taken.readers;
+  // Said alike for a repository that's private and for one that isn't there: this mustn't tell them apart.
+  if (!shown)
+    return (
+      narrow +
+      ". It isn't on the issue: it names a repository that not everyone can read, or that isn't here."
+    );
+  if (!open)
+    return (
+      "People with access to " +
+      repo +
+      " can read this." +
+      // A private one's statuses stay with them, whatever it becomes.
+      (visibility === "private"
+        ? ""
+        : " If it's opened to everyone later, they can read it too.")
+    );
+  return (
+    (visibility === "public" ? "Anyone" : "Anyone signed in") +
+    " can read this. Start with a sentence anybody could follow: what you're doing, and what it will do for people. Details for colleagues come after it."
+  );
 }
 
 /** `GET /statuses`: newest first. */
