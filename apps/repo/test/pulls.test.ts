@@ -1,6 +1,7 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import * as ActsSql from "../src/acts/acts-sql.ts";
+import { actOf } from "./fixtures/acts.ts";
 import type {
   CodeAction,
   CodeActions,
@@ -298,17 +299,19 @@ describe("pulls: reviews", () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
       const n = open(access).number;
-      // MAX_VERDICTS others' approvals, as rows: the gate weighs them all and no more.
+      // MAX_VERDICTS others' approvals, as rows, each a writer's: the gate weighs them all and no more.
+      const act = ActsSql.put(sql, actOf(OTHER));
       for (let i = 0; i < PullsSql.MAX_VERDICTS; i++)
         sql.exec(
           "INSERT INTO reviews (review_id, number, author_id, author_relation, state, revision, commit_oid, submitted_at, updated_at, act) " +
-            "VALUES (?, ?, ?, 'collaborator', 'APPROVED', 1, ?, ?, ?, 0)",
+            "VALUES (?, ?, ?, 'collaborator', 'APPROVED', 1, ?, ?, ?, ?)",
           500_000 + i,
           n,
           900_000 + i,
           B,
           T0,
           T0,
+          act,
         );
       const approve = () =>
         PullsOps.submitReview(access, owner, n, { event: "APPROVE" }, T0 + 1);

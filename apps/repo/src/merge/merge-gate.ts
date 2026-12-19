@@ -13,7 +13,7 @@ import { isAgentId } from "@githost/directory/read";
 import * as Reach from "../tenant/reach/reach.ts";
 import type * as Merge from "./merge.ts";
 
-/** A reviewer's latest verdict, as PullsSql.selectVerdicts reads it. */
+/** A reviewer's latest verdict, as PullsSql.selectVerdicts reads it: only one given with write access. */
 interface Verdict {
   readonly authorId: Repo.AccountId;
   readonly authorOwnerId: Repo.AccountId | null;
@@ -232,7 +232,8 @@ function evaluate(input: GateInput): Merge.Gate {
       scope: "pull",
     });
 
-  // Approvals that count: each reviewer's latest verdict, an approval not dismissed; at the current
+  // Approvals that count: each reviewer's latest verdict, given with write access (selectVerdicts
+  // leaves out the rest, change requests too), an approval not dismissed; at the current
   // revision when stale approvals are dismissed; never the author's, nor an agent the author owns or
   // whose chain holds the author (however the review was delegated to it); never the last pusher's
   // when the rule asks for an approval of the last push. An agent an agent made that nobody gave a
