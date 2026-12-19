@@ -217,6 +217,11 @@ export default async function walk({
   shot,
   check,
 }: Walk): Promise<void> {
+  execFileSync(
+    "cargo",
+    ["build", "-q", "-p", "githostd", "--example", "door", "--locked"],
+    { cwd: ROOT, stdio: "inherit" },
+  );
   const at = folder();
   const server = host(at);
   const log = setInterval(() => {
