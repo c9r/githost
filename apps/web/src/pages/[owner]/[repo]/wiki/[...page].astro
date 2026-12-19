@@ -43,7 +43,8 @@ if (route === null || (route.view !== "read" && route.view !== "edit" && route.v
 // A page linked by its file's path (a relative link in a page) reads at its own address.
 if (route.moved === true) return Astro.redirect(wikiPath(name, route.name), 301);
 const found = await repoPage(Astro, name);
-if (found instanceof Response) return found;
+// Renamed while someone was writing: 307 keeps their form, where 301 would open the page without it.
+if (found instanceof Response) return found.status === 301 && Astro.request.method === "POST" ? Astro.redirect(found.headers.get("location") ?? "", 307) : found;
 const repo = found.detail;
 const s = Astro.locals.services;
 const canWrite = viewerCan(repo, "contents:write");
@@ -57,16 +58,25 @@ if (writing && !canWrite && !posted) return Astro.redirect(wikiPath(name, route.
 const KEEP = "Your text is still below: copy it to keep it.";
 const refused = repo.has_wiki === false ? `This repository's wiki was turned off. ${KEEP}` : repo.archived ? `This repository was archived, so it's read-only. ${KEEP}` : !canWrite ? `You can't write this wiki now. ${KEEP}` : undefined;
 
+const UNSAVED = "githost couldn't save this just now. Your text is still below: save again in a moment.";
+// The wiki couldn't be read just now: an error page, but for a form someone posted, whose text is kept.
+let unread = false;
+const failed = (e: unknown): undefined => {
+  if (!posted) throw e;
+  console.error("wiki unread for a posted form", e);
+  unread = true;
+};
+
 const notFound = (e: unknown) => (e instanceof ApiError || e instanceof HttpError) && e.status === 404;
 const wiki = wikiRepo(name);
 // No wiki repository yet, or one with nothing in it (nobody has written a page): the empty wiki.
 const wikiRead = await readRepo(s, wiki).then((r) => (r.moved ? undefined : r), (e: unknown) => {
   if (notFound(e)) return undefined;
-  throw e;
+  return failed(e);
 });
 const made = wikiRead !== undefined && wikiRead.detail.defaultBranch !== null;
 const code = await s.code();
-const tree = made ? await code.tree(wiki, { recursive: true }) : undefined;
+const tree = made ? await code.tree(wiki, { recursive: true }).catch(failed) : undefined;
 const index = new WikiIndex((tree?.entries ?? []).filter((e) => e.type === "blob").map((e) => e.path));
 
 // ---- Writing (w7, w8): the editor, its preview, and the save.
@@ -91,7 +101,7 @@ if (writing) {
     const form = readWikiForm(await Astro.request.formData(), isNew ? "" : route.name);
     const pageName = isNew ? nameOfTitle(form.name) : route.name;
     const taken = isNew ? index.find(pageName) : undefined;
-    const problem = refused ?? (isNew ? (nameProblem(form.name) ?? (taken !== undefined ? `There's already a page called ${titleOf(taken)}.` : undefined)) : undefined);
+    const problem = refused ?? (unread ? UNSAVED : isNew ? (nameProblem(form.name) ?? (taken !== undefined ? `There's already a page called ${titleOf(taken)}.` : undefined)) : undefined);
     const message = form.message !== "" ? form.message : defaultMessage(pageName, isNew);
     write = { isNew, name: isNew ? form.name : pageName, content: form.content, base: form.base, message, problem };
     if (form.action === "preview" || form.action === "write") {
@@ -100,6 +110,8 @@ if (writing) {
         write.preview = wikiLinks(html, { repo: name, index, canWrite });
       }
       write.problem = undefined;
+    } else if (unread && refused === undefined) {
+      Astro.response.status = 503;
     } else if (problem === undefined) {
       try {
         const saved = await savePage(s, {
@@ -123,7 +135,7 @@ if (writing) {
         write.problem =
           status === 422 ? (e as Error).message
           : status === 403 ? `You can't write this wiki now. ${KEEP}`
-          : "githost couldn't save this just now. Your text is still below: save again in a moment.";
+          : UNSAVED;
         if (status !== 422 && status !== 403) {
           console.error("wiki save failed", e);
           Astro.response.status = status >= 500 ? status : 500;
