@@ -22,7 +22,7 @@ import type * as Agents from "@githost/auth/agents";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { Services } from "../services/request";
-import { onTenant } from "../standing/agents";
+import { onTenant } from "./on-tenant";
 import { threads, THREADS_LISTED, type Thread } from "../inbox/read";
 import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
@@ -50,7 +50,7 @@ export interface Said {
 }
 
 /** How an agent stands, in one word, and whether that's something to look at. */
-export interface Standing {
+export interface Condition {
   /** The session state StateLabel shows, or "stopped" for an agent that can't act. */
   readonly state: ShownCompact["state"] | "stopped";
   /** The word, where it isn't StateLabel's own. */
@@ -68,7 +68,7 @@ export interface TeamAgent {
   readonly depth: number;
   /** How many agents it started. */
   readonly started: number;
-  readonly standing: Standing;
+  readonly condition: Condition;
   readonly said: Said | null;
   /** Notional dollars spent, all told; null before it has a budget or spends. */
   readonly spent: number | null;
@@ -205,7 +205,7 @@ export type Tally =
   | "stopped"
   | "idle";
 export function tallyOf(a: TeamAgent): Tally {
-  const s = a.standing;
+  const s = a.condition;
   if (s.state === "running" || s.state === "starting") return "working";
   if (s.state === "asleep") return "asleep";
   if (s.state === "unheard") return "unheard";
@@ -214,7 +214,7 @@ export function tallyOf(a: TeamAgent): Tally {
   return "idle";
 }
 
-export function standingOf(a: Agents.Listed): Standing {
+export function conditionOf(a: Agents.Listed): Condition {
   const c = compactOf(a);
   const session = a.session.session;
   if (a.creatorLeft)
@@ -392,9 +392,9 @@ export async function readMembers(
     .filter((a) => !a.key.revoked)
     .map((a): TeamAgent => {
       const st = words.get(a.key.accountId)?.status ?? null;
-      const standing = standingOf(a);
+      const condition = conditionOf(a);
       const m =
-        standing.why === null && standing.state === "none"
+        condition.why === null && condition.state === "none"
           ? momentWrong(st?.agentNow ?? null)
           : null;
       return {
@@ -402,8 +402,8 @@ export async function readMembers(
         login: a.key.login,
         depth: a.depth,
         started: a.children,
-        standing:
-          m === null ? standing : { ...standing, why: m.text, since: m.at },
+        condition:
+          m === null ? condition : { ...condition, why: m.text, since: m.at },
         said:
           st === null || st.removed !== null || st.text === ""
             ? null
@@ -612,7 +612,7 @@ export async function readTeam(
       viewer === null
     )
       continue;
-    // Ready for the viewer (Standing's rule, isReady): they may write there, it isn't a draft, it
+    // Ready for the viewer (at-work.ts's rule, isReady): they may write there, it isn't a draft, it
     // merges cleanly with its required checks passing, its author isn't the one to move, and they
     // haven't given a verdict on what it is now.
     const p = e.pull;
@@ -662,19 +662,19 @@ export async function readTeam(
   // 2. Going wrong: the agent itself first, then its pull requests.
   const wrong: Wrong[] = [];
   for (const a of agents) {
-    if (a.standing.why !== null) {
+    if (a.condition.why !== null) {
       wrong.push({
         kind:
-          a.standing.state === "exhausted"
+          a.condition.state === "exhausted"
             ? "budget"
-            : a.standing.state === "unheard"
+            : a.condition.state === "unheard"
               ? "unheard"
               : "stopped",
         agent: a,
-        text: a.standing.why,
+        text: a.condition.why,
         item: null,
         checks: [],
-        since: a.standing.since,
+        since: a.condition.since,
       });
     }
   }

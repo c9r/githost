@@ -13,6 +13,7 @@ import {
   markOf,
   place,
   placeAt,
+  putFirst,
   rankBetween,
   reassigned,
   slot,
@@ -513,4 +514,46 @@ void test("reassigning from a lane takes the account as the file wrote it, and k
     reassigned(["ines/builder-7"], null, "builder-7", names),
     undefined,
   );
+});
+
+void test("one order across the columns: by number, then path; a card without a number isn't in it", () => {
+  const p = (path: string, rank: string | null) => ({
+    path,
+    project: "",
+    rank,
+  });
+  const cards = [
+    p("c", "10"),
+    p("loose", null),
+    p("b", "2"),
+    p("a", "2"),
+    p("top", "-1"),
+  ];
+  assert.deepEqual(
+    inRankOrder(cards).map((c) => c.path),
+    ["top", "a", "b", "c"],
+  );
+});
+
+void test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
+  const by = (
+    accountId: number,
+    when: number,
+    rank?: string,
+    created = false,
+  ) => ({
+    at: when,
+    author: { accountId },
+    changed: rank === undefined ? {} : { rank: { new: rank } },
+    created,
+  });
+  const filed = by(1, 10, undefined, true);
+  assert.deepEqual(putFirst("1", [by(3, 30), by(2, 20, "1"), filed]), {
+    at: 20,
+    accountId: 2,
+  });
+  assert.deepEqual(putFirst("1", [by(3, 30), filed]), { at: 10, accountId: 1 });
+  // Older changes fell past what's kept, or the history hasn't caught up with the board.
+  assert.equal(putFirst("1", [by(3, 30)]), null);
+  assert.equal(putFirst("1", [by(2, 20, "4"), filed]), null);
 });

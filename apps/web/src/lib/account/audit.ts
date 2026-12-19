@@ -2,14 +2,16 @@
 // on the viewer's seal, newest first, each entry put in words. The Tenant refuses anyone but an
 // owner, so a page never shows it to a member.
 //
-// Bounds, in subrequests: auditOf 1 (the Tenant), +1 when the Tenant has no name for some of the
-// page's accounts (an agent it never held a row for): the directory names them all in one batch.
+// The Tenant names everyone and every team an entry names: as they were called then, or as now where
+// the log kept no name. Where neither is there (a team since deleted, a directory that didn't answer),
+// the sentence says the number.
+//
+// Bounds, in subrequests: auditOf 1 (the Tenant).
 
 import type * as Audit from "@githost/lib/audit";
 import * as Tenant from "@githost/repo/tenant";
-import { longDate } from "../format";
-import { people } from "../repo/collab";
-import { branch, ruleWords } from "./rule-words";
+import { moment } from "../format.ts";
+import { branch, ruleWords } from "./rule-words.ts";
 import type { Services } from "../services/request";
 
 /** Entries a page lists. */
@@ -119,6 +121,11 @@ const FIELD: Readonly<Record<string, string>> = {
   repositories: "Repositories",
   full: "Full access",
   allotted: "Budget",
+  shutOut: "Shut out",
+  givenBy: "Given by",
+  givenAt: "Given",
+  savedBy: "Saved by",
+  savedAt: "Saved",
 };
 const fieldName = (k: string): string => {
   const known = FIELD[k];
@@ -128,7 +135,11 @@ const fieldName = (k: string): string => {
 };
 
 /** A field's value in words: dates as dates, money as dollars, "all" for a limit that isn't one. */
-function valueWords(k: string, v: unknown): string {
+function valueWords(
+  k: string,
+  v: unknown,
+  named: (id: number) => string,
+): string {
   if (v === undefined) return "—";
   if (k === "rule") return ruleWords(v);
   if ((k === "pattern" || k === "refs") && typeof v === "string")
@@ -137,7 +148,11 @@ function valueWords(k: string, v: unknown): string {
     return v.length === 0 ? "none" : v.map(branch).join(", ");
   if (v === null) return k === "refs" || k === "paths" ? "all" : "none";
   if (typeof v === "boolean") return v ? "yes" : "no";
-  if (typeof v === "number" && k.endsWith("At")) return longDate(v);
+  // In the reader's zone.
+  if (typeof v === "number" && (k.endsWith("At") || k === "until"))
+    return moment(v);
+  // Who gave or saved what stood (a key's `givenBy`): an account.
+  if (typeof v === "number" && k.endsWith("By")) return named(v);
   if (typeof v === "number" && k === "allotted")
     return `$${(v / 1e6).toFixed(2)}`;
   if (typeof v === "string")
@@ -170,6 +185,7 @@ function changesOf(
   what: string,
   before: Audit.State | null,
   after: Audit.State | null,
+  named: (id: number) => string,
 ): AuditChange[] {
   // Taken away whole, or a repository made (its sentence says it and how visible): nothing below.
   if (after === null || (what === "repository" && before === null)) return [];
@@ -189,8 +205,8 @@ function changesOf(
       .filter((k) => what !== "rule" || (k !== "pattern" && k !== "refs"))
       .map((k) => ({
         name: fieldName(k),
-        before: before === null ? "—" : valueWords(k, before[k]),
-        after: valueWords(k, after[k]),
+        before: before === null ? "—" : valueWords(k, before[k], named),
+        after: valueWords(k, after[k], named),
       }))
       .filter((c) => !whole || !NO_LIMIT.has(c.after))
   );
@@ -205,6 +221,7 @@ function sentenceOf(
   r: Omit<AuditRow, "sentence" | "changes">,
   before: Audit.State | null,
   after: Audit.State | null,
+  accepted: boolean,
 ): string {
   const by = r.by ?? "githost";
   const who = r.who ?? r.on;
@@ -216,10 +233,10 @@ function sentenceOf(
   const gone = after === null;
   switch (r.what) {
     case "role":
-      // Someone giving themselves a role is an invitation taken up: the Tenant records the
-      // acceptance as the invitee's own act.
+      if (made && accepted)
+        return `${who} got ${role(after) ?? "a role"} on ${r.on} by accepting an invitation`;
       if (made && r.by !== null && r.by === r.who)
-        return `${who} accepted an invitation to ${r.on}: ${role(after) ?? "a role"}`;
+        return `${by} gave themselves ${role(after) ?? "a role"} on ${r.on}`;
       if (made)
         return `${by} gave ${who} ${role(after) ?? "a role"} on ${r.on}`;
       if (gone)
@@ -228,6 +245,8 @@ function sentenceOf(
         ? `${by} changed ${who}’s role on ${r.on} from ${role(before) ?? "none"} to ${role(after) ?? "none"}`
         : `${by} changed what ${who}’s ${role(after) ?? "role"} on ${r.on} reaches`;
     case "member":
+      if (made && accepted)
+        return `${who} joined ${r.on} as ${lower(after, "member")} by accepting an invitation`;
       if (made)
         return `${by} added ${who} to ${r.on} as ${lower(after, "member")}`;
       if (gone) return `${by} removed ${who} from ${r.on}`;
@@ -235,6 +254,7 @@ function sentenceOf(
     case "invitation":
       if (made)
         return `${by} invited ${who} to ${r.on} as ${lower(after, "member")}`;
+      if (gone && accepted) return `${who} accepted an invitation to ${r.on}`;
       if (gone) return `${who}’s invitation to ${r.on} ended`;
       return `${by} changed ${who}’s invitation to ${r.on}`;
     case "base-role":
@@ -285,26 +305,20 @@ function sentenceOf(
   }
 }
 
-/** The accounts an entry names: who did it, and whose access or which account it was on. */
-function idsOf(e: Audit.Listed["entry"]): number[] {
-  const ids: number[] = [];
-  if (e.by !== null) ids.push(Number(e.by.id));
-  if (e.on.kind === "account" || e.on.kind === "agent")
-    ids.push(Number(e.on.id));
-  if (e.who !== null && e.who.kind === "account") ids.push(Number(e.who.id));
-  return ids;
-}
-
-function rowOf(
+/**
+ * One entry in words. `accepted`: its act is someone taking up an invitation, which ends the
+ * invitation and gives the role or the membership at once (acceptedActs).
+ */
+export function rowOf(
   org: string,
   l: Audit.Listed,
-  more: ReadonlyMap<number, string>,
+  accepted = false,
 ): AuditRow {
   const { entry: e } = l;
   const named = (id: number | string): string =>
-    l.names.find((n) => n.id === Number(id))?.name ??
-    more.get(Number(id)) ??
-    `account ${String(id)}`;
+    l.names.find((n) => n.id === Number(id))?.name ?? `account ${String(id)}`;
+  const team = (id: number | string): string =>
+    `team ${l.teams.find((n) => n.id === Number(id))?.name ?? String(id)}`;
   const why = e.from?.why ?? null;
   const row = {
     seq: l.seq,
@@ -324,21 +338,56 @@ function rowOf(
           ? org
           : e.on.kind === "account" || e.on.kind === "agent"
             ? named(e.on.id)
-            : `${e.on.kind} ${String(e.on.id)}`,
+            : e.on.kind === "team"
+              ? team(e.on.id)
+              : `${e.on.kind} ${String(e.on.id)}`,
     who:
       e.who === null
         ? null
         : e.who.kind === "account"
           ? named(e.who.id)
-          : e.who.kind === "everyone"
-            ? `everyone in ${org}`
-            : `${e.who.kind} ${String(e.who.id)}`,
+          : e.who.kind === "team"
+            ? team(e.who.id)
+            : e.who.kind === "everyone"
+              ? `everyone in ${org}`
+              : `${e.who.kind} ${String(e.who.id)}`,
   };
   return {
     ...row,
-    sentence: sentenceOf(row, e.before, e.after),
-    changes: changesOf(e.what, e.before, e.after),
+    sentence: sentenceOf(row, e.before, e.after, accepted),
+    changes: changesOf(e.what, e.before, e.after, named),
   };
+}
+
+/**
+ * The acts among `entries` in which someone took up an invitation: the invitation ended, and the same
+ * person did it and got a role or a membership, all in one act. An acceptance cut in two by the
+ * page's edge isn't seen, and its half reads plainly.
+ */
+export function acceptedActs(entries: readonly Audit.Listed[]): Set<string> {
+  const self = (e: Audit.Entry): boolean =>
+    e.by !== null &&
+    e.who?.kind === "account" &&
+    Number(e.who.id) === Number(e.by.id);
+  const ended = new Set(
+    entries
+      .filter(
+        ({ entry: e }) =>
+          e.what === "invitation" && e.after === null && self(e),
+      )
+      .map((l) => l.entry.act),
+  );
+  return new Set(
+    entries
+      .filter(
+        ({ entry: e }) =>
+          (e.what === "role" || e.what === "member") &&
+          e.before === null &&
+          self(e) &&
+          ended.has(e.act),
+      )
+      .map((l) => l.entry.act),
+  );
 }
 
 /** A page of `tenantId`'s log before `before` (a seq), filtered; `next` the seq to read on before. */
@@ -356,25 +405,9 @@ export async function auditOf(
       { before: q.before, limit: AUDIT_PAGE, what: q.what, why: q.why },
     );
   });
-  // The Tenant names who it holds a row for; the rest (an agent working here by its grant, say) the
-  // directory names, all of them in one call.
-  const unnamed = [
-    ...new Set(
-      page.entries.flatMap((l) =>
-        idsOf(l.entry).filter((id) => !l.names.some((n) => n.id === id)),
-      ),
-    ),
-  ];
-  const more = new Map<number, string>();
-  if (unnamed.length > 0) {
-    const who = await people(s, unnamed);
-    for (const id of unnamed) {
-      const u = who(id);
-      if (u.login !== String(id)) more.set(id, u.login);
-    }
-  }
+  const accepted = acceptedActs(page.entries);
   return {
-    items: page.entries.map((l) => rowOf(org, l, more)),
+    items: page.entries.map((l) => rowOf(org, l, accepted.has(l.entry.act))),
     next: page.next === null ? null : String(page.next),
   };
 }

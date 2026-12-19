@@ -224,6 +224,7 @@ function selectAuditPage(sql: SqlStorage, q: AuditPageQuery): Audit.Page {
         origin: r.origin,
         entry,
         names: accountsNamed(sql, entry),
+        teams: teamsNamed(sql, entry),
         repository:
           repoId === undefined
             ? null
@@ -247,14 +248,51 @@ function accountsNamed(
   sql: SqlStorage,
   entry: Audit.Entry,
 ): Audit.NamedAccount[] {
-  const ids = new Set([
+  const ids = new Set(auditAccountIds(entry));
+  return [...ids].flatMap((id) => {
+    const name = selectAuditName(sql, "account", id, entry.at);
+    return name === null ? [] : [{ id, name }];
+  });
+}
+
+/** The accounts an entry names: who did it, whose access, and an account or agent it's on. */
+function auditAccountIds(entry: Audit.Entry): number[] {
+  const ids = [
     entry.by?.id,
     entry.who?.kind === "account" ? Number(entry.who.id) : undefined,
-  ]);
-  return [...ids].flatMap((id) => {
-    const name =
-      id === undefined ? null : selectAuditName(sql, "account", id, entry.at);
-    return id === undefined || name === null ? [] : [{ id, name }];
+    entry.on.kind === "account" || entry.on.kind === "agent"
+      ? Number(entry.on.id)
+      : undefined,
+    // Who gave or saved what stood (a key's `givenBy`, `savedBy`): an account's id.
+    ...[entry.before, entry.after].flatMap((state) =>
+      state === null
+        ? []
+        : Object.entries(state).flatMap(([k, v]) =>
+            k.endsWith("By") && typeof v === "number" ? [v] : [],
+          ),
+    ),
+  ];
+  return ids.filter(
+    (id): id is number => id !== undefined && Number.isSafeInteger(id),
+  );
+}
+
+/** The teams an entry names, as `who` or `on`. */
+function auditTeamIds(entry: Audit.Entry): number[] {
+  const ids = [
+    entry.who?.kind === "team" ? Number(entry.who.id) : undefined,
+    entry.on.kind === "team" ? Number(entry.on.id) : undefined,
+  ];
+  return ids.filter(
+    (id): id is number => id !== undefined && Number.isSafeInteger(id),
+  );
+}
+
+/** The teams `entry` names, with what each was called then, where a name was noted. */
+function teamsNamed(sql: SqlStorage, entry: Audit.Entry): Audit.NamedAccount[] {
+  return [...new Set(auditTeamIds(entry))].flatMap((id) => {
+    const name = selectAuditName(sql, "team", id, entry.at);
+    return name === null ? [] : [{ id, name }];
   });
 }
 
@@ -346,6 +384,8 @@ export type {
 };
 export {
   MAX_COPIES,
+  auditAccountIds as accountIds,
+  auditTeamIds as teamIds,
   auditMigrations as migrations,
   actAudited as act,
   currentCause,

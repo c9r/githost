@@ -42,7 +42,7 @@ type Mark = "working" | "idle" | "unheard" | "stopped" | "revoked";
 /** `alarm`: the word in danger color (stopped, out of budget); `attention`: in attention color (hasn't heard you). */
 function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean | "attention" } {
   if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
-  const s = a.standing;
+  const s = a.condition;
   switch (s.state) {
     case "running": return { mark: "working", word: null, alarm: false };
     case "starting": return { mark: "working", word: "starting", alarm: false };
@@ -56,10 +56,10 @@ function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean |
   }
 }
 /** Why it went wrong, where the state word doesn't already say it: the row says it once. */
-const why = (a: TeamAgent): string | null => (a.standing.state === "exhausted" || a.standing.state === "unheard" ? null : a.standing.why);
-const live = (a: TeamAgent) => a.standing.state === "running" || a.standing.state === "starting";
+const why = (a: TeamAgent): string | null => (a.condition.state === "exhausted" || a.condition.state === "unheard" ? null : a.condition.why);
+const live = (a: TeamAgent) => a.condition.state === "running" || a.condition.state === "starting";
 /** Spend at nine tenths of its budget or past it, or a spent budget, reads hot. */
-const hot = (a: TeamAgent) => a.standing.state === "exhausted" || (a.spent !== null && a.budget !== null && a.budget > 0 && a.spent >= a.budget * 0.9);
+const hot = (a: TeamAgent) => a.condition.state === "exhausted" || (a.spent !== null && a.budget !== null && a.budget > 0 && a.spent >= a.budget * 0.9);
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login }).toString()}`;
 /** One agent's team on /agents: what's ready, going wrong and landed below it. */
