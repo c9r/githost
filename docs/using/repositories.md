@@ -156,9 +156,12 @@ counts as your push, so your grant's ref patterns apply to it.
 
 ## Settings
 
-Under the repository's **Settings**: **General** (visibility, deleting it), **Access** (who may
+Under the repository's **Settings**: **General** (its name, visibility, deleting it), **Access** (who may
 read and write, and which refs) and **Branches** (protection rules). See
 [Access control](access.md).
+
+To rename a repository, change its name under **General**. Only an administrator
+can. Its old address leads to the new one.
 
 ## Related
 
