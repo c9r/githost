@@ -718,8 +718,8 @@ const dayAt = (e: Projects.RoadmapEnd, last: boolean): string | undefined =>
         : e.iteration.startDate;
 
 /**
- * The date fields a roadmap uses when its view names none, as GitHub "will attempt to use existing
- * date and iteration fields": a date field named for a start (Start, Begin) and one named for a target
+ * The date fields a roadmap uses for an end its view doesn't name, as GitHub "will attempt to use
+ * existing date and iteration fields": a date field named for a start (Start, Begin) and one named for a target
  * (Target, Due, End, Finish, Deadline); a lone date field left over is the target; with no date field
  * at all, a lone iteration field is both. In field order, so the guess is stable.
  */
@@ -756,12 +756,9 @@ function roadmap(
   input: Omit<GridInput, "query"> & { readonly query: Projects.RoadmapQuery },
 ): Projects.Roadmap {
   const { view, fields, query } = input;
-  // The address's, else the view's; a view that names neither uses the fields it would guess.
-  const unset =
-    view.roadmap.startField === null && view.roadmap.targetField === null;
-  const guess = unset
-    ? datesGuessed(fields)
-    : { startField: null, targetField: null };
+  // The address's, else the view's, else the one it would guess. Each end is guessed by itself, so
+  // naming a start never takes away the target the roadmap was already drawing.
+  const guess = datesGuessed(fields);
   const startId =
     query.startField ?? view.roadmap.startField ?? guess.startField;
   const targetId =

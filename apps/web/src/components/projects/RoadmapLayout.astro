@@ -152,7 +152,14 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
         <ul class="menu-list">
           {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
         </ul>
-        {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet. Add one in its settings.</p>}
+        {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet.</p>}
+        {can.write && (
+          <form method="post" action={action} class="rm-newfield">
+            <input type="hidden" name="op" value="field" />
+            <label class="small">New date field<input class="input" type="text" name="name" autocomplete="off" required maxlength="100" /></label>
+            <button class="btn btn-sm">Add</button>
+          </form>
+        )}
       </Menu>
       <Menu label="Markers" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <ul class="menu-list">
@@ -177,13 +184,13 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   {m.unset && dated.length === 0 ? (
     <div class="rm-unset">
       <p class="rm-unset-h">Nothing is on this roadmap yet</p>
-      <p class="small">A roadmap places each item between its start and target dates, and this project has no date fields.{can.write ? " Add one, then give an item a date on its row." : " Someone who can edit this project can add one."}</p>
+      <p class="small">A roadmap places each item between its start and target dates, and this project has no date fields.{can.write ? " Add them, then give an item its dates on its row." : " Someone who can edit this project can add one."}</p>
       {can.write && (
         <form method="post" action={action} class="rm-unset-f">
           <input type="hidden" name="op" value="field" />
-          <label class="small" for="rm-new-field">New field</label>
-          <input id="rm-new-field" class="input" type="text" name="name" autocomplete="off" value="Target date" required maxlength="100" />
-          <button class="btn btn-sm btn-primary">Add date field</button>
+          <label class="small">Start field<input class="input" type="text" name="name" autocomplete="off" value="Start date" maxlength="100" /></label>
+          <label class="small">Target field<input class="input" type="text" name="name" autocomplete="off" value="Target date" maxlength="100" /></label>
+          <button class="btn btn-sm btn-primary">Add date fields</button>
         </form>
       )}
     </div>
@@ -402,7 +409,11 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-check { display: inline-grid; place-items: center; width: 16px; flex: none; }
   .rm-unset-h { margin: 0; font-weight: var(--fw-semibold); }
   .rm-unset > p.small { margin: var(--space-1) 0 0; }
-  .rm-unset-f { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+  .rm-unset-f { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); margin-top: var(--space-2); }
+  .rm-newfield { display: flex; align-items: end; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-default); }
+  .rm-newfield label { display: grid; flex: 1; gap: var(--space-1); min-width: 0; }
+  .rm-newfield input { width: 100%; }
+  .rm-unset-f label { display: grid; gap: var(--space-1); }
   .rm-unset-f input { width: 14rem; max-width: 100%; }
   .rm-unset { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-subtle); }
 

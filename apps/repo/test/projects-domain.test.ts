@@ -2136,6 +2136,68 @@ describe("a view's grid", () => {
     ]).toEqual(["grid", "table"]);
   });
 
+  it("keeps the target a roadmap was drawing when only a start is chosen, tried or saved", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4804", OWNER, "Dates one at a time");
+    const P = projectOf(p.id);
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+        title: "Pilot guide",
+      }),
+    );
+    const field = async (name: string) =>
+      (
+        await ok(
+          call<Projects.FramedField>(P, owner, "POST", "/fields", {
+            name,
+            dataType: "DATE",
+          }),
+        )
+      ).field.fieldId;
+    const target = await field("Target date");
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+        values: [{ fieldId: target, value: { date: "2026-12-20" } }],
+      }),
+    );
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Plan",
+        layout: "roadmap",
+      }),
+    );
+    const at = "/views/" + String(view.number);
+    const drawn = async (query: string) => {
+      const r = await ok(
+        call<Projects.Roadmap>(P, owner, "GET", at + "/roadmap" + query),
+      );
+      return [
+        r.applied.startField,
+        r.applied.targetField,
+        r.groups[0]?.rows[0]?.target,
+      ];
+    };
+    const dated = { date: "2026-12-20" };
+    expect(await drawn("")).toEqual([null, target, dated]);
+    const start = await field("Start date");
+    expect(await drawn("?startField=" + String(start))).toEqual([
+      start,
+      target,
+      dated,
+    ]);
+    await ok(
+      call(P, owner, "PATCH", at, {
+        roadmap: {
+          zoom: "month",
+          startField: start,
+          targetField: null,
+          markers: [],
+        },
+      }),
+    );
+    expect(await drawn("")).toEqual([start, target, dated]);
+  });
+
   it("slices a view by a field, counting each value under the filter, and sums its number fields per column, group and cell", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4803", OWNER, "Slices");
