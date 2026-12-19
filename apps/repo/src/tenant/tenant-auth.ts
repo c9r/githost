@@ -304,7 +304,8 @@ function requireOwner(
 /**
  * Whether a principal maintains team `teamId` here: its own row on that same team says `maintainer`,
  * so a maintainer of one team has nothing over another. A person's row is enough (a row stands only
- * while they're the org's member). An agent maintains a team only as ownsAsAgent lets one own: its
+ * while they're the org's member). An agent holds no such row (putTeamMember refuses one: agents work
+ * through grants, never teams) and maintains a team only as ownsAsAgent lets one own: its
  * token and grant give `administration: write` on every repository, and every person it answers to
  * (its person, when a person owns it, and each person in its chain), at least one, maintains that
  * team too or owns the org. So no row makes an agent a maintainer where its people couldn't act so.
@@ -318,8 +319,7 @@ function maintainsTeam(
   if (entity.kind !== "Organization") return false;
   const maintains = (id: number): boolean =>
     ReachSql.selectTeamMemberRole(sql, teamId, id) === "maintainer";
-  if (!maintains(p.id)) return false;
-  if (p.kind !== "agent") return true;
+  if (p.kind !== "agent") return maintains(p.id);
   if (refusalWithin(access, p, null, "administration", "write") !== null)
     return false;
   const people = [

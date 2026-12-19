@@ -4117,14 +4117,16 @@ describe("team maintainers", () => {
 
   it("makes an agent a maintainer only as far as the people it answers to are", async () => {
     const core = await team("core");
-    // The org's agent joins the org, and its owner makes it core's maintainer.
+    // The org's agent joins the org; it can't be made core's maintainer, which no row of its own decides.
     await ok(o(), "PUT", "/reach/members/" + String(A.orgAgent), as("person"), {
       role: "member",
     });
-    await ok(o(), "PUT", on(core, A.orgAgent), as("person"), {
-      role: "maintainer",
-    });
-    // Its chain's person owns the org: it acts as a maintainer.
+    expect(
+      await status("PUT", on(core, A.orgAgent), as("person"), {
+        role: "maintainer",
+      }),
+    ).toBe(422);
+    // Its chain's person owns the org: it acts as a maintainer, without a place on the team.
     expect(await status("PUT", on(core, A.member), as("orgAgent"))).toBe(200);
     // Answering to someone who doesn't maintain core, its row does nothing.
     const under = async (chain: readonly number[]): Promise<number> => {
@@ -4148,10 +4150,6 @@ describe("team maintainers", () => {
       return r.status;
     };
     expect(await under([A.member])).toBe(403);
-    // Nor has that person, no maintainer, anything over the agent's place on the team.
-    expect(await status("DELETE", on(core, A.orgAgent), as("member"))).toBe(
-      403,
-    );
     // Once that person maintains core, so may the agent.
     await ok(o(), "PUT", on(core, A.member), as("person"), {
       role: "maintainer",
