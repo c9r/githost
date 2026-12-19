@@ -846,8 +846,8 @@ function say(c: Inbox.Change): string {
         String(c.number) +
         ' "' +
         c.title +
-        '": ' +
-        flatWords(c.words)
+        '"' +
+        (c.words === "" ? "" : ": " + flatWords(c.words))
       );
     case "edited":
       return c.field + " edited";

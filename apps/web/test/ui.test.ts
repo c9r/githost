@@ -494,7 +494,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       on,
-      /Is the index still slow to load\?[\s\S]*?(?:Heard|>Heard<\/a>) <time/,
+      /Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
     );
     assert.match(
       on,
@@ -634,7 +634,7 @@ void describe("server rendering", () => {
       old,
       /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
     );
-    assert.match(old, /class="state[^"]*"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Revoked</);
+    assert.match(old, /class="state [^"]*"[^>]*><svg[^]*?<\/svg>Revoked</);
     assert.doesNotMatch(old, /Start a session…/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (
@@ -2005,6 +2005,10 @@ void describe("server rendering", () => {
     // A shared link to it says what it is: the page has its own head, not Layout's.
     assert.match(page, /<meta property="og:title" content="[^"]+"/);
     assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(
+      page,
+      /<meta property="og:image" content="https?:\/\/[^"]+\/social-card\.png"/,
+    );
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {

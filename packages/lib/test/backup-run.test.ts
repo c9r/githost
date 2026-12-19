@@ -164,6 +164,29 @@ void describe("a backup report's errors", () => {
     assert.deepEqual(parseReport(base)?.damaged, []);
     assert.equal(parseReport({ ...base, damaged: "all" }), undefined);
   });
+
+  void it("read the packs githost itself holds damaged apart from the bucket's copies, and an older Container's report as none", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: null,
+      done: ["acme/pin"],
+      failed: [],
+      uploaded: "backups/a",
+      stopped: null,
+    };
+    const pack = {
+      what: "acme/pin",
+      error: "fails git's own checksum: packs/{key}/1-a.pack",
+    };
+    const r = parseReport({ ...base, storeDamaged: [pack] });
+    assert.deepEqual(r?.storeDamaged, [pack]);
+    assert.deepEqual(r.damaged, []);
+    assert.deepEqual(parseReport(base)?.storeDamaged, []);
+    assert.equal(
+      parseReport({ ...base, storeDamaged: ["acme/pin"] }),
+      undefined,
+    );
+  });
 });
 
 void describe("the newest verified run, as the instance's line reads it", () => {
@@ -181,6 +204,7 @@ void describe("the newest verified run, as the instance's line reads it", () => 
     })),
     gone: [],
     damaged: [],
+    storeDamaged: [],
     uploaded,
     stopped: uploaded === null ? "not uploaded: the disk" : null,
     readback:
