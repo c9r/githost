@@ -546,14 +546,16 @@ function holdQueueMessage(
 }
 
 /**
- * Put the claimed message off until `until`, unrun and not failed, its lane left free: its type is
- * one this code doesn't know, so it waits for code that does (queue.ts, unknown types). A hold an
+ * Put the claimed message off until `until`, its lane left free: its type is one this code doesn't
+ * know, so it waits for code that does (queue.ts, unknown types); or it must not be lost and has
+ * failed every attempt, so it's kept and tried again then, its failures so far `attempts`. A hold an
  * attempt marked goes; triggers while it was claimed are kept as its latest time.
  */
 function postponeQueueMessage(
   sql: SqlStorage,
   claimed: Queue.Claimed<Queue.Message>,
   until: number,
+  attempts: number = claimed.attempts,
 ): void {
   const memory = queueMemory(sql);
   const asked = memory.running?.rerun;
@@ -564,7 +566,7 @@ function postponeQueueMessage(
       "latest = CASE WHEN ?3 IS NULL THEN latest ELSE MAX(COALESCE(latest, ?3), ?3) END " +
       "WHERE type = ?4 AND payload = ?5",
     until,
-    claimed.attempts,
+    attempts,
     asked?.latest ?? null,
     claimed.type,
     claimed.key,
