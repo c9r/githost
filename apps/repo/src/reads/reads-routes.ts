@@ -79,7 +79,7 @@ const READS_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "reads")],
     subrequests: 14,
     summary:
-      "{refs: ≤100 of {owner, name, number or path}}: the title and state of each issue, pull request or issue file, for the reader; one they can't see is absent like a missing one. The readable read (≤6), then each of the first 8 repositories on the reader's seal (1 each); those past them, or that didn't answer, are `unread`.",
+      "{refs: ≤100 of {owner, name, number or path}}: the title and state of each issue, pull request or issue file, for the reader, or of public repositories for a stranger; one they can't see is absent like a missing one. The readable read (≤6), then each of the first 8 repositories on the reader's seal (1 each); those past them, or that didn't answer, are `unread`.",
   },
   {
     aspect: "reads",

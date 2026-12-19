@@ -186,6 +186,11 @@ const siteAdminOnly = (name: string): string =>
   name +
   " holds a Claude subscription's credentials, which only this githost's site administrators may keep (Anthropic's terms). An API key goes in ANTHROPIC_API_KEY.";
 
+/** Why an agent can't use a secret its person keeps: a start's refusal and a model call's, in the page's words. */
+const notForAgent = (name: string): string =>
+  name +
+  " isn't for this agent. Its person can choose it under “Which of your agents”, on that secret in Settings › Codespaces";
+
 export type { NameNeeds, SecretApp, SecretLevel };
 export {
   LOGIN_NAME,
@@ -197,6 +202,7 @@ export {
   heldBackHeaders,
   nameAt,
   newSecretDefaults,
+  notForAgent,
   refusedInMachine,
   secretName,
   siteAdminOnly,
