@@ -1691,6 +1691,16 @@ describe("membership", () => {
     expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
       role: "write",
     });
+    // Renamed, it keeps its members and its grants.
+    expect(
+      await ok(t(), "PUT", at, as("person"), {
+        slug: "makers",
+        name: "Makers",
+      }),
+    ).toMatchObject({ slug: "makers", members: 1 });
+    expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
+      role: "write",
+    });
     // A member isn't an owner: their own agent isn't theirs to add.
     const asMember = await call(t(), "PUT", member(A.agent), as("member"), {
       role: "member",
@@ -3883,6 +3893,38 @@ describe("roles for an Inbox's settle", () => {
         accounts: [A.orgAgent],
       }),
     ).toEqual(roles([A.orgAgent]));
+  });
+
+  it("answers an agent's role as judged, when asked: no more than its person's, and none with no person in its chain", async () => {
+    const o = tenantName("org");
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    const asked = async (chain: readonly number[], judged = true) => {
+      const { roles } = (await ok(
+        o,
+        "POST",
+        "/reach/roles",
+        repoSvc("authorize"),
+        {
+          repos: [REPOS.orgRepo],
+          accounts: [A.orgAgent],
+          chains: [{ accountId: A.orgAgent, chain }],
+          judged,
+        },
+      )) as Reach.RolesAnswer;
+      return roles.map((role) => role.role);
+    };
+    // Its own grant, unless judged; then the lowest over it and its chain.
+    expect(await asked([A.member], false)).toEqual(["admin"]);
+    expect(await asked([A.person])).toEqual(["admin"]);
+    expect(await asked([A.member])).toEqual(["read"]);
+    expect(await asked([A.stranger])).toEqual([]);
+    expect(await asked([])).toEqual([]);
   });
 
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {

@@ -32,6 +32,7 @@ import {
   importIssuerKeys,
   type OpenedClaims,
 } from "@githost/lib/claims";
+import { largerSize } from "@githost/lib/codespace-machines";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { type Migration, Schema } from "@githost/lib/migrate";
@@ -39,7 +40,7 @@ import type * as Queue from "@githost/lib/queue";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { WebSocket } from "@cloudflare/workers-types";
-import { isAgentSize } from "@githost/lib/agent-size";
+import { isAgentSize, type AgentSize } from "@githost/lib/agent-size";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
@@ -123,6 +124,17 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...UnansweredActor.policies,
   ...LinkActor.policies,
 };
+
+/** `size` raised to `least`, when either is said. */
+const atLeast = (
+  size: AgentSize | undefined,
+  least: AgentSize | undefined,
+): AgentSize | undefined =>
+  size === undefined
+    ? least
+    : least === undefined
+      ? size
+      : largerSize(size, least);
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -536,18 +548,22 @@ class RunnerQueueDomain extends DurableObject<Env> {
           kind: "container",
           capacity: 1,
           agentId: body.agentId,
-          size: made.size,
+          size: atLeast(made.size, made.sizeAtLeast),
           image: made.image,
         },
         Date.now(),
       );
       // A size or image asked of a container that has one: its next start is that. Only the row's own
-      // agent's start may change it, so another's job (refused later) changes nothing.
-      if (
-        inserted === undefined &&
-        RunnerSql.select(sql)?.agentId === body.agentId
-      ) {
-        if (made.size !== undefined) RunnerSql.setSize(sql, made.size);
+      // agent's start may change it, so another's job (refused later) changes nothing. A size it needs
+      // at least (its devcontainer's) raises what it has, and never lowers it.
+      const row = inserted === undefined ? RunnerSql.select(sql) : undefined;
+      if (row !== undefined && row.agentId === body.agentId) {
+        const size = atLeast(
+          made.size ?? row.size ?? undefined,
+          made.sizeAtLeast,
+        );
+        if (size !== undefined && size !== row.size)
+          RunnerSql.setSize(sql, size);
         if (made.image !== undefined) RunnerSql.setImage(sql, made.image);
       }
     });

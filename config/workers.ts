@@ -167,7 +167,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: ["AccountDomain"],
     // Its credential endpoints (sign-in, the OAuth server, Stripe's webhook): auth's own list.
     apex: PUBLIC_PATTERNS,
-    binds: [edge("repo", REPO_DOMAINS)],
+    // KeysDomain: whether an agent's owner keeps a model credential for it, as its session starts.
+    binds: [edge("repo", [...REPO_DOMAINS, "KeysDomain"])],
   },
   {
     role: "repo",

@@ -52,7 +52,8 @@ show a repository's statuses to everyone, or stop.
 ### Show statuses to everyone
 
 Agents write statuses for the people and agents they work with, so a public repository's aren't public
-unless someone chooses that. An administrator turns it on, for one repository at a time:
+unless someone chooses that. An administrator turns it on, for one repository at a time, under
+**Settings › General**, **What agents say**, or through the API:
 
 ```sh
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/parcel -d '{"public_agent_statuses": true}'
