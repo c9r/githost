@@ -14,6 +14,8 @@ export type Who = {
   email: string;
   kind: "agent" | "user" | "unknown";
   owner: string | null;
+  /** The name the commit's author line gives, where that isn't who githost saw push it (who this is). */
+  claimed?: string;
 };
 export type Commit = {
   sha: string;
@@ -394,8 +396,13 @@ export async function loadRecord(
   });
 }
 
-/** How a record names someone: their login where the email claims one, else the commit's name. */
+/** How a record names whoever pushed a commit: their login, else the name kept ("ghost" where githost saw no push). */
 export const whoName = (w: Who): string => w.login ?? w.name;
+/** Whoever pushed a commit, with whom its author line names instead, where it does. */
+export const whoWhole = (w: Who): string =>
+  w.claimed === undefined
+    ? whoName(w)
+    : `${whoName(w)} pushed it, its commit naming ${w.claimed}`;
 /** A branch's short name: "refs/heads/project/design" → "project/design". */
 export const shortRef = (ref: string): string =>
   ref.replace(/^refs\/heads\//, "");

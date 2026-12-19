@@ -8,7 +8,7 @@ import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { blobPath, commitPath, comparePath } from "../../lib/format";
-import { docName, plain, projectAheadCapped, projectLine, recordPath, shortRef, whoName, type RecordProject } from "../../lib/record";
+import { docName, plain, projectAheadCapped, projectLine, recordPath, shortRef, whoName, whoWhole, type RecordProject } from "../../lib/record";
 
 interface Props {
   repo: string;
@@ -27,8 +27,8 @@ const extra = Math.max(0, p.authors.length - 2);
 <li class="box-row project">
   <div class="p-head">
     <a class="p-name" href={recordPath(repo, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.title ?? p.name}</a>
-    <span class="people" title={p.authors.map(whoName).join(", ")}>
-      {p.authors.map((a, i) => <span class:list={["person", { later: i >= 2 }]}><Who name={whoName(a)} kind={a.kind} forWhom={a.owner ?? undefined} link={false} /></span>)}
+    <span class="people" title={p.authors.map(whoWhole).join(", ")}>
+      {p.authors.map((a, i) => <span class:list={["person", { later: i >= 2 }]}>{a.claimed !== undefined && <span class="small muted">pushed by </span>}<Who name={whoName(a)} kind={a.kind} forWhom={a.owner ?? undefined} link={false} /></span>)}
       {extra > 0 && <span class="small muted extra" aria-hidden="true">+{extra}</span>}
     </span>
   </div>

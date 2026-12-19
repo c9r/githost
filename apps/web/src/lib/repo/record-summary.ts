@@ -57,9 +57,10 @@ export function projectPeople(
   return [...named, ...l.workers];
 }
 
-/** A commit's author as a page names them: their login where the email names an account here. */
+/** Who a commit is credited to as a page names them: whoever githost saw push it, and any claim beside. */
 export function recordWhoOf(w: Record_.Who, who: People): Who {
   const id = w.accountId;
+  const claimed = w.claimed === undefined ? {} : { claimed: w.claimed.name };
   if (id === null)
     return {
       login: null,
@@ -67,6 +68,7 @@ export function recordWhoOf(w: Record_.Who, who: People): Who {
       email: "",
       kind: "unknown",
       owner: null,
+      ...claimed,
     };
   const u = who(id);
   return {
@@ -75,6 +77,7 @@ export function recordWhoOf(w: Record_.Who, who: People): Who {
     email: "",
     kind: u.type === "Bot" ? "agent" : "user",
     owner: u.agent_owner?.login ?? null,
+    ...claimed,
   };
 }
 

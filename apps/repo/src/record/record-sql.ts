@@ -21,6 +21,7 @@ import migration0013 from "../../migrations/record/0013-unfound.sql";
 import migration0014 from "../../migrations/record/0014-no-decisions.sql";
 import migration0015 from "../../migrations/record/0015-rewritten.sql";
 import credit0001 from "../../migrations/record-credit/0001-credit.sql";
+import credit0002 from "../../migrations/record-credit/0002-workers.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -48,6 +49,7 @@ const migrations: readonly Migration[] = [
   // an object can hold a record/16 from a history main doesn't have, which a record/16 here would
   // be taken for and skipped. It reads commit_pushes, whose aspect comes before this list.
   { aspect: "record-credit", version: 1, name: "credit", sql: credit0001 },
+  { aspect: "record-credit", version: 2, name: "workers", sql: credit0002 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -103,6 +105,8 @@ type MetaKey =
   | "issues_build_sources"
   /** A page of the running rebuild came back cut short by the engine's budget: don't prune on it. */
   | "issues_build_truncated"
+  /** The summary and projects stored credit their commits to who pushed them (record-credit.ts). */
+  | "credited"
   | "build_tips"
   /** The last file a pass sought the adding commit of (record-ops applyFound); absent: from the start. */
   | "seek_after"
@@ -207,7 +211,7 @@ function replaceProjects(
     );
 }
 
-/** The agents whose commits a pass read, kept: seen again, each is the latest. */
+/** The agents who pushed the commits a pass read, kept: seen again, each is the latest. */
 function putWorkers(
   sql: SqlStorage,
   accounts: readonly Repo.AccountId[],

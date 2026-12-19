@@ -54,10 +54,25 @@ export function authorIds(s: Record_.Summary): number[] {
   return [...new Set(ids)].slice(0, MAX_LOOKUP);
 }
 
+/** Whoever githost saw push a commit, and the name its author line gives where that's someone else. */
+interface WhoShape {
+  readonly login: string | null;
+  readonly name: string;
+  readonly claimed_author?: string;
+}
+
+const whoShape =
+  (named: Named) =>
+  (w: Record_.Who): WhoShape => ({
+    login: loginOf(named, w.accountId),
+    name: w.name,
+    ...(w.claimed === undefined ? {} : { claimed_author: w.claimed.name }),
+  });
+
 /** A project as a page or list gives it: its facts, its branch, and how many projects are below. */
 function projectShape(
   p: Record_.ProjectPage,
-  who: (w: Record_.Who) => { login: string | null; name: string },
+  who: (w: Record_.Who) => WhoShape,
 ) {
   const commit = (c: Record_.Commit) => ({
     sha: c.sha,
@@ -109,10 +124,7 @@ export function recordShape(
   page: string,
   brief: boolean,
 ): Readonly<Record<string, unknown>> {
-  const who = (w: Record_.Who) => ({
-    login: loginOf(named, w.accountId),
-    name: w.name,
-  });
+  const who = whoShape(named);
   const commit = (c: Record_.Commit) => ({
     sha: c.sha,
     subject: c.subject,

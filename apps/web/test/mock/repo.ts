@@ -2697,6 +2697,15 @@ export class RepoDomain {
       at,
       author: { accountId: ADA, name: "Ada" },
     });
+    // csv's status is Ada's push of a commit naming someone else: the page says both.
+    const relayed = (at: number) => ({
+      ...recordCommit(at),
+      author: {
+        accountId: ADA,
+        name: "ada",
+        claimed: { accountId: null, name: "Lin Q." },
+      },
+    });
     const csvProject = {
       path: "csv",
       name: "csv",
@@ -2969,7 +2978,7 @@ export class RepoDomain {
               html: "<h1>CSV</h1>\n<p>Quoting is next.</p>\n",
               truncated: false,
               tooLarge: null,
-              last: recordCommit(now - 2 * H),
+              last: relayed(now - 2 * H),
             }
           : null,
         plan: null,
@@ -2993,7 +3002,7 @@ export class RepoDomain {
         projectActivity: csv
           ? [
               {
-                ...recordCommit(now - 2 * H),
+                ...relayed(now - 2 * H),
                 branch: "refs/heads/main",
                 project: "csv",
               },
