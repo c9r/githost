@@ -38,6 +38,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { prefixOf } from "./agent-egress.ts";
+import { standIn } from "./container-stand-in.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import * as AgentLogin from "./agent-login.ts";
@@ -122,7 +123,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
 
   constructor(ctx: DurableObjectState, env: EngineEnv) {
     super(ctx, env);
-    const { container } = ctx;
+    const container = ctx.container ?? standIn(ctx);
     if (container === undefined) return;
     const { kv } = ctx.storage;
     const life = new ContainerLife.ContainerLife({
@@ -264,8 +265,9 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   /** End the container, then delete its folder a page at a time, until a list finds nothing. */
   private async forgetPage(): Promise<void> {
     const { ctx, env } = this;
-    if (ctx.container?.running === true) {
-      await ctx.container.destroy();
+    const box = ctx.container ?? standIn(ctx);
+    if (box.running === true) {
+      await box.destroy();
       await ctx.storage.setAlarm(Date.now() + FORGET_AFTER_MS);
       return;
     }
@@ -333,7 +335,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         message:
           "It holds someone's own codespace secrets, so only they can open its codespace",
       });
-    const { container } = this.ctx;
+    const container = this.ctx.container ?? standIn(this.ctx);
     const key = kv.get<string>(DOOR_KEY);
     if (container?.running !== true || key === undefined)
       throw new HttpError({
