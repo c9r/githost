@@ -163,6 +163,7 @@ type OptionRow = {
   name: string;
   color: Projects.OptionColor;
   description: string;
+  position: number;
 };
 
 type IterationRow = {
@@ -176,7 +177,8 @@ type IterationRow = {
 /**
  * The fields `rows` name, with their options and iterations (two reads, whatever the count): every
  * field's (the wake's fill, which reads them all) or one field's (fieldChanged), on the tables'
- * primary keys. A list of ids would read each id as a row besides (json_each), for nothing here.
+ * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
+ * index gives would read each row twice (its sort's), so they're put in order here.
  */
 function fieldsOf(
   sql: SqlStorage,
@@ -188,20 +190,23 @@ function fieldsOf(
   const ids = rows.length === 1 ? [one.field_id] : [];
   const options = sql
     .exec<OptionRow>(
-      "SELECT field_id, option_id, name, color, description FROM field_options " +
-        where +
-        "ORDER BY field_id, position",
+      "SELECT field_id, option_id, name, color, description, position FROM field_options " +
+        where,
       ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) => a.field_id - b.field_id || a.position - b.position);
   const iterations = sql
     .exec<IterationRow>(
       "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        where +
-        "ORDER BY field_id, start_date",
+        where,
       ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort(
+      (a, b) =>
+        a.field_id - b.field_id || a.start_date.localeCompare(b.start_date),
+    );
   return rows.map((r) => {
     // Written only by insertField and setIteration, from checked numbers.
     const config =
@@ -315,7 +320,10 @@ function keptFields(sql: SqlStorage): readonly Projects.FieldVal[] {
   const k = keptOf(sql);
   k.fields ??= fieldsOf(
     sql,
-    sql.exec<FieldRow>("SELECT * FROM fields ORDER BY position").toArray(),
+    sql
+      .exec<FieldRow>("SELECT * FROM fields")
+      .toArray()
+      .sort((a, b) => a.position - b.position),
   );
   return k.fields;
 }
