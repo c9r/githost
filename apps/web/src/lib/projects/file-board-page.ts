@@ -2,7 +2,7 @@
 // notebooks/file-board.md): /<owner>/<repo>/projects/<path>/-/views/<slug>, and /projects/-/views/<slug>
 // for the whole repository. One read of the repository's record (GET /record/board/grid) gives the
 // view's Grid or roadmap, which the page draws with ViewBar and the Table, Board and Roadmap layouts,
-// as a database Project's page does. Read-only for now: the writes come next, each a commit by its author.
+// as a database Project's page does. Its writes are commits by their author (file-board-write.ts).
 
 import type { AstroGlobal } from "astro";
 import { HttpError } from "@githost/lib/http-error";
@@ -12,6 +12,7 @@ import { onRepo } from "../repo/collab";
 import { repoPage, type FoundRepo } from "../repo/page";
 import { dayOf, isoOf, windowOf } from "../roadmap";
 import type { ProjectPage } from "./project-page";
+import { outcomeOf } from "./moves";
 import { viewHref, type DrawnLayout } from "./view-href";
 
 /** What the file board's page draws. */
@@ -102,14 +103,14 @@ export async function fileBoardPage(
     frame,
     grid: read.page.kind === "grid" ? read.page.grid : undefined,
     role: frame.role,
-    // Read-only until the page's writes are commits by their author.
-    can: { write: false, admin: false },
+    // A writer moves cards and sets Status, Start and Due, each a commit by them (file-board-write.ts).
+    can: { write: frame.role !== "read", admin: false, files: true },
     href: asked.settled(frame.view),
     layout,
     gap: undefined,
     roadmap: read.page.kind === "roadmap" ? read.page.roadmap : undefined,
     today,
-    outcome: undefined,
+    outcome: outcomeOf(Astro.url.searchParams),
   };
   return {
     repo: found.detail,

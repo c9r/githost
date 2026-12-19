@@ -165,3 +165,38 @@ void test("an issue file's board moves by one person run together into one row; 
     [{ from: null, to: null, moves: 0, reordered: true }],
   );
 });
+
+void test("pushes in a row by one person are one line; a comment, another pusher or a force push ends the run", () => {
+  const push = (
+    id: number,
+    m: number,
+    who: string,
+    before: string,
+    after: string,
+    event = "head_ref_pushed",
+  ) => ({ ...ev(id, event, m, after), actor: { login: who }, before });
+  const got = pullEntries({
+    comments: [comment(1, 5)],
+    events: [
+      push(10, 1, "ada", "a0", "a1"),
+      push(11, 2, "ada", "a1", "a2"),
+      push(12, 3, "ada", "a2", "a3"),
+      push(13, 6, "ada", "a3", "a4"),
+      push(14, 7, "bo", "a4", "a5"),
+      push(15, 8, "bo", "a5", "b6", "head_ref_force_pushed"),
+      push(16, 9, "bo", "b6", "b7"),
+    ],
+    reviews: [],
+    loose: [],
+    withThreads: new Set<number>(),
+    merged: false,
+  });
+  assert.deepEqual(
+    got.map((x) =>
+      x.k === "event"
+        ? `${String(x.e.id)}${x.pushes !== undefined ? ` ×${String(x.pushes.n)} from ${String(x.pushes.from)}` : ""}`
+        : x.k,
+    ),
+    ["12 ×3 from a0", "comment", "13", "14", "15", "16"],
+  );
+});

@@ -54,6 +54,14 @@ function wikiPort(env: Env): WikiPort {
       if (!res.ok && res.status !== 410) throw await fromHttpErrorResponse(res);
       await res.body?.cancel();
     },
+    async share(parentId, shared) {
+      const res = await ask(env, parentId, "/wiki/shared", {
+        method: "POST",
+        body: JSON.stringify(shared),
+      });
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+    },
     async state(parentId) {
       const res = await ask(env, parentId, "/wiki/state", { method: "GET" });
       if (res.status === 404) {

@@ -7,10 +7,13 @@ import type * as Reach from "./reach.ts";
 import * as RoleCompareSql from "./role-compare-sql.ts";
 import * as ReachSql from "./reach-sql.ts";
 
-/** Pairs of an agent and a repository one page compares: some tens of rows read for each. */
-const PAIRS = 200;
+/**
+ * Pairs of an agent and a repository one page compares: under 100 rows read for each (both rules' rank
+ * for its whole chain, and whose review and which branch limits count), so a page reads under 2,500.
+ */
+const PAIRS = 25;
 /** Agents one page looks at, when there are few repositories or none. */
-const AGENTS = 50;
+const AGENTS = 25;
 
 const OWN = { public: false, direct: true } as const;
 

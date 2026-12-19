@@ -163,6 +163,7 @@ function fakes(
         },
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
+        approvers: () => Promise.resolve([]),
         owns: async (_t, id) => tenant.owners.has(id),
         issueTypes: async () => [],
         deliver: async (_t, b) => {
@@ -719,6 +720,7 @@ describe("Repo shell", () => {
               state: () => Promise.reject(new Error("unused")),
               sync: () => Promise.resolve(),
               purge: () => Promise.reject(new Error("unused")),
+              share: () => Promise.reject(new Error("unused")),
             },
           };
         },

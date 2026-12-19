@@ -27,8 +27,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
-  // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
-  // outbox. Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
+  // Events: the repository's own log, read by GET /events. Its last 90 days: older ones are in R2
+  // segments (event_segments), which an export doesn't carry. What a row has yet to send is left out
+  // (EMPTIED). Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
   // don't see them and nothing is delivered again.
   // ? Its seqs are kept, but the target's create already appended its own repo.created at seq 1, so
   //   "restore with the primary key" clashes here. The commit must drop the target's own rows (as main
@@ -229,6 +230,14 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   packs: {},
 };
 
+/** Columns of exported tables an export writes as null, each with why. */
+const EMPTIED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  repo_events: {
+    sends:
+      "what the fan-out has yet to send: other people's notifications, words included, and work in flight",
+  },
+};
+
 /** Tables an export leaves out, each with why (as main's NOT_EXPORTED). */
 const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Internal: the runtime's, the migrator's, the actor queue's and SQLite's.
@@ -300,13 +309,15 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Events: delivery.
   repo_retention:
     "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
-  repo_event_cursor:
-    "how far the source's Tenant acked the stream: the target's starts its own",
 
-  // Replication: delivery to the payer's Tenant and to Inboxes.
-  replication_cursor:
-    "replication cursors: the target's destinations start their own",
-  replication_out: "events in flight to the source's Tenant and Inboxes",
+  // The stream from the log: delivery to the payer's Tenant and to Inboxes.
+  stream_fanout:
+    "how far the source's fan-out went: the target's starts past its restored events",
+  stream_behind:
+    "the source's destinations behind: the target's own are its own",
+  stream_held: "items held for the source's destinations behind",
+  event_segments:
+    "the source's log past its window, in R2 under the source's prefix: an export carries the window in rows, not the segments",
 
   // Forks: the fork ledger. A restore is a repository of its own.
   fork_network: "a fork network's id: a restore is a repository of its own",
@@ -366,6 +377,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   wiki_pages_fts_data: "FTS5's own table for wiki_pages_fts",
   wiki_pages_fts_docsize: "FTS5's own table for wiki_pages_fts",
   wiki_pages_fts_idx: "FTS5's own table for wiki_pages_fts",
+  wiki_share_out:
+    "the pages a wiki still has to hand its repository: marked again as a restored wiki indexes its pages",
 
   // Issues: marks, work in flight, derived counts.
   issues_sweep:
@@ -373,6 +386,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   issue_closing:
     "closing-keyword ranges in flight: a restore must not close issues again",
   open_pulls: "derived: kept by triggers on issues as the rows are restored",
+  issue_state_counts:
+    "derived: kept by triggers on issues as the rows are restored",
+  reaction_counts:
+    "derived: kept by triggers on reactions as the rows are restored",
 
   // Pulls: marks and derived.
   pulls_sweep:
@@ -481,6 +498,10 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },
+  ci_runs: {
+    approvers:
+      "array of account ids (whom a run held for approval told), or null",
+  },
   // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
   //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}
   //   on *.review_requested, {sourceRepoId} (repo) on cross-references, {parentId} (repo) on
@@ -554,4 +575,4 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   },
 };
 
-export { EXPORTED, JSON_IDS, NOT_EXPORTED };
+export { EMPTIED, EXPORTED, JSON_IDS, NOT_EXPORTED };

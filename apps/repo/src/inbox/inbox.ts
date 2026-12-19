@@ -7,6 +7,7 @@
 import type * as Shapes from "@githost/github-shapes/notifications";
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import type { StandIn } from "@githost/directory/read";
+import type * as Inbound from "@githost/lib/inbound";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { Role } from "../repo/actions.ts";
 
@@ -168,6 +169,8 @@ type Change =
   | ({ readonly kind: "referenced" } & Referenced)
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
+  /** Workflow runs here wait for approval. */
+  | { readonly kind: "approval_requested" }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
   /**
@@ -624,6 +627,10 @@ type WakeMessage =
       readonly agentId: number;
       /** ≤ 100 ids. */
       readonly authors: readonly number[];
+      /** What its first author wrote that waits (lib's Inbound.WakeMessage, as `asked` is). */
+      readonly from?: Inbound.WakeFrom | undefined;
+      /** The newest its owner, or someone in its chain, addressed to it. */
+      readonly asked?: Inbound.WakeAsked | undefined;
       readonly reasons: readonly string[];
       readonly at: number;
     }

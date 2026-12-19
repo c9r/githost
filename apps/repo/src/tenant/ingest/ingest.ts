@@ -6,13 +6,13 @@
 
 import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
-import type { Unread } from "../../replication/replication.ts";
 import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Listing from "../listing/listing.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
+import type * as WikiText from "../wiki-text/wiki-text.ts";
 
 /** Whose stream: a repository's, or an account's (a person, an org, or an agent the owner owns). */
 type StreamKind = "repo" | "account";
@@ -516,7 +516,25 @@ type RepoEvent =
   | FeedEvent
   | FeedRewordedEvent
   | ReviewUpsertEvent
-  | ReviewRemovedEvent;
+  | ReviewRemovedEvent
+  | WikiPageEvent
+  | WikiPageRemovedEvent;
+
+/**
+ * One page of the repository's wiki as it stands (program#442): what searches across wikis find. The
+ * wiki hands its changed pages to its repository, which streams them, so they're in order with the
+ * repository's visibility, transfer and removal. `text` is at most SEARCH_TEXT characters.
+ */
+interface WikiPageEvent extends StreamEventBase, WikiText.Page {
+  readonly type: "wiki/page";
+}
+
+/** A page of the repository's wiki that's gone, or moved to another file. */
+interface WikiPageRemovedEvent extends StreamEventBase {
+  readonly type: "wiki/page-removed";
+  readonly repoId: number;
+  readonly path: string;
+}
 
 type StreamEvent = AccountEvent | RepoEvent;
 
@@ -525,13 +543,14 @@ const MAX_DELIVER_EVENTS = 100;
 
 interface DeliverBody {
   readonly stream: StreamRef;
-  /** In seq order, contiguous. The first follows the Tenant's last ack, or the batch isn't applied. */
-  readonly events: readonly (StreamEvent | Unread)[];
+  /** In seq order, not necessarily contiguous: each past the Tenant's last ack is applied, the rest skipped. */
+  readonly events: readonly StreamEvent[];
 }
 
 /**
- * `acked`: every event up to it is applied, and the sender may prune them. `resendFrom`: the batch
- * didn't follow on; nothing of it was applied, and the sender resends from that seq. An event
+ * `acked`: every event up to it is applied, and the sender may prune them. `resendFrom` is no longer
+ * answered (a gap in seqs is normal: a Repo's stream numbers items log seq x SLOTS); senders still
+ * handle it until it's removed from both ends. An event
  * the Tenant refuses (a contract bug between versions) is recorded and acked past, never retried.
  */
 type DeliverAnswer =
@@ -574,6 +593,8 @@ export type {
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
+  WikiPageEvent,
+  WikiPageRemovedEvent,
   DeliverBody,
   DeliverAnswer,
 };

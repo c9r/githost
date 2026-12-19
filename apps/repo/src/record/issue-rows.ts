@@ -16,7 +16,7 @@ import * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSql from "./record-sql.ts";
-import * as Record_ from "./record.ts";
+import type * as Record_ from "./record.ts";
 
 /** Front matter's list of names, each once: `labels: bug` and `labels: [bug]` alike. */
 function labelNames(front: Record_.Front): string[] {
@@ -28,7 +28,7 @@ function labelNames(front: Record_.Front): string[] {
 /** Why a file says it's closed (`state_reason`, GitHub's values); "completed" where it says none. */
 function reasonOf(front: Record_.Front): Issues.StateReason {
   const v = front["state_reason"];
-  const first = Array.isArray(v) ? v[0] : v;
+  const first: unknown = Array.isArray(v) ? v[0] : v;
   return first === "not_planned" || first === "duplicate" ? first : "completed";
 }
 
@@ -193,7 +193,9 @@ function remove(sql: SqlStorage, path: string): void {
         path,
       )
       .toArray();
-  sql.exec("DELETE FROM issues WHERE path = ? RETURNING number", path).toArray();
+  sql
+    .exec("DELETE FROM issues WHERE path = ? RETURNING number", path)
+    .toArray();
 }
 
 /**
@@ -341,7 +343,9 @@ function clear(sql: SqlStorage): void {
         `DELETE FROM ${table} WHERE number IN (SELECT number FROM issues WHERE path IS NOT NULL) RETURNING number`,
       )
       .toArray();
-  sql.exec("DELETE FROM issues WHERE path IS NOT NULL RETURNING number").toArray();
+  sql
+    .exec("DELETE FROM issues WHERE path IS NOT NULL RETURNING number")
+    .toArray();
   RecordSql.metaSet(sql, DERIVED, undefined);
 }
 

@@ -878,7 +878,9 @@ async function changeOnce(
   // Why it's closed, as GitHub keeps it: written where it isn't "completed", and gone when it
   // reopens or closes as completed. Only what differs from the file is written.
   const closes = c.state === undefined ? closed : c.state === "closed";
-  const why = closes ? (c.stateReason ?? (closed ? IssueRows.reasonOf(front) : "completed")) : null;
+  const why = closes
+    ? (c.stateReason ?? (closed ? IssueRows.reasonOf(front) : "completed"))
+    : null;
   const written = IssueRows.reasonOf(front);
   const want = why === "completed" || why === "reopened" ? null : why;
   const stateReason =
@@ -1195,10 +1197,9 @@ async function similar(
       ? RecordSql.selectNewestFiles(sql, Issues.SIMILAR_AMONG)
       : [];
   const by = new Map(
-    IssueRows.closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map((b) => [
-      b.project,
-      b,
-    ]),
+    IssueRows.closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map(
+      (b) => [b.project, b],
+    ),
   );
   const files = numbered.flatMap(({ number, title: named, project, front }) => {
     const b = by.get(project);

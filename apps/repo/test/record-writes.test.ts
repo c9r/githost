@@ -3339,7 +3339,10 @@ describe("record: issue files by number", () => {
         { state: "closed", stateReason: "not_planned" },
       );
       // Closed as completed, the reason leaves the file.
-      await step({ stateReason: "completed" }, { state: "closed", stateReason: "completed" });
+      await step(
+        { stateReason: "completed" },
+        { state: "closed", stateReason: "completed" },
+      );
     });
   });
 

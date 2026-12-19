@@ -41,6 +41,11 @@ export interface ProjectRoute {
 export interface ProjectCan {
   readonly write: boolean;
   readonly admin: boolean;
+  /**
+   * A repository's file board (file-board-page.ts): its items are issue files, so it takes moves and
+   * Status, Start and Due, but no Add item, Archive, Delete, new fields or column options yet.
+   */
+  readonly files?: boolean | undefined;
 }
 
 /** Where a cell holds a later page right after its first, with the pages between left out. */

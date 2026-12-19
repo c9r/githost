@@ -574,6 +574,61 @@ class ContentNode {
   }
 }
 
+/**
+ * A pull request that names an item's issue (its Linked pull requests), from what the item keeps of
+ * it: number, title, state and draft. Anything more is the pull's own, read through `repository`.
+ */
+class LinkedPullNode {
+  readonly __typename = "PullRequest";
+  private readonly ctx: ProjectsContext;
+  private readonly of: Projects.ContentFacts;
+  private readonly p: Projects.LinkedPull;
+  constructor(
+    ctx: ProjectsContext,
+    of: Projects.ContentFacts,
+    p: Projects.LinkedPull,
+  ) {
+    this.ctx = ctx;
+    this.of = of;
+    this.p = p;
+  }
+  id(): string {
+    return nodeId("PullRequest", repoRefOf(this.of), this.p.number);
+  }
+  number(): number {
+    return this.p.number;
+  }
+  title(): string {
+    return this.p.title;
+  }
+  url(): string {
+    return (
+      repoHtmlUrl(this.ctx.origin, this.of.owner, this.of.repo) +
+      "/pull/" +
+      String(this.p.number)
+    );
+  }
+  resourcePath(): string {
+    return new URL(this.url()).pathname;
+  }
+  state(): string {
+    if (this.p.merged) return "MERGED";
+    return this.p.state === "closed" ? "CLOSED" : "OPEN";
+  }
+  closed(): boolean {
+    return this.p.state === "closed";
+  }
+  merged(): boolean {
+    return this.p.merged;
+  }
+  isDraft(): boolean {
+    return this.p.draft;
+  }
+  repository(): ContentRepoNode {
+    return new ContentRepoNode(this.ctx, repoRefOf(this.of));
+  }
+}
+
 /** A draft: the Project's own, its id `DI_<project>:<item>`. */
 class DraftNode {
   readonly __typename = "DraftIssue";
@@ -1387,6 +1442,26 @@ class ItemNode {
               field,
               repository: new ContentRepoNode(this.ctx, repoRefOf(facts)),
             };
+      case "LINKED_PULL_REQUESTS": {
+        const linked = facts?.linkedPulls ?? [];
+        if (facts === undefined || linked.length === 0) return null;
+        const pulls = linked.map((p) => new LinkedPullNode(this.ctx, facts, p));
+        return {
+          __typename: "ProjectV2ItemFieldPullRequestValue",
+          field,
+          pullRequests: (a: PageArgs) => listConnection(pulls, a),
+        };
+      }
+      case "REVIEWERS": {
+        const reviewers = facts?.reviewers ?? [];
+        if (reviewers.length === 0) return null;
+        const people = reviewers.map((r) => new PersonNode(this.ctx, r.person));
+        return {
+          __typename: "ProjectV2ItemFieldReviewerValue",
+          field,
+          reviewers: (a: PageArgs) => listConnection(people, a),
+        };
+      }
       default:
         break;
     }

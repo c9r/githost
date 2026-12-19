@@ -8,13 +8,14 @@
 // Subrequests: where it got to (1), the accounts from there (1), PAGES Tenants' pages, and the write
 // (1). Once it's done, the first alone.
 import { query, reads, type Query } from "@githost/directory/d1";
+import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Env } from "../cloudflare.ts";
 import { signService } from "../sign.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
 
 /** Goes up to compare everything again, as when the comparison or the new rule changed. */
-const RUN = 1;
+const RUN = 2;
 /** Tenants' pages one run asks, one after another. */
 const PAGES = 3;
 /** Asks a Tenant may miss, a run apart, before it's counted as unanswered and passed. */
@@ -139,7 +140,12 @@ async function step(
   } catch (error) {
     const misses = here.misses + 1;
     if (misses < MISSES) return { ...here, misses };
-    console.error("role compare: t" + String(tenantId) + " unanswered", error);
+    console.error(
+      "role compare: t" + String(tenantId) + " unanswered",
+      error instanceof HttpError
+        ? { status: error.status, type: error.type, message: error.message }
+        : String(error),
+    );
     return {
       ...here,
       agentId: 0,

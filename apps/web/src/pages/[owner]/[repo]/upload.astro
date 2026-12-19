@@ -286,7 +286,11 @@ const parts = dir === "" ? [] : dir.split("/");
       const many = files.size > maxFiles;
       const over = big !== undefined || many;
       chosen.hidden = files.size === 0;
-      sum.textContent = `${files.size} ${files.size === 1 ? "file" : "files"}, ${size(bytes)}${big !== undefined ? `: ${big.name} is more than the 25 MiB a file from the page holds. Take it off, or push it with git.` : many ? `: one upload commits at most ${maxFiles}. Take some off, or push them with git.` : ""}`;
+      // A file too big is named alone: its row already says its size.
+      sum.textContent =
+        big !== undefined
+          ? `${big.name} is over the 25 MiB the page takes per file. Remove it, or push it with git.`
+          : `${files.size} ${files.size === 1 ? "file" : "files"}, ${size(bytes)}${many ? `: one upload commits at most ${maxFiles}. Remove some, or push them with git.` : ""}`;
       sum.toggleAttribute("data-over", over);
       input.setCustomValidity(big !== undefined ? `${big.name} is more than 25 MiB.` : many ? `That's more than ${maxFiles} files.` : "");
       const go = go0();

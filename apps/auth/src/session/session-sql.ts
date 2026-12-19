@@ -35,6 +35,7 @@ import causes0001 from "../../migrations/session-causes/0001-failed-causes.sql";
 import codespace0001 from "../../migrations/session-codespace/0001-machine.sql";
 import { isAgentSize, type AgentSize } from "@githost/lib/agent-size";
 import { isMachineState, type MachineState } from "@githost/lib/machine-state";
+import canceled0001 from "../../migrations/session-canceled/0001-stopping-at.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -92,6 +93,13 @@ const sessionMigrations: readonly Migration[] = [
     version: 1,
     name: "prepare-limit",
     sql: modelLimit0001,
+  },
+  // A column of Session, its own aspect likewise.
+  {
+    aspect: "session-canceled",
+    version: 1,
+    name: "stopping-at",
+    sql: canceled0001,
   },
 ];
 
@@ -197,6 +205,22 @@ function selectOpen(
     )
     .toArray()[0];
   return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/** When someone asked this ended session to stop; when it ended, for one stopped before that was kept. */
+function selectStoppedAt(
+  sql: SqlStorage,
+  ref: Session.Ref,
+): number | undefined {
+  return (
+    sql
+      .exec<{ at: number | null }>(
+        "SELECT coalesce(stoppingAt, endedAt) AS at FROM Session WHERE accountId = ? AND id = ?",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray()[0]?.at ?? undefined
+  );
 }
 
 /** The agent's newest session, of those kept, whatever its state. */
@@ -496,7 +520,8 @@ function moveSession(
         "nativeId = coalesce(?, nativeId), workdir = coalesce(?, workdir), " +
         "endedAt = CASE WHEN ? = 'ended' THEN ? ELSE endedAt END, " +
         "endedWhy = CASE WHEN ? = 'ended' THEN ? ELSE endedWhy END, " +
-        "endedBy = coalesce(endedBy, ?), kept = coalesce(?, kept) " +
+        "endedBy = coalesce(endedBy, ?), kept = coalesce(?, kept), " +
+        "stoppingAt = CASE WHEN ? = 'stopping' THEN coalesce(stoppingAt, ?) ELSE stoppingAt END " +
         "WHERE accountId = ? AND id = ? RETURNING id",
       to,
       to,
@@ -510,6 +535,8 @@ function moveSession(
       move.why ?? null,
       move.by ?? null,
       kept,
+      to,
+      now,
       ref.accountId,
       ref.id,
     )
@@ -689,7 +716,9 @@ function markWoken(
     sql
       .exec(
         "UPDATE Session SET wokenBy = ?, wokenAt = ?, wokenFrom = ? WHERE accountId = ? AND id = ? " +
-          "AND state IN ('running', 'asleep') RETURNING id",
+          "AND state IN " +
+          LIVE +
+          " RETURNING id",
         by,
         now,
         from === null ? null : JSON.stringify(from),
@@ -776,7 +805,7 @@ function revertSession(
 ): void {
   sql
     .exec(
-      "UPDATE Session SET state = ?, since = ?, endedBy = NULL WHERE accountId = ? AND id = ? " +
+      "UPDATE Session SET state = ?, since = ?, endedBy = NULL, stoppingAt = NULL WHERE accountId = ? AND id = ? " +
         "AND state = 'stopping' RETURNING id",
       state,
       since,
@@ -1517,6 +1546,7 @@ export {
   revertSession as revert,
   selectLastEnded,
   selectNewest,
+  selectStoppedAt,
   selectNewestOnRunner,
   selectLastGoal,
   selectLastRan,

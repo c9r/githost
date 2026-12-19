@@ -18,6 +18,7 @@ const EVER = [
   "actor",
   "acts",
   "answers",
+  "approvers",
   "audit",
   "cancel-why",
   "ci",
