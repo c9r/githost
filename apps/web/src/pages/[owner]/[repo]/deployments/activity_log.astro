@@ -1,0 +1,72 @@
+---
+/**
+ * Code → Deployments → an environment's history (`?environments_filter=<name>`, GitHub's
+ * activity_log, which an environment's html_url names), or every environment's: deployments newest
+ * first, each with its newest status's state and words, its commit and ref, who made it and when.
+ * Subrequests, at most: the repository (2), the page (1), the people (1): 4.
+ */
+import DataTable from "../../../../components/DataTable.astro";
+import Oid from "../../../../components/Oid.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import StateLabel from "../../../../components/StateLabel.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { commitPath, deploymentsPath, environmentPath, repoParam } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+import { readActivity, webLink } from "../../../../lib/repo/deployments";
+import { repoPage } from "../../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const filter = Astro.url.searchParams.get("environments_filter");
+const environment = filter !== null && filter !== "" ? filter : undefined;
+const before = Astro.url.searchParams.get("before");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const data = await load(Astro, () => readActivity(Astro.locals.services, found, environment, before));
+if (data instanceof Response) return data;
+const { items, next } = data;
+const here = environment === undefined ? `${deploymentsPath(name)}/activity_log` : environmentPath(name, environment);
+const older = next === null ? undefined : `${here}${here.includes("?") ? "&" : "?"}${new URLSearchParams({ before: next })}`;
+const title = environment === undefined ? "All deployments" : environment;
+---
+<Layout title={`${title} · Deployments · ${name}`} repo={{ name, tab: "code", code: "deployments", detail: found.detail, openPulls: found.openPulls }}>
+  <PageHeader title={title}><Fragment slot="description">Deployments newest first · <a href={deploymentsPath(name)}>Environments</a></Fragment></PageHeader>
+  {items.length === 0 ? (
+    <div class="empty stack"><p>{environment === undefined ? "No deployments yet." : `No deployments to ${environment}.`}</p></div>
+  ) : (
+    <>
+      <DataTable caption={`Deployments${environment === undefined ? "" : ` to ${environment}`}, newest first`} captionHidden>
+        <thead><tr><th scope="col">State</th>{environment === undefined && <th scope="col">Environment</th>}<th scope="col">Commit</th><th scope="col">Deployed</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
+        <tbody>
+          {items.map((d) => (
+            <tr>
+              <th scope="row" class="small">
+                <StateLabel kind="deployment" state={d.state} size="sm" />
+                {d.statusDescription !== "" && <span class="muted status-text">{d.statusDescription}</span>}
+                {d.description !== "" && <span class="desc">{d.description}</span>}
+              </th>
+              {environment === undefined && <td data-label="Environment" class="small"><a href={environmentPath(name, d.environment)}>{d.environment}</a></td>}
+              <td data-label="Commit" class="small nowrap"><Oid oid={d.sha} href={commitPath(name, d.sha)} /> <span class="ref"><span class="ref-t">{d.ref}</span></span>{d.task !== "deploy" && <span class="muted"> {d.task}</span>}</td>
+              <td data-label="Deployed" class="small nowrap"><Who name={d.creator.login} kind={d.creator.kind} size={16} /> <Time at={d.createdAt} /></td>
+              <td data-label="Links" class="small nowrap">
+                {webLink(d.environmentUrl) !== undefined && <a href={webLink(d.environmentUrl)} rel="nofollow noopener">View deployment<span class="sr-only"> {d.id}</span></a>}
+                {webLink(d.environmentUrl) !== undefined && webLink(d.logUrl) !== undefined && " · "}
+                {webLink(d.logUrl) !== undefined && <a href={webLink(d.logUrl)} rel="nofollow noopener">Log<span class="sr-only"> of deployment {d.id}</span></a>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </DataTable>
+      <Pagination label="Deployment pages" newest={before !== null ? here : undefined} older={older} />
+    </>
+  )}
+</Layout>
+<style>
+  /* Links in the cells are at least 24px tall (WCAG target size), also on the phone cards. */
+  td :global(a), th :global(a) { display: inline-block; min-height: 1.5rem; line-height: 1.5rem; }
+  th { font-weight: normal; }
+  .status-text { margin-inline-start: var(--space-2); overflow-wrap: anywhere; }
+  .desc { display: block; overflow-wrap: anywhere; }
+</style>

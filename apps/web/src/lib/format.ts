@@ -702,6 +702,15 @@ export function newBranchPath(repo: string, from: string): string {
 export const tagsPath = (repo: string) => `${repoPath(repo)}/tags`;
 /** The Releases list (newest first). */
 export const releasesPath = (repo: string) => `${repoPath(repo)}/releases`;
+/** The Deployments page: each environment with its newest deployment. */
+export const deploymentsPath = (repo: string) =>
+  `${repoPath(repo)}/deployments`;
+/**
+ * An environment's deployments, newest first, as GitHub's environment html_url names the page:
+ * `/<owner>/<repo>/deployments/activity_log?environments_filter=<name>`.
+ */
+export const environmentPath = (repo: string, name: string) =>
+  `${deploymentsPath(repo)}/activity_log?${new URLSearchParams({ environments_filter: name })}`;
 /** "Draft a new release", its tag filled in when it's given. */
 export const newReleasePath = (repo: string, tag?: string) =>
   `${releasesPath(repo)}/new${tag === undefined ? "" : `?${new URLSearchParams({ tag })}`}`;
