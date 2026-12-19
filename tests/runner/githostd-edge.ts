@@ -9,7 +9,7 @@
 // - a transcript is uploaded when a turn ends (a long turn also every 30 s, as the live view, until
 //   githost carries live chunks in memory), not per line;
 // - a runner with nothing changing sends no report, and writes no rows, between keepalives;
-// - a turn refused at the agent's budget is a hold: asleep (waiting, budget-spent), and funding the
+// - a turn refused at the agent's budget is a hold: asleep (waiting, budget), and funding the
 //   agent wakes it;
 // - a turn that ended on a usage limit sleeps at once, and githost wakes it when the limit resets,
 //   or a minute later if that has already passed;
@@ -601,7 +601,7 @@ async function main(): Promise<void> {
       );
       const rec = readFileSync(join(home, "records.jsonl"), "utf8");
       must(
-        rec.includes('"asleep":"budget-spent"'),
+        rec.includes('"asleep":"budget"'),
         `githostd didn't read a budget hold: ${grep(rec, "asleep")}`,
       );
       measure("wake, a turn held at the budget, asleep", await usesSince(t0));

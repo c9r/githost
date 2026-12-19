@@ -655,7 +655,7 @@ const BUDGET_EXCEEDED: &str = "budget_exceeded_error";
 /// How the conversation's last turn ended, when it ended without an answer.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TurnEnd {
-    /// Why, in githost's causes: `budget-spent`, `limit`, `provider-away`, `credential` or
+    /// Why, in githost's causes: `budget`, `limit`, `provider-away`, `credential` or
     /// `turn-refused`.
     pub cause: Cause,
     /// What the harness said, for people (at most 200 characters).
@@ -680,13 +680,6 @@ impl TurnEnd {
     /// githost, which a session with a timeout of 0 may never get.
     pub fn comes_back(&self) -> bool {
         self.until.is_some() || self.cause == Cause::BudgetSpent
-    }
-
-    /// When githost is to wake it from a limit, said at `now` (both epoch ms). A reset gone by
-    /// (it passed as the session was put to sleep, or while githost was away) is a minute from now:
-    /// githost schedules no wake for a time that has passed.
-    pub fn wakes_at(&self, now: i64) -> Option<i64> {
-        self.until.map(|u| u.max(now + 60_000))
     }
 
     /// Whether githost's gateway refused the call, rather than its plugin, which answers in githost's
@@ -975,13 +968,6 @@ mod tests {
         assert!(end(Cause::Limit, Some(1)).comes_back());
         assert!(!end(Cause::Limit, None).comes_back());
         assert!(!end(Cause::ProviderAway, None).comes_back());
-        // A reset still ahead is when it's woken; one gone by, a minute from now.
-        assert_eq!(
-            end(Cause::Limit, Some(900_000)).wakes_at(1_000),
-            Some(900_000)
-        );
-        assert_eq!(end(Cause::Limit, Some(500)).wakes_at(1_000), Some(61_000));
-        assert_eq!(end(Cause::Limit, None).wakes_at(1_000), None);
         let _ = std::fs::remove_file(&p);
     }
 }

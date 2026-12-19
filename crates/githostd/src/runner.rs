@@ -1423,7 +1423,7 @@ impl Runner {
                         s.agent.login,
                         e.cause.sentence()
                     ));
-                    report = Report::waiting(Some(e.cause), e.wakes_at(now() * 1000));
+                    report = Report::waiting(Some(e.cause), e.until);
                     None
                 }
                 // Failed for good: said, and githost doesn't wake it again (it would fail again).
@@ -3787,20 +3787,10 @@ impl Runner {
         {
             return Ok(json!({ "ok": true, "note": "not running on this runner" }));
         }
-        // A stop is a suspension unless githost says it's a cancel.
-        let cause = match job.cause.as_deref().and_then(Cause::from_name) {
-            Some(Cause::Canceled) => Cause::Canceled,
-            _ => Cause::Suspended,
-        };
-        let verb = if cause == Cause::Canceled {
-            "canceled"
-        } else {
-            "stopped"
-        };
         self.end(
             &session,
-            cause,
-            &format!("{verb} by {}", job.by.as_deref().unwrap_or("githost")),
+            Cause::Stopped,
+            &format!("stopped by {}", job.by.as_deref().unwrap_or("githost")),
         )
     }
 
@@ -4541,7 +4531,7 @@ impl Runner {
                         let v = self
                             .end(
                                 &sid,
-                                Cause::Canceled,
+                                Cause::Stopped,
                                 "ended: githost doesn't expect it to run",
                             )
                             .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
