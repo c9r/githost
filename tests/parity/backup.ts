@@ -93,7 +93,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:191",
       check:
         "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
-      system: "apps/repo/src/export/restore-ops.ts:80",
+      system: "apps/repo/src/export/restore-ops.ts:84",
       anchor: "const m = RestoreSql.restorable(body, EXPORT_FORMAT);",
       status: "same",
       how: "RepoService reads at most 4 MiB (413 past it); RestoreSql.restorable checks the format first, then the shape, 400 before anything is staged. An export from a newer githost is 409, as is a repository that isn't empty. An older export is carried forward as main's was: the commit rebuilds each aspect that owns an exported table at the export's migrations, puts the rows in, then applies the migrations the export predates over them (test/export.test.ts).",
@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:567",
+      system: "apps/api/src/rest/rest-ops.ts:579",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
