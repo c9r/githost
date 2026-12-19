@@ -926,6 +926,11 @@ interface FileGrid {
   readonly page: Projects.ViewPage;
   /** Each view's slug, in the views' order (a view's number is its place here, from 1): its address. */
   readonly slugs: readonly string[];
+  /** The files it's drawn from: the schema's and views.yaml's paths, null where it uses the default. */
+  readonly sources: {
+    readonly schema: string | null;
+    readonly views: string | null;
+  };
   /** views.yaml's warnings, and the schema's. */
   readonly warnings: readonly string[];
   /** Where a saved view goes: this project's own views.yaml. */

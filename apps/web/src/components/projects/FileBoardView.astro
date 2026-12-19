@@ -14,6 +14,7 @@ import RoadmapLayout from "./RoadmapLayout.astro";
 import SlicePanel from "./SlicePanel.astro";
 import ViewBar from "./ViewBar.astro";
 import type { FileBoardPage } from "../../lib/projects/file-board-page";
+import { blobPath, repoPath } from "../../lib/format";
 import type { LayoutProps } from "../../lib/projects/layout";
 import type { Grid } from "@githost/repo/projects";
 
@@ -26,14 +27,22 @@ const { view, frame } = p;
 const props = (read: Grid): LayoutProps<Grid> => ({ project: p.project, view, read, href: p.href, can: p.can, gap: p.gap, marked: undefined });
 const filtered = (frame.applied.filter ?? "") !== "";
 const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.layout !== "roadmap";
-const title = project === "" ? "Board" : project.split("/").at(-1) ?? project;
+// A folder's board is named by its folder, the repository's by the repository (design-chief).
+const heading = project === "" ? name : `${name}: ${project.split("/").at(-1) ?? project}`;
+const branch = (board.repo.defaultBranch ?? "").replace(/^refs\/heads\//, "");
+const fileHref = (path: string) => blobPath(name, branch, path);
+const { schema, views } = board.sources;
 ---
-<Layout title={`${view.name} · ${title} · ${name}`} repo={{ name, tab: "projects", detail: board.repo, openPulls: board.openPulls }}>
+<Layout title={`${view.name} · ${heading}`} repo={{ name, tab: "projects", detail: board.repo, openPulls: board.openPulls }}>
   <div class="pj stack">
     <header class="pj-head">
       <div class="pj-head-line">
-        <h1 class="pj-title">{project === "" ? "Board" : project}</h1>
+        <h1 class="pj-title">{heading}</h1>
       </div>
+      <p class="pj-desc muted small fb-from">
+        <span>From the issue files in <a href={repoPath(name)}>{name}</a></span>
+        {[schema, views].flatMap((f) => (f === null ? [] : [f])).map((f) => <a href={fileHref(f)}>{f.split("/").at(-1)}</a>)}
+      </p>
     </header>
     {board.pending && <p class="flash flash-attention small" role="status">Reading the board from the latest push: reload in a moment.</p>}
     {board.warnings.length > 0 && (
@@ -64,3 +73,8 @@ const title = project === "" ? "Board" : project.split("/").at(-1) ?? project;
     </div>
   </div>
 </Layout>
+<style>
+  /* The source, then the files that set it out, a dot between each. */
+  .fb-from { display: flex; flex-wrap: wrap; column-gap: var(--space-2); margin: 0; }
+  .fb-from > * + *::before { content: "·"; margin-inline-end: var(--space-2); color: var(--fg-muted); }
+</style>

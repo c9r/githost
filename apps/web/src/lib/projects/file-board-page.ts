@@ -26,6 +26,8 @@ export interface FileBoardPage {
   /** A view's address, by its number. */
   readonly tabHref: (n: number) => string;
   readonly warnings: readonly string[];
+  /** The schema's and views.yaml's paths, null where the board uses the default. */
+  readonly sources: { readonly schema: string | null; readonly views: string | null };
   /** The record is behind the latest push: the page says so. */
   readonly pending: boolean;
   /** The project has more issue files than the board reads. */
@@ -99,6 +101,7 @@ export async function fileBoardPage(
     page,
     tabHref: (n) => fileViewPath(name, project, read.slugs[n - 1] ?? "board"),
     warnings: read.warnings,
+    sources: read.sources,
     pending: read.pending,
     truncated: read.truncated,
   };

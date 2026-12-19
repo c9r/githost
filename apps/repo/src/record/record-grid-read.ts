@@ -305,6 +305,10 @@ async function fileGrid(
     slugs: views.views.length > 0 ? views.views.map((v) => v.slug) : ["board"],
     warnings: [...read.schema.warnings, ...views.warnings],
     viewsFile: views.own,
+    sources: {
+      schema: read.schema.source === "default" ? null : read.schema.source,
+      views: views.source,
+    },
     pending:
       read.pending ||
       (read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip),
