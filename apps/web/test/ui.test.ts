@@ -5090,7 +5090,7 @@ void describe("server rendering", () => {
       /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
     assert.match(
       triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
-      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach agents/,
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach an organization's agents/,
     );
     assert.ok(
       page.indexOf('id="people-read"') <
