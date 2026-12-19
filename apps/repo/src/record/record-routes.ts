@@ -119,10 +119,12 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: read,
     // can() 1; the directory, naming numbered issues' assignees, 1 when any has one.
     subrequests: 2,
-    // The root's schema, a seek of at most limit + 1 index entries for numbered issues and for each
-    // open state and none (record-top.ts), and the rows of the cards shown: measured in
-    // test/record-top.test.ts at the default limit of 3.
-    rows: { read: 40, written: 0 },
+    // The root's schema (a few rows), then from the indexes (record-top.ts) limit + 1 entries in all
+    // plus each seek's first, a seek for each of at most TOP_STATES (8) open states and none: at
+    // ?limit=10, 11 + 2 × 10. Then the shown cards' rows, numbers and assignees: 11 each, and a
+    // numbered issue's assignees (GitHub's 10 each). Home asks for 3, measured in
+    // test/record-top.test.ts at ≤ 20.
+    rows: { read: 200, written: 0 },
     summary:
       "The top of the repository's own order (contents:read): the open cards of its root board with the lowest ranks, ?limit= 1 to 10 (3 by default), in the order Home's \"What comes first\" shows them (rank, then project depth, then path), each card's path, project, number, title, state, rank and assignees, and whether more follow. From two indexes, so its reads don't grow with the number of issues. `indexed` false, and no cards, where the root's schema names its state or rank by other keys than the default's: read the board. Record.Top.",
   },

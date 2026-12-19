@@ -234,7 +234,9 @@ describe("GET /record/top", () => {
             sql
               .exec("EXPLAIN QUERY PLAN " + RecordTop.FILES_TOP(true), 4)
               .toArray(),
-            sql.exec("EXPLAIN QUERY PLAN " + RecordTop.ISSUES_TOP, 4).toArray(),
+            sql
+              .exec("EXPLAIN QUERY PLAN " + RecordTop.ISSUES_TOP, "todo", 4)
+              .toArray(),
           ].map((rows) => rows.map((r) => String(r["detail"])).join(" | "));
           expect(plans[0]).toContain("USING INDEX record_files_top");
           expect(plans[1]).toContain("USING INDEX record_files_top");
@@ -251,6 +253,25 @@ describe("GET /record/top", () => {
     expect(used[0]).toBeLessThanOrEqual(rows.read);
     // Architect's bound for Home: ≤ 20 rows a repository.
     expect(used[0]).toBeLessThanOrEqual(20);
+  });
+
+  it("passes over open issues moved to the closed column without reading them", async () => {
+    await withCollab((access) => {
+      const { sql } = access.context;
+      // More open issues in Done, below every real card, than a top of 3 reads.
+      for (let k = 0; k < 8; k++) issue(sql, "open", String(-100 + k), "done");
+      const a = issue(sql, "open", "1");
+      const b = issue(sql, "open", "2", "doing");
+      file(sql, "issues/c.md", "", { state: "todo", rank: 3 });
+      file(sql, "issues/d.md", "", { state: "todo", rank: 4 });
+      const top = RecordTop.readTop(sql, "issues", 3);
+      expect(top.cards.map((c) => c.path)).toEqual([
+        "#" + String(a),
+        "#" + String(b),
+        "issues/c.md",
+      ]);
+      expect(top.more).toBe(true);
+    });
   });
 
   it("leaves a schema that renames its state or rank to the board", async () => {
