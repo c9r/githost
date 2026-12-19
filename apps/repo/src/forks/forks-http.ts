@@ -165,17 +165,22 @@ async function routeForks(
       const body = await readObject(request);
       const head = body["head"];
       const packs = body["packs"] ?? [];
-      const lent = body["lent"];
-      // Who deleted it: null when not known (a head-gone queued before it was kept).
+      const live = body["live"];
+      const seq = body["seq"];
+      // Who did it: null when not known (a head-gone queued before it was kept).
       const by = (body["by"] ?? null) === null ? null : actorOf(body["by"]);
       if (
         !isId(head) ||
         !isLentPacks(packs) ||
-        typeof lent !== "boolean" ||
+        typeof live !== "boolean" ||
+        typeof seq !== "number" ||
+        !Number.isSafeInteger(seq) ||
         by === undefined
       )
-        return Parse.contract("head-gone takes {head, packs?, lent, by?}");
-      return json(ForksOps.headGone(access, head, packs, lent, by, now));
+        return Parse.contract("head-gone takes {head, live, seq, packs?, by?}");
+      return json(
+        ForksOps.headGone(access, { head, live, seq, packs, by }, now),
+      );
     }
     case "/forks/synchronized": {
       return json(

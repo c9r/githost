@@ -165,6 +165,18 @@ interface ForkSynchronizedAnswer {
   readonly open: number;
 }
 
+/** What a head repository tells a base of itself: deleted, or `live` again. */
+interface ForkHeadGone {
+  readonly head: number;
+  readonly live: boolean;
+  /** Its own event that did it: a base that heard a later one ignores this. */
+  readonly seq: number;
+  /** A deleted one's packs, but the base's own: what its pulls there are adopted from. */
+  readonly packs: readonly ForkPack[];
+  /** Who did it; null: not known. */
+  readonly by: Repo.Actor | null;
+}
+
 /** POST /forks/head-gone's answer: pulls marked now; `more` when the base has others to mark. */
 interface ForkHeadGoneAnswer {
   readonly marked: number;
@@ -208,6 +220,7 @@ export type {
   ForkCreateBody as CreateBody,
   ForkCreated as Created,
   ForkInit as Init,
+  ForkHeadGone as HeadGone,
   ForkHeadGoneAnswer as HeadGoneAnswer,
   ForkLent as Lent,
   ForkLoan as Loan,

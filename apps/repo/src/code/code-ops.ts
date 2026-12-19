@@ -530,6 +530,21 @@ async function readAction(
   try {
     return { ok: true, value: await answerOf(call, action, params) };
   } catch (error) {
+    // A pull whose fork was deleted, its head not kept here: what happened, never the engine's missing object.
+    const gone =
+      read.pull === null
+        ? null
+        : PullsSql.headGoneWhy(
+            read.context.sql,
+            read.context.entity.repoId,
+            read.pull,
+          );
+    if (gone !== null)
+      return {
+        ok: false,
+        status: 409,
+        value: { error: gone, type: "head-gone" },
+      };
     const id =
       error instanceof HttpError && error.status === 502
         ? namedAbsent(error.message, params)
