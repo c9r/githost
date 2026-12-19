@@ -80,7 +80,8 @@ jobs:
         run: |
           mkdir -p dist
           for target in $TARGETS; do
-            cargo build --release --locked -p githostd --target "$target"
+            # What makes it say a plain version: it doesn't compile if this isn't Cargo.toml's.
+            GITHOSTD_RELEASE="$VERSION" cargo build --release --locked -p githostd --target "$target"
             d="$RUNNER_TEMP/$target"; mkdir -p "$d"
             cp "target/$target/release/githostd" "$d/$PROGRAM"
             strip "$d/$PROGRAM"
@@ -98,9 +99,9 @@ jobs:
               x86_64-apple-darwin) arch -x86_64 /usr/bin/true 2> /dev/null || { echo "no Rosetta here: $target isn't tried"; continue; } ;;
               *-linux-musl) if ldd "$t/$PROGRAM" 2>&1 | grep '=>'; then echo "::error::it needs the system's libraries"; exit 1; fi ;;
             esac
-            said="$("$t/$PROGRAM" 2>&1 || true)"
+            said="$("$t/$PROGRAM" --version)"
             echo "$target: $said"
-            case "$said" in *usage:*) ;; *) exit 1 ;; esac
+            [ "$said" = "githostd $VERSION" ] || { echo "::error::it says $said"; exit 1; }
           done
       - uses: actions/upload-artifact@v7
         with:
