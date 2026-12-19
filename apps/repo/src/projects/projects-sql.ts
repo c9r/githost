@@ -14,6 +14,7 @@ import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
 import migration0011 from "../../migrations/projects/0011-item-counts.sql";
+import migration0012 from "../../migrations/projects/0012-iteration-start.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -38,6 +39,12 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
   { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
+  {
+    aspect: "projects",
+    version: 12,
+    name: "iteration-start",
+    sql: migration0012,
+  },
 ];
 
 // ---- the Project ----
@@ -227,28 +234,46 @@ function iterationWindow(
   return all.filter((i) => keep.has(i));
 }
 
+/** At most this many iterations active on one day are kept (they can overlap, each its own length). */
+const KEPT_ACTIVE = 5;
+
 /**
- * Every iteration field `fieldId` holds, in startDate order. A seek on the primary key's field_id,
- * but it reads each of the field's rows: field_iterations has no index on start_date to seek the
- * window by, so the window is taken here, after the read (iterationWindow).
+ * A field's window on `day` (iterationWindow's), read on field_iterations_start in its order with a
+ * LIMIT, so it doesn't grow with the iterations the field has had: the next KEPT_UPCOMING to start,
+ * and the latest KEPT_ACTIVE + KEPT_COMPLETED to have started, of which the active ones and the last
+ * KEPT_COMPLETED to end are kept. Two reads, each at most its LIMIT's rows.
  */
-function iterationsOf(
+function keptIterationsOf(
   sql: SqlStorage,
   fieldId: number,
+  day: string,
 ): Projects.FieldIteration[] {
-  return sql
+  const upcoming = sql
     .exec<IterationRow>(
-      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations WHERE field_id = ?",
+      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
+        "WHERE field_id = ? AND start_date > ? ORDER BY start_date, iteration_id LIMIT ?",
       fieldId,
+      day,
+      KEPT_UPCOMING,
     )
     .toArray()
-    .map(iterationOfRow)
-    .sort(byStart);
+    .map(iterationOfRow);
+  const started = sql
+    .exec<IterationRow>(
+      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
+        "WHERE field_id = ? AND start_date <= ? ORDER BY start_date DESC, iteration_id DESC LIMIT ?",
+      fieldId,
+      day,
+      KEPT_ACTIVE + KEPT_COMPLETED,
+    )
+    .toArray()
+    .map(iterationOfRow);
+  return iterationWindow([...started, ...upcoming].sort(byStart), day);
 }
 
 /**
  * The fields `rows` name, with their options (one read, whatever the count) and each iteration
- * field's kept window of iterations on `day` (one read per iteration field, iterationsOf): every
+ * field's kept window of iterations on `day` (two bounded reads per iteration field, keptIterationsOf): every
  * field's (the wake's fill, which reads every option) or one field's (fieldChanged), on the tables'
  * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
  * index gives would read each row twice (its sort's), so they're put in order here.
@@ -299,7 +324,7 @@ function fieldsOf(
           : {
               startDay: config.startDay,
               duration: config.duration,
-              iterations: iterationWindow(iterationsOf(sql, r.field_id), day),
+              iterations: keptIterationsOf(sql, r.field_id, day),
             },
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -606,10 +631,11 @@ function writeIterations(
     JSON.stringify({ startDay: c.startDay, duration: c.duration }),
     fieldId,
   );
-  // The field's rows, read whole (iterationsOf) to find today's window: a write's, not a read's.
+  // What a client was shown of the field today (its kept window): only those, and the ones the patch
+  // names, are replaced; every older one stays.
   const seen = [
     ...new Set([
-      ...iterationWindow(iterationsOf(sql, fieldId), today()).map((i) => i.id),
+      ...keptIterationsOf(sql, fieldId, today()).map((i) => i.id),
       ...c.iterations.map((i) => i.id),
     ]),
   ];
