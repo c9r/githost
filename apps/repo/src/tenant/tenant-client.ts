@@ -419,6 +419,27 @@ async function tenantRoles(
   ).json<Reach.RolesAnswer>();
 }
 
+/** `GET /reach/mentioned` (api or web `reach`, on the viewer's seal). 400 `chain-too-long` past MAX_CHAIN. */
+async function tenantMentioned(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.MentionedQuery,
+): Promise<Reach.MentionedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/mentioned" +
+        query({
+          repoId: q.repoId,
+          agentId: q.agentId,
+          chain: q.chain.join(","),
+        }),
+    )
+  ).json<Reach.MentionedAnswer>();
+}
+
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
 async function tenantTeamsWhich(
   access: Tenant.DomainAccess,
@@ -1753,6 +1774,7 @@ export {
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
+  tenantMentioned as mentioned,
   bulkTenantAccess as bulkAccess,
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,

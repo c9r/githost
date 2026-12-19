@@ -816,6 +816,22 @@ async function sessionRoutes(
         prunedBefore: null,
       }),
     );
+  // What a comment box reads of it: its live session (s2, else its own) and whether it's spent.
+  if (method === "GET" && path === "/session/reach") {
+    const live = record(byId.s2 ?? Object.values(byId)[0]);
+    return json(
+      JSON.stringify({
+        ownerId: 101,
+        creatorId: 101,
+        chain: [101],
+        grant: null,
+        session: { state: live.state, goal: live.goal },
+        exhausted: false,
+        manage: true,
+        sees: true,
+      }),
+    );
+  }
   if (method === "GET" && path.startsWith("/session/")) {
     const one = byId[decodeURIComponent(path.slice("/session/".length))];
     return one === undefined ? notFound() : json(JSON.stringify(one));
