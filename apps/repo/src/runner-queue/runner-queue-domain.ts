@@ -717,4 +717,4 @@ class RunnerQueueDomain extends DurableObject<Env> {
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
 meterRows(RunnerQueueDomain);
 
-export { MIGRATIONS, RunnerQueueDomain };
+export { MIGRATIONS, POLICIES, RunnerQueueDomain };

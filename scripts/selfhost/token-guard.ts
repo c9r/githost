@@ -36,7 +36,32 @@ export const GUARD_UNSURE = 8;
  * December 17's fault answered, 404 to every token, is still a failure.
  */
 export const unsure = (c: Checked): boolean =>
-  !c.ok && /^HTTP 429\b/.test(c.detail);
+  !c.ok && (c.alone === true || /^HTTP 429\b/.test(c.detail));
+
+/**
+ * The deploying agent's ask, with a second account as witness. One account in trouble (suspended, its token
+ * revoked, its object faulty) answers just as December 17's fault did, when every account answered 404. So when the
+ * deploying account fails, the witness is asked: if it signs in, the failure is that account's alone and counts
+ * neither way; if it fails too, it's everyone's. Without a witness, the deploying account's failure is taken for
+ * everyone's.
+ */
+export function witnessed(
+  ask: () => Promise<Checked>,
+  witness: (() => Promise<Checked>) | undefined,
+): () => Promise<Checked> {
+  return async () => {
+    const c = await ask();
+    if (c.ok || unsure(c) || witness === undefined) return c;
+    const w = await witness();
+    return w.ok
+      ? {
+          ...c,
+          alone: true,
+          detail: `${c.detail}; the witness account signs in, so it's this account alone`,
+        }
+      : c;
+  };
+}
 
 /** One ask: `GET https://<host>/api/v3/user` with the token, which must answer 200 and a login. */
 export async function checkUser(host: string, token: string): Promise<Checked> {

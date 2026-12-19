@@ -482,7 +482,13 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
       i.file?.author ??
       i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
       null;
-    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+    return {
+      login: null,
+      name: named ?? "ghost",
+      kind: null,
+      pushed_by: null,
+      ...claimOf(i.file?.claimed, null),
+    };
   }
   const author = who(i.author.accountId);
   return {
@@ -490,8 +496,21 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
     name: author.login,
     kind: author.type === "Bot" ? "agent" : "user",
     pushed_by: null,
+    ...claimOf(i.file?.claimed, author.login),
   };
 }
+
+/**
+ * The name a file's commit gives, where it's someone other than who pushed it (`login`): a claim,
+ * said as one. A name that's the pusher's own login says nothing more, so it isn't one.
+ */
+export const claimOf = (
+  name: string | undefined,
+  login: string | null,
+): { claimed?: string } =>
+  name === undefined || name.trim().toLowerCase() === login?.toLowerCase()
+    ? {}
+    : { claimed: name };
 
 /**
  * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,

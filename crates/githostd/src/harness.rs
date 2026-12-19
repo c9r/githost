@@ -103,6 +103,9 @@ pub struct Claude {
     pub program: String,
     pub plugin_dir: Option<PathBuf>,
     pub permission_mode: Option<String>,
+    /// What the config's `permission_mode` was, when githostd changed it to `acceptEdits` for a
+    /// person's computer (see `Runner::new`). None when it stood as set.
+    pub mode_changed_from: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub resume_repeats_flags: bool,

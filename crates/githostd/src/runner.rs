@@ -1327,6 +1327,10 @@ fn after_copied(copy: &[u8], copied: &[u8]) -> u64 {
 /// How long after its launch a session may take to be listed as alive.
 const LAUNCH_SECS: i64 = 5;
 
+/// On a person's computer, Claude Code's tools that write files: off, so that every write goes
+/// through the shell, which the sandbox holds to the agent's folder.
+const WALLED_DENY: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
 impl Runner {
     pub fn new(
         home: PathBuf,
@@ -1340,10 +1344,22 @@ impl Runner {
             .unwrap_or_default();
         let login = adopt_login(&home, &person_home());
         let cfg_secrets = crate::secrets::usable(&cfg.pass_env);
+        // On a person's computer every session is walled (walls.rs), and runs in `acceptEdits`
+        // whatever the config asked, with Claude Code's own file-writing tools off (WALLED_DENY),
+        // so every write goes through the sandboxed shell. githostd says so at startup when it
+        // changed the mode. (`default` and `dontAsk` are no use with nobody there to answer, and
+        // the others let a session do what the walls are there to stop.)
+        let (permission_mode, mode_changed_from) =
+            match (cfg.container.is_none(), cfg.permission_mode.as_deref()) {
+                (true, None | Some("acceptEdits")) => (Some("acceptEdits".to_string()), None),
+                (true, Some(_)) => (Some("acceptEdits".to_string()), cfg.permission_mode.clone()),
+                (false, _) => (cfg.permission_mode.clone(), None),
+            };
         let claude = Claude {
             program: cfg.claude.clone(),
             plugin_dir: cfg.plugin_dir.clone(),
-            permission_mode: cfg.permission_mode.clone(),
+            permission_mode,
+            mode_changed_from,
             model: cfg.model.clone(),
             effort: cfg.effort.clone(),
             setting_sources: cfg.setting_sources.clone(),
@@ -2134,7 +2150,24 @@ impl Runner {
             let f = dir.join("walls.json");
             crate::util::write_private(&f, &serde_json::to_vec_pretty(&w).unwrap())
                 .map_err(|e| format!("{}: {e}", f.display()))?;
-            let (hidden, own) = w.sandbox(&addr);
+            let (mut hidden, own) = w.sandbox(&addr);
+            // Claude Code's shared scratch, mounted into every session the same: kept out of the
+            // shell both ways, so no agent plants there for another (walls.rs `shared_tmp`).
+            // Not one that holds githostd's folder or the session's own, as it might where someone
+            // keeps githostd under /tmp: that would hide the agent's folder from it.
+            let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            let ours = [real(&self.home), real(&s.workdir), real(&tmp)];
+            let shared_tmp: Vec<String> = crate::walls::shared_tmp()
+                .into_iter()
+                .filter(|d| {
+                    let d = real(Path::new(d));
+                    !ours.iter().any(|o| o.starts_with(&d))
+                })
+                .collect();
+            hidden.extend(shared_tmp.iter().cloned());
+            if let Some(dw) = sandbox["filesystem"]["denyWrite"].as_array_mut() {
+                dw.extend(shared_tmp.iter().map(|d| json!(d)));
+            }
             sandbox["filesystem"]["denyRead"] = json!(hidden);
             sandbox["filesystem"]["allowRead"] = json!(own);
             sandbox["allowUnsandboxedCommands"] = json!(false);
@@ -2168,7 +2201,25 @@ impl Runner {
             // It would make a folder the session can write the one whose settings, and hooks,
             // Claude Code takes. git's own worktrees work from its shell.
             deny.push("EnterWorktree".into());
-            settings["permissions"] = json!({ "deny": deny });
+            // Claude Code's tools that write files run outside the sandbox, so nothing at the system's
+            // level keeps where they write. Off, every write goes through the shell, which the sandbox
+            // holds to the agent's folder. The first prompt says so (`prompt`).
+            deny.extend(WALLED_DENY.iter().map(|t| t.to_string()));
+            // Linux shows every process's environment under /proc, other sessions' too: a rule, as
+            // well as the guard.
+            if cfg!(target_os = "linux") {
+                deny.push("Read(//proc/**)".into());
+            }
+            settings["permissions"] = json!({
+                "deny": deny,
+                // What a session does unasked. Its commands are the sandbox's to hold; reading
+                // outside its folder is reading what the person can, which isn't hidden; and
+                // githost's tools and the web are its work. The deny rules above win over these.
+                "allow": ["Bash", "Read", "WebFetch", "WebSearch", "mcp__githost"],
+                // Nobody is here to answer, so a prompt is a refusal, not a wait.
+                "defaultMode": "acceptEdits",
+                "denyInsteadOfPrompting": true
+            });
         }
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox, for every session, Remote Control's included: a
@@ -2731,6 +2782,13 @@ impl Runner {
         // sat blocked).
         p += "\nNo one watches this terminal. When you need a person, ask on githost (a comment \
               on your goal, or a mention), then end your turn: their answer wakes you.";
+        // On a person's computer the file tools don't write (WALLED_DENY), and an agent that
+        // isn't told tries them and is refused again and again.
+        if self.cfg.container.is_none() {
+            p += "\nOn this computer Claude Code's Write, Edit and NotebookEdit tools are turned off, \
+                  so the sandbox holds every write: write and edit files with your shell (a heredoc, \
+                  sed, a script), inside your own folder. Reading and searching work as usual.";
+        }
         // In a container only the home is kept across sleeps, and Claude Code's own guidance sends
         // scratch work to $CLAUDE_JOB_DIR/tmp, which isn't: agents cloned and built venvs there and
         // remade them at every wake, leaving the runner's clones unused (sh-sysdog's break-it run 3).
@@ -5388,6 +5446,15 @@ impl Runner {
             let w = format!(
                 "Claude Code doesn't trust {} yet, so `claude --bg` will refuse to start sessions there: run `githostd trust`",
                 root.display()
+            );
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
+        if let Some(was) = &self.claude.mode_changed_from {
+            let w = format!(
+                "sessions here run in acceptEdits, not the {was} this computer was set to: on a \
+                 person's own computer githostd uses acceptEdits for every session. Set \
+                 permission_mode to acceptEdits in config.json, or remove it, to stop this warning"
             );
             record(&self.home, json!({ "warning": w }));
             self.warnings.lock().unwrap().push(w);

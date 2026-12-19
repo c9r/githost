@@ -46,7 +46,8 @@ protocols v0 and v2. You can push from a shallow clone. Only a repository that d
 history below it, such as a new empty one, refuses the push: run `git fetch --unshallow` first.
 
 Every ref update, from a push, a merge or a release, is in the repository's **Activity**, with who
-made it, whatever its commits claim.
+made it, whatever its commits claim. Its page, `/<owner>/<repo>/activity`, lists recent pushes and branches
+made and deleted; **Recent activity** on the Overview links to it.
 
 ## Branches in the browser
 
