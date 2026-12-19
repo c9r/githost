@@ -22,6 +22,7 @@ import { SubrequestBudgetExceeded } from "../budget";
 import { agentsSaid, readsOf, type AgentSaid } from "./agents";
 import { orderRepos, readOrders, type Order } from "./order";
 import { agentsOwned, issuesReadable } from "./whose";
+import { failingOf, type Failing } from "./failing";
 import { homeRow, type HomeRow } from "./row";
 import { feedSeen } from "../inbox/read";
 import { people, type People } from "../repo/collab";
@@ -89,6 +90,8 @@ export interface Home {
   readonly orders: readonly Order[] | Unread;
   /** Whether any agent's words name an issue: without one, Home can't tell which order the work is in. */
   readonly named: boolean;
+  /** The repositories the work is in whose default branch is failing (./failing.ts); UNREAD where it failed. */
+  readonly failing: readonly Failing[] | Unread;
   /** Names the agents' ids (and the rest Home read). */
   readonly who: People;
 }
@@ -166,16 +169,21 @@ export async function readHome(s: Services): Promise<Home> {
     orUnread(readOrders(s, named)),
     people(s, [...owners, ...told.map((a) => a.agentId), ...reviewIds(listed)]),
     repoNames(s, [...listed.map((e) => e.repoId)]),
+    // The repositories the work is in: those the agents' words name, then those of the open pull
+    // requests. One read says which the viewer reads, and whether each one's default branch passes.
     orUnread(
       readableRepos(s, [
-        ...new Set(told.flatMap((a) => a.said?.issue?.repoId ?? [])),
+        ...new Set([
+          ...told.flatMap((a) => a.said?.issue?.repoId ?? []),
+          ...listed.map((e) => e.repoId),
+        ]),
       ]),
     ),
   ]);
   // Unread, no issue is named: the words still show.
   const agents = issuesReadable(
     told,
-    readable === UNREAD ? new Map<number, string>() : readable,
+    readable === UNREAD ? new Map<number, string>() : readable.names,
   );
 
   // Whom the viewer answers for: every agent whose words they read, silent ones too, and any other
@@ -217,6 +225,7 @@ export async function readHome(s: Services): Promise<Home> {
     readBackTo: saying.readBackTo,
     orders,
     named: named.length > 0,
+    failing: readable === UNREAD ? UNREAD : readable.failing,
     who,
   };
 }
@@ -240,12 +249,18 @@ export async function firstRunOf(s: Services): Promise<boolean | null> {
   );
 }
 
-/** Of `ids` (the first MAX_READABLE), the repositories the viewer reads now, each by its `owner/name`: one readable read, none for none. */
+/**
+ * Of `ids` (the first MAX_READABLE), the repositories the viewer reads now, each by its `owner/name`,
+ * and those whose default branch is failing: one readable read, none for none.
+ */
 export async function readableRepos(
   s: Services,
   ids: readonly number[],
-): Promise<ReadonlyMap<number, string>> {
-  if (ids.length === 0) return new Map();
+): Promise<{
+  readonly names: ReadonlyMap<number, string>;
+  readonly failing: readonly Failing[];
+}> {
+  if (ids.length === 0) return { names: new Map(), failing: [] };
   const found = await s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
@@ -254,12 +269,15 @@ export async function readableRepos(
       ids: ids.slice(0, ReadsClient.MAX_READABLE),
     });
   });
-  return new Map(
-    found.found.map((f) => [
-      f.repo.repoId,
-      `${f.repo.ownerLogin}/${f.repo.name}`,
-    ]),
-  );
+  return {
+    names: new Map(
+      found.found.map((f) => [
+        f.repo.repoId,
+        `${f.repo.ownerLogin}/${f.repo.name}`,
+      ]),
+    ),
+    failing: failingOf(found.found.map((f) => f.repo)),
+  };
 }
 
 /** Where a decision is decided (lib/account/at-work.ts, until decisions leave githost): the pull request, issue or run it's about. */

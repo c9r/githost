@@ -2438,6 +2438,7 @@ async function fakeTenant(
               modelsAllowed: null,
               effortMax: null,
             },
+            machine: null,
             status: null,
             changedAt: 0,
             saidAt: 0,
