@@ -195,6 +195,18 @@ interface MergeRequest {
   readonly sha?: Repo.Oid | undefined;
 }
 
+/** PUT /pulls/:n/update-branch: how, and the head the caller saw, refused when it moved. */
+interface UpdateBranch {
+  readonly method: "merge" | "rebase";
+  readonly expected?: Repo.Oid | undefined;
+}
+
+/** The head branch updated: its new tip, and how. */
+interface UpdatedBranch {
+  readonly oid: Repo.Oid;
+  readonly method: UpdateBranch["method"];
+}
+
 /** A merge done: the base's new tip, and how it moved there. */
 interface MergeDone {
   readonly ok: true;
@@ -264,5 +276,7 @@ export type {
   RequiredCheck,
   AutoMergeEnable,
   MergeBox,
+  UpdateBranch,
+  UpdatedBranch,
 };
 export { MAX_CONFLICT_PATHS };

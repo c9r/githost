@@ -432,6 +432,22 @@ nothing was skipped) is `{"pattern", "skipped": [{"rule", "reason"}], "checks": 
 passed at the head. The same `bypass` is on the pull request's `merged` event (issue events and
 the timeline), shown on its page, and written to the repository's audit log with the merger.
 
+#### `PUT /api/v3/repos/:owner/:repo/pulls/:number/update-branch`
+
+`{"expected_head_sha"?, "update_method"?: "merge"|"rebase"}` → `202 {"message", "url"}`: the base's
+latest commits brought into the head branch, by a merge commit whose author is the caller, or with
+`rebase` by replaying the head's commits on the base. `update_method` is ours: GitHub takes it only
+in GraphQL (`updatePullRequestBranch`, which `gh pr update-branch` sends, is served too). The branch
+has moved when this answers.
+
+It is judged as the caller's push to the head branch would be: write access to it, its protection
+rule (a rebase is a force push; linear history takes no merge commit), push hooks and push
+protection. A caller limited to some paths may update a pull request whose whole change is inside
+them. The new commit's workflow runs get no secrets that whoever pushed the head couldn't give them,
+nor whoever pushed the base when it isn't the default branch. 422 when `expected_head_sha` isn't the head, when the base has no new commits, when the two
+conflict, and when the pull request is closed; 409 when the branch moved meanwhile. Not served yet:
+a head branch in a fork (422), which is updated in the fork.
+
 #### `PUT|DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge`
 
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.

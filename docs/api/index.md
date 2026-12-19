@@ -118,6 +118,7 @@ Each part's endpoints:
 - [Accounts](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
 - [Repositories API](repositories.md): Creating and administering repositories, export, restore and imports, branch protection, roles, and reading refs, the ref log, history and content.
 - [Releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
+- [Deployments](deployments.md): Deployments of a commit to an environment, their statuses, and environments, in GitHub's v3 shapes.
 - [Code and search API](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
 - [Issues and pull requests API](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
 - [Provenance API](provenance.md): who pushed what, for whom, and the sessions behind it.

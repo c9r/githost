@@ -2,7 +2,7 @@
 // the title and text, labels, assignees, milestone. Each page posts back to itself, then
 // redirects (303) with `done=` or `failed=` so a reload never repeats an action.
 import { HttpError } from "@githost/lib/http-error";
-import { ApiError, type Api } from "./api";
+import { ApiError } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS, names } from "./collab";
@@ -35,7 +35,7 @@ export interface IssueUpdate {
 
 /**
  * The writes the shared forms make on one issue or pull request's conversation: repo's issues
- * client (lib/repo/collab-writes.ts), or the gateway's for a page not yet ported.
+ * client (lib/repo/collab-writes.ts).
  */
 export interface IssueWrites {
   /** A comment. Who it mentions is read from its text; who wrote it decides how each agent hears it. */
@@ -53,34 +53,6 @@ export interface IssueWrites {
   setParent(to: number | null, from: number | null): Promise<void>;
 }
 
-/** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
-export function gatewayIssueWrites(
-  api: Api,
-  repo: string,
-  n: string,
-): IssueWrites {
-  return {
-    comment: (body) => api.issueComment(repo, n, body),
-    update: async (patch) => {
-      await api.updateIssue(repo, n, patch);
-    },
-    changeComment: async (entry, markdown) => {
-      await api.changeComment(repo, `issue:${n}`, entry, markdown);
-    },
-    react: async (target, content) => {
-      await api.react(repo, target, content);
-    },
-    subscribe: () => {
-      throw new ApiError(
-        422,
-        "Subscribe is on the ported issue and pull request pages",
-      );
-    },
-    setParent: () =>
-      Promise.reject(new ApiError(422, "Sub-issues are a numbered issue's.")),
-  };
-}
-
 /** A review verdict, as the forms and GitHub name them. */
 export type Verdict = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
 
@@ -96,8 +68,8 @@ export interface LineComment {
 
 /**
  * The writes the pull request forms make (pullAction): reviews and line comments, decisions, the
- * merge and its queue. Repo's clients (lib/repo/pull-writes.ts), or the gateway's for a page not
- * yet ported. People are named by login; ids are as the forms post them.
+ * merge and its queue, on repo's clients (lib/repo/pull-writes.ts). People are named by login; ids
+ * are as the forms post them.
  */
 export interface PullWrites {
   /**
@@ -155,127 +127,13 @@ export interface PullWrites {
   /** Auto-merge on: it joins the queue once it's ready. */
   mergeWhenReady(): Promise<{ base: string }>;
   setDraft(draft: boolean): Promise<void>;
+  /** The base's latest commits into the head branch; refused when `head` is no longer its tip. */
+  updateBranch(u: {
+    method: "merge" | "rebase";
+    head?: string | undefined;
+  }): Promise<void>;
   /** Out of the queue (`queued`), or auto-merge off. */
   dequeue(queued: boolean): Promise<void>;
-}
-
-const sha40 = (x: string | undefined): string | undefined =>
-  x !== undefined && /^[0-9a-f]{40}$/.test(x) ? x : undefined;
-
-/** The gateway's pull request writes, for a page not yet ported (pending-pages.ts). */
-export function gatewayPullWrites(
-  api: Api,
-  repo: string,
-  n: string,
-): PullWrites {
-  const lineOf = (c: LineComment) => {
-    const head = sha40(c.head);
-    return {
-      body: c.body,
-      path: c.path,
-      line: c.line,
-      side: c.side,
-      ...(head !== undefined ? { commit_id: head } : {}),
-    };
-  };
-  return {
-    requestReviewers: () =>
-      Promise.reject(
-        new ApiError(501, "Review requests are made on the ported page."),
-      ),
-    comment: (body) => api.issueComment(repo, n, body),
-    answerDecision: async (id, verdict, note) => {
-      await api.answerDecision(repo, id, verdict, note);
-    },
-    submitReview: async (r) => {
-      const head = sha40(r.head);
-      const out = await api.submitReview(repo, n, {
-        event: r.event,
-        ...(r.body !== undefined ? { body: r.body } : {}),
-        ...(head !== undefined ? { commit_id: head } : {}),
-      });
-      return { id: Number(out.id) };
-    },
-    submitPending: async (draft, r) => {
-      const out = await api.submitPending(repo, n, draft, {
-        event: r.event,
-        ...(r.body !== undefined ? { body: r.body } : {}),
-      });
-      return { id: Number(out.id) };
-    },
-    addPending: async (draft, c) => {
-      const one = lineOf(c);
-      const head = sha40(c.head);
-      if (draft > 0) await api.addPendingComment(repo, n, draft, one);
-      else
-        await api.startPending(repo, n, {
-          comments: [one],
-          ...(head !== undefined ? { commit_id: head } : {}),
-        });
-    },
-    discardPending: async (draft) => {
-      await api.deletePending(repo, n, draft);
-    },
-    editPending: async (comment, body) => {
-      await api.editReviewComment(repo, comment, body);
-    },
-    deletePending: async (comment) => {
-      await api.deleteReviewComment(repo, comment);
-    },
-    lineComment: async (c) => {
-      const out = await api.reviewComment(repo, n, lineOf(c));
-      return { id: Number(out.id) };
-    },
-    reply: async (comment, body) => {
-      const out = await api.replyReviewComment(repo, n, comment, body);
-      return { id: Number(out.id) };
-    },
-    editLine: async (comment, body) => {
-      await api.editReviewComment(repo, comment, body);
-    },
-    deleteLine: async (comment) => {
-      await api.deleteReviewComment(repo, comment);
-    },
-    editReview: async (review, body) => {
-      await api.editReview(repo, n, review, body);
-    },
-    applySuggestion: async (comment) => {
-      const out = await api.applySuggestions(repo, n, [comment]);
-      return { sha: out.sha };
-    },
-    merge: async (m) => {
-      const sha = sha40(m.sha);
-      const out = await api.mergePull(repo, n, {
-        merge_method: m.method,
-        ...(m.title !== undefined ? { commit_title: m.title } : {}),
-        ...(m.message !== undefined ? { commit_message: m.message } : {}),
-        ...(sha !== undefined ? { sha } : {}),
-      });
-      return { sha: out.sha };
-    },
-    baseRef: () => api.pull(repo, n).then((p) => p.base.ref),
-    enqueue: async (head) => {
-      const entry = await api
-        .enqueue(repo, n, sha40(head))
-        .catch((e: unknown) => {
-          if (e instanceof ApiError && e.status === 422) return null;
-          throw e;
-        });
-      return entry === null
-        ? null
-        : { base: entry.base_ref, position: entry.position };
-    },
-    mergeWhenReady: async () => {
-      const p = await api.mergeWhenReady(repo, n);
-      return { base: p.base.ref };
-    },
-    setDraft: async (draft) => {
-      await api.setDraft(repo, n, draft);
-    },
-    dequeue: async (queued) => {
-      await api.dequeue(repo, n, queued);
-    },
-  };
 }
 
 /**
@@ -645,6 +503,17 @@ export async function pullAction(
       await w.setDraft(draft);
       return {
         done: draft ? "Converted to draft." : "Marked ready for review.",
+        anchor: "merge",
+      };
+    }
+    case "update-branch": {
+      const method = formText(form, "method") === "rebase" ? "rebase" : "merge";
+      await w.updateBranch({ method, head: formText(form, "head") });
+      return {
+        done:
+          method === "rebase"
+            ? "Branch updated: its commits are rebased onto the base branch."
+            : "Branch updated: the base branch is merged into it.",
         anchor: "merge",
       };
     }
