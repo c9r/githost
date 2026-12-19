@@ -14,6 +14,8 @@
 // staged rows put in by column name. The aspects that own no exported table (the actor queue,
 // replication's outbox, stored, the export's own) aren't touched: they hold this repository's work in
 // flight. The repository's row keeps this repository's identity and takes the export's settings.
+import * as EventsSql from "../events/events-sql.ts";
+import { SLOTS } from "../replication/replication-ops.ts";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -550,10 +552,7 @@ function commit(
   const [identity] = sql
     .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")
     .toArray();
-  const lastEvent =
-    sql
-      .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
-      .one().s ?? 0;
+  const lastEvent = EventsSql.nextSeq(sql) - 1;
   // The rebuilt aspects' tables, newest first (a table made later may name an earlier one).
   for (const t of [...owner.keys()].reverse())
     if (rebuilt.has(owner.get(t) ?? ""))
@@ -603,6 +602,13 @@ function commit(
     "INSERT INTO sqlite_sequence (name, seq) SELECT 'repo_events', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events')",
     lastEvent,
   );
+  // The restored events were never this repository's to send: its fan-out starts past them.
+  sql.exec(
+    "INSERT INTO stream_fanout (id, done) SELECT 1, COALESCE(MAX(seq), 0) * ? + ? - 1 FROM repo_events WHERE true " +
+      "ON CONFLICT (id) DO UPDATE SET done = MAX(done, excluded.done)",
+    SLOTS,
+    SLOTS,
+  );
   // Packs under this repository's key, as the objects were uploaded.
   const rekey = (k: string): string => targetKey + k.slice(k.indexOf("/"));
   for (const p of sql
@@ -650,7 +656,7 @@ const PUBLISH_WITHIN = 1_000;
 function madeByRestore(sql: SqlStorage): boolean {
   const first = sql
     .exec<{ type: string; restored: number }>(
-      "SELECT type, json_extract(payload, '$.restore') IS 1 AS restored FROM repo_events ORDER BY seq LIMIT 1",
+      "SELECT type, json_extract(payload, '$.restore') IS 1 AS restored FROM repo_events WHERE type != 'stream.put' ORDER BY seq LIMIT 1",
     )
     .toArray()[0];
   return first?.type === "repo.created" && first.restored === 1;

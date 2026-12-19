@@ -4944,7 +4944,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1660",
+      system: "apps/repo/src/issues/issues-ops.ts:1675",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -5061,7 +5061,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:443",
       check:
         "Every /api/v3 issue route is metered: 1 core unit per request, writes counted toward the secondary limit.",
-      system: "apps/api/src/rest/rest-ops.ts:405",
+      system: "apps/api/src/rest/rest-ops.ts:412",
       anchor:
         "async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {",
       status: "same",
@@ -6215,7 +6215,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:1625",
       check:
         "At most 100 protected patterns per repository (422 on a new one past it).",
-      system: "apps/repo/src/protection/protection-ops.ts:148",
+      system: "apps/repo/src/protection/protection-ops.ts:191",
       anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
       status: "same",
       how: "",
@@ -7108,7 +7108,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Any request (collab writes included) with Content-Length over MAX_REQUEST_BODY (100 MB) is refused 413 before it is read.",
-      system: "apps/api/src/rest/rest-ops.ts:497",
+      system: "apps/api/src/rest/rest-ops.ts:504",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "apps/api reads the JSON body without its own cap (rest-ops.ts:250), but Cloudflare's edge refuses bodies over 100 MB before the Worker runs in production (as main's limits.ts:1-5 records); main's own check existed for local serve. Same bound in production.",
@@ -7441,7 +7441,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Every request whose Content-Length exceeds MAX_REQUEST_BODY (100 MB, limits.ts:8) is refused 413 at the entry, in every mode.",
-      system: "apps/api/src/rest/rest-ops.ts:497",
+      system: "apps/api/src/rest/rest-ops.ts:504",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "No Worker checks it; api reads JSON bodies whole (rest-ops.ts:250 bodyOf, admin-ops.ts:144). As strong in production only because Cloudflare's edge refuses >100 MB first (main's own limits.ts:1-5 note); local serve has no cap. mcp keeps its own 4 MiB cap (separate row).",
@@ -7890,7 +7890,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:504",
       check:
         "Conditional answers are private to the caller: ETags carry cache-control private and Vary: Accept, Authorization, Cookie; conditional() tags include the caller's login (api/etag.ts:25), and a 304 is given only after authorization.",
-      system: "apps/api/src/rest/rest-ops.ts:488",
+      system: "apps/api/src/rest/rest-ops.ts:495",
       anchor: "const role = roleOf(call.url);",
       status: "different",
       how: "Every JSON answer's ETag is over the body this caller would read, made after the read was authorized and what a stranger may not read was taken out (rest-http.ts tagged), with main's Cache-Control: private and Vary. The login isn't in the tag: one that matches means the same bytes, so it tells a caller nothing they weren't just given. As strong.",
@@ -8352,7 +8352,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2909",
       check:
         "MCP `issues / issue` acts as the caller through GET /api/repos/:repo/conversations (and one conversation, tools.ts:2858), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:364",
+      system: "apps/mcp/src/tools/issue-tools.ts:411",
       anchor: 'name: "issues",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8364,7 +8364,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2957",
       check:
         "MCP `open_issue` acts as the caller through POST /api/repos/:repo/conversations, so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:715",
+      system: "apps/mcp/src/tools/issue-tools.ts:774",
       anchor: 'name: "open_issue",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8376,7 +8376,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3057",
       check:
         "MCP `comment / edit_comment / delete_comment` acts as the caller through POST/PATCH/DELETE …/conversations/:subject/entries (tools.ts:3110, :3153), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:1190",
+      system: "apps/mcp/src/tools/issue-tools.ts:1335",
       anchor: 'name: "comment",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

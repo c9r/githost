@@ -412,6 +412,99 @@ void describe("the API's lists: open and closed in one, in number order", () => 
     }
   });
 
+  void it("keeps an owner's counts on one row through every kind of change", async () => {
+    const d1 = seeded();
+    const r = reads(d1);
+    const callers: ProjectsSeen[] = [
+      stranger,
+      { viewerId: 4, insideOf: undefined },
+      { viewerId: 7, insideOf: 3 },
+    ];
+    const agrees = async (when: string) => {
+      for (const owner of [3, 4, 5])
+        for (const seen of callers)
+          for (const visibility of [undefined, "public", "private"] as const) {
+            const counted = d1.db
+              .prepare(
+                "SELECT count(*) AS n, coalesce(sum(closed), 0) AS closed FROM projects " +
+                  "WHERE owner_id = ? AND (public = 1 OR owner_id = ? OR owner_id = ?)" +
+                  (visibility === "public"
+                    ? " AND public = 1"
+                    : visibility === "private"
+                      ? " AND public = 0"
+                      : ""),
+              )
+              .get(owner, seen.viewerId ?? null, seen.insideOf ?? null);
+            const page = await listedProjects(r, { owner }, seen, {
+              ...both,
+              visibility,
+            });
+            const n = Number(counted?.["n"]);
+            const closed = Number(counted?.["closed"]);
+            assert.deepEqual(
+              { open: page.open, closed: page.closed },
+              { open: n - closed, closed },
+              `${when}: owner ${owner}, ${JSON.stringify(seen)}, ${visibility}`,
+            );
+          }
+    };
+    await agrees("as migrated");
+    d1.db.exec(
+      "INSERT INTO accounts (id, login, login_lc, type, created_at) VALUES (5, 'cy', 'cy', 'User', 1);" +
+        "INSERT INTO projects (id, owner_id, number, title, title_lc, public, closed, created_at, updated_at) VALUES " +
+        "(7, 5, 1, 'New', 'new', 1, 1, 2, 2), (8, 3, 6, 'Hidden', 'hidden', 0, 1, 2, 2);",
+    );
+    await agrees("created");
+    d1.db.exec("UPDATE projects SET closed = 1 WHERE id = 3");
+    await agrees("closed");
+    d1.db.exec("UPDATE projects SET closed = 0 WHERE id = 4");
+    await agrees("reopened");
+    d1.db.exec("UPDATE projects SET public = 1 WHERE id = 8");
+    await agrees("made public");
+    d1.db.exec("UPDATE projects SET public = 0, closed = 1 WHERE id = 1");
+    await agrees("made private and closed at once");
+    d1.db.exec("UPDATE projects SET owner_id = 4, number = 9 WHERE id = 2");
+    await agrees("moved to another owner");
+    d1.db.exec(
+      "UPDATE projects SET title = 'Renamed', title_lc = 'renamed' WHERE id = 6",
+    );
+    await agrees("renamed");
+    d1.db.exec("DELETE FROM projects WHERE id IN (3, 7)");
+    await agrees("deleted");
+  });
+
+  void it("reads one row for an owner's counts, and searches still count what they match", async () => {
+    const d1 = seeded();
+    const statements: string[] = [];
+    const spy: D1Like = {
+      withSession: () => {
+        const session = d1.withSession();
+        return {
+          ...session,
+          prepare: (sql: string) => {
+            statements.push(sql);
+            return session.prepare(sql);
+          },
+        };
+      },
+    };
+    await listedProjects(reads(spy), { owner: 3 }, stranger, both);
+    assert.match(
+      statements[0] ?? "",
+      /FROM project_counts WHERE owner_id = \?/,
+    );
+    statements.length = 0;
+    const found = await listedProjects(reads(spy), { owner: 3 }, stranger, {
+      ...both,
+      query: "road",
+    });
+    assert.match(statements[0] ?? "", /count\(\*\)/);
+    assert.deepEqual(
+      { open: found.open, closed: found.closed },
+      { open: 1, closed: 1 },
+    );
+  });
+
   void it("names a page by an opaque cursor, and refuses an older list's", () => {
     const c = listCursor(1234);
     assert.doesNotMatch(c, /^\d+$/);

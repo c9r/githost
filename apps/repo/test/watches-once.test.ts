@@ -27,6 +27,7 @@ import {
   thrown,
   withCollab,
 } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const SHA = "a".repeat(40);
 const me = acting(AGENT, "read", OWNER);
@@ -63,11 +64,8 @@ const wait = (
 function told(
   access: Repo.ContextAccess,
 ): { readonly delivery: Inbox.Delivery; readonly done: unknown }[] {
-  return access.context.sql
-    .exec<{ event: string }>(
-      "SELECT event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY seq",
-    )
-    .toArray()
+  return ReplicationOps.pending(access.context)
+    .filter((r) => r.dest.startsWith("inbox:"))
     .map((r) => JSON.parse(r.event) as { delivery?: Inbox.Delivery })
     .flatMap((i) =>
       i.delivery?.reason === "watch_done"
