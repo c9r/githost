@@ -72,6 +72,25 @@ fn trust_with(file: &Path, root: &Path, before_rename: impl FnMut()) -> Result<O
     )
 }
 
+/// Take back `trust`: remove `hasTrustDialogAccepted` from `root`'s entry in `file`, and nothing
+/// else (Claude Code keeps more of its own there). `Already` when there's nothing to take back,
+/// the file included.
+pub fn untrust(file: &Path, root: &Path) -> Result<Outcome, String> {
+    if !file.exists() {
+        return Ok(Outcome::Already);
+    }
+    let key = root.display().to_string();
+    merge_with(
+        file,
+        |v| {
+            Ok(v["projects"][&key]
+                .as_object_mut()
+                .is_some_and(|p| p.remove("hasTrustDialogAccepted").is_some()))
+        },
+        || {},
+    )
+}
+
 /// The one-time "Enable Remote Control? (y/n)" answered yes, as a person answers it once at a
 /// terminal: `remoteDialogSeen` in the state file. A session `claude --bg` starts has no terminal
 /// to ask at, so it can't be asked there. Only for a session the owner opted in to Remote Control.
@@ -198,6 +217,38 @@ mod tests {
         std::fs::write(&f, "not json").unwrap();
         assert!(trust(&f, &d.join("other")).is_err());
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn untrust_takes_back_only_the_one_key() {
+        let d = std::env::temp_dir().join(format!("githostd-untrust-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join(".claude.json");
+        let root = d.join("agents");
+        assert!(
+            matches!(untrust(&f, &root).unwrap(), Outcome::Already),
+            "no file: nothing to take back, nothing written"
+        );
+        assert!(!f.exists());
+        std::fs::write(&f, r#"{"numStartups": 3, "projects": {}}"#).unwrap();
+        trust(&f, &root).unwrap();
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        v["projects"][root.display().to_string()]["allowedTools"] = json!(["x"]);
+        std::fs::write(&f, serde_json::to_vec(&v).unwrap()).unwrap();
+        assert!(matches!(
+            untrust(&f, &root).unwrap(),
+            Outcome::Trusted { .. }
+        ));
+        assert!(!trusted(&f, &root));
+        let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(v["numStartups"], 3);
+        assert_eq!(
+            v["projects"][root.display().to_string()],
+            json!({"allowedTools": ["x"]}),
+            "Claude Code's own keys stay"
+        );
+        assert!(matches!(untrust(&f, &root).unwrap(), Outcome::Already));
         let _ = std::fs::remove_dir_all(&d);
     }
 

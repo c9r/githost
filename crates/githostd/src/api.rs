@@ -226,6 +226,32 @@ impl Client {
         serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))
     }
 
+    /// Take this computer off githost (`DELETE /api/runner`), on its own credential. `Ok(true)`: it's
+    /// off now. `Ok(false)`: githost doesn't take this credential (401), so it was already off, or
+    /// never this githost's. Anything else, or no answer, is an error, and the computer may still be on.
+    pub fn leave(&self) -> Res<bool> {
+        let url = format!("{}/api/runner", self.host);
+        let mut r = self
+            .http
+            .delete(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|e| format!("couldn't reach {}: {e}", self.host))?;
+        match r.status().as_u16() {
+            204 | 200 => Ok(true),
+            401 => Ok(false),
+            status => {
+                let mut s = String::new();
+                let _ = r.body_mut().as_reader().read_to_string(&mut s);
+                Err(format!(
+                    "{} answered {status}: {}",
+                    self.host,
+                    s.chars().take(300).collect::<String>()
+                ))
+            }
+        }
+    }
+
     /// The runner's own socket (socket.rs): where, and its credential.
     /// `at`: another URL than the host's own, as the walk's proxy is (GITHOSTD_CHANNEL).
     pub fn channel(&self, at: Option<String>) -> crate::socket::Channel {
