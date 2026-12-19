@@ -203,8 +203,8 @@ function parseStartBody(body: unknown): Session.StartBody {
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
     ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
-    ...(typeof model === "string" ? { model } : {}),
-    ...(typeof effort === "string" ? { effort } : {}),
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
   };
 }
 
@@ -1221,8 +1221,9 @@ async function startKey(
     body.size ?? null,
     body.image ?? null,
     body.remoteControl ?? null,
-    body.model ?? null,
-    body.effort ?? null,
+    // Left out and null differ: null chooses nothing.
+    body.model === undefined ? "kept" : [body.model],
+    body.effort === undefined ? "kept" : [body.effort],
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",

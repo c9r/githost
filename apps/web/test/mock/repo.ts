@@ -138,10 +138,13 @@ const refs = [
   { name: "refs/tags/v0.1", oid: oid(0x9f), peeled: null },
 ];
 
-/** Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. */
+/**
+ * Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. The
+ * first has a commit of its own, so there's something in it to propose; the rest are where main is.
+ */
 const topics = Array.from({ length: 100 }, (_, i) => ({
   name: `refs/heads/topic/${String(i).padStart(3, "0")}`,
-  oid: oid(0xa0),
+  oid: oid(i === 0 ? 0xa4 : 0xa0),
   peeled: null,
 }));
 
@@ -337,7 +340,15 @@ function code(action: string, p: Record<string, unknown>): Response {
           deletions: 0,
           binary: false,
         };
-        const alone = text(p.path) === big.path;
+        // One whose lines arrive but are more than a page opens with: folded, its lines left out.
+        const long = {
+          ...big,
+          path: "data/long.txt",
+          additions: 300,
+          patch: `@@ -0,0 +1,300 @@\n${Array.from({ length: 300 }, (_, i) => `+long row ${String(i + 1)}\n`).join("")}`,
+          omitted: null,
+        };
+        const alone = text(p.path) === big.path || text(p.path) === long.path;
         return answered({
           base: oid(0xa0),
           head: oid(0xa1),
@@ -353,8 +364,16 @@ function code(action: string, p: Record<string, unknown>): Response {
           perPage: 250,
           commits: commits.slice(0, 2).reverse(),
           files: alone
-            ? [{ ...big, patch: "@@ -0,0 +1,1 @@\n+id,name\n", omitted: null }]
-            : [...pullDiff, { ...big, patch: null, omitted: "budget" }],
+            ? text(p.path) === long.path
+              ? [long]
+              : [
+                  {
+                    ...big,
+                    patch: "@@ -0,0 +1,1 @@\n+id,name\n",
+                    omitted: null,
+                  },
+                ]
+            : [...pullDiff, long, { ...big, patch: null, omitted: "budget" }],
           filesTruncated: !alone,
           totalFiles: alone ? 1 : 3000,
           totalFilesCapped: !alone,
@@ -2278,7 +2297,7 @@ function atlasLog() {
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
-    update(s + 6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
+    update(s + 6, "refs/heads/topic/000", zero, oid(0xa4), ADA, "push", t - H),
     update(
       s + 5,
       "refs/reviews/3",

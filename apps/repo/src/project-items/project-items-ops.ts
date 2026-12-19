@@ -16,7 +16,8 @@
 // How stale an item's copy can be: one queue hop, normally under a second after the write; while a
 // Project is unreachable, as long as the queue's retries (Queue.QUEUE_RETRY, about two minutes).
 // What changes elsewhere and not on the issue (a label's color, a milestone's title, a person's
-// login) reaches an item at the issue's next change.
+// login) reaches an item at the issue's next change; a parent's new title is sent to its
+// sub-issues' Projects at once, since the Parent issue column and its groups show it.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -142,12 +143,27 @@ function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
   queueOffers(sql, number, now);
   if (opens) return;
   queueFacts(sql, number, now);
+  // A new title is its sub-issues' parent title too (extrasOf): at most Issues.MAX_SUB_ISSUES.
+  if (event.type === "issues.edited" && retitled(event))
+    for (const child of IssuesSql.selectSubIssueNumbers(sql, number))
+      queueFacts(sql, child, now);
   if (CHANGES_OTHERS.has(event.type)) {
     const parent = IssuesSql.selectRow(sql, number)?.parent ?? null;
     if (parent !== null) queueFacts(sql, parent, now);
     for (const blocked of IssuesSql.selectBlockedNumbers(sql, number))
       queueFacts(sql, blocked, now);
   }
+}
+
+/** Whether an edit changed the title (its payload's `changes.title`). */
+function retitled(event: Events.Def): boolean {
+  const changes = event.payload["changes"];
+  return (
+    typeof changes === "object" &&
+    changes !== null &&
+    !Array.isArray(changes) &&
+    "title" in changes
+  );
 }
 
 /**

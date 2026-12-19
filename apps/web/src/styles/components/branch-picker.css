@@ -18,4 +18,5 @@
 .bpick-default { margin-left: auto; flex: none; padding: 0 var(--space-2); border: 1px solid var(--border-default); border-radius: var(--radius-full); color: var(--fg-muted); font-size: var(--text-xs); line-height: 1.25rem; }
 .bpick-none { margin: 0; padding: var(--space-2) var(--space-4); color: var(--fg-muted); font-size: var(--text-sm); }
 .bpick-foot { margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); font-size: var(--text-sm); }
+.bpick-foot a { color: var(--fg-accent); text-decoration: underline; text-underline-offset: 2px; }
 .bpick [hidden] { display: none; }

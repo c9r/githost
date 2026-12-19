@@ -9,7 +9,7 @@ import type { ComponentProps } from "astro/types";
  */
 import type { Abilities } from "../../lib/collab";
 import type { BudgetedFile } from "../../lib/diff-budget";
-import { parsePatch, tokenLookup, type Tokens } from "../../lib/diff";
+import { indentStyle, parsePatch, tokenLookup, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
 import type { Thread } from "../../lib/threads";
 import Label from "../Label.astro";
@@ -98,7 +98,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                   <td class="ln">{side === "LEFT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on old line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.old ?? "")}</td>
                   <td class="ln">{side === "RIGHT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on new line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.new ?? "")}</td>
                   <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
-                  <td><Hl tokens={tok.at(i)} text={l.text} /></td>
+                  <td style={indentStyle(l.text)}><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
                 {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
                 {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" here={reach} /></td></tr>)}

@@ -1246,7 +1246,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:705",
+      system: "apps/repo/src/refs/refs-sql.ts:749",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -1722,7 +1722,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1477",
       check:
         "Token exchange: the code is single-use, unexpired, bound to client, redirect, PKCE S256 verifier and resource; refresh tokens rotate; only a live person can hold a connection (account.ts:1447).",
-      system: "apps/auth/src/connector/connector-ops.ts:222",
+      system: "apps/auth/src/connector/connector-ops.ts:228",
       anchor: "function exchangeCode(",
       status: "same",
       how: "",
@@ -8753,7 +8753,7 @@ export const area: Area = {
       main: "apps/web/src/lib/agents.ts:156",
       check:
         "Creating or restoring an agent in Settings › Agents (and an org's) sends the browser to the tokens page (/settings/tokens?for=<agent>&new=1) to make its token.",
-      system: "apps/web/src/lib/account/agents.ts:193",
+      system: "apps/web/src/lib/account/agents.ts:216",
       anchor: 'why: "created",',
       status: "different",
       how: "Stronger: auth makes the agent with its first token (and a restore with a new one), and the POST's own page shows it once, never in a URL or a later page; the flash says so (AgentsPanel: \"Its token is below.\"). Runners already showed their credential this way on main. platform-lead's call, 2026-12-15.",
