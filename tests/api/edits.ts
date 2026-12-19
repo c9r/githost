@@ -109,6 +109,42 @@ export async function run(t: Helpers, push: PushService): Promise<void> {
   );
 
   await check(
+    "edits: the line a reference made follows its sentence, edited and then deleted",
+    async () => {
+      const named = await issue();
+      await ok(
+        "PUT",
+        `/api/v3/repos/${repo}/issues/${String(named)}/subscription`,
+        { ...as(agent), body: { subscribed: true } },
+      );
+      const n = String(named);
+      const at = await comment(await issue(), `OLD-SECRET breaks #${n}.`);
+      await rest(SETTLED_MS);
+      await ok("PATCH", at, {
+        ...as(writer),
+        body: { body: `#${n} is fine now.` },
+      });
+      await rest(SETTLED_MS);
+      const d = await take();
+      const said = JSON.stringify(d);
+      console.log(`  walk: the agent's line on #${n} says ${said}`);
+      eq(
+        [said.includes("OLD-SECRET"), said.includes(`#${n} is fine now.`)],
+        [false, true],
+        "the old words, the new ones",
+      );
+      if (d !== null) await ack(d);
+      // Named again, then the comment deleted before the agent hears it: nothing of it is left.
+      const again = await comment(await issue(), `OLD-SECRET again in #${n}.`);
+      await rest(SETTLED_MS / 4);
+      await ok("DELETE", again, as(writer));
+      await rest(SETTLED_MS);
+      const gone = JSON.stringify(await take());
+      eq(gone.includes("OLD-SECRET"), false, "a deleted sentence, unheard");
+    },
+  );
+
+  await check(
     "edits: a phone's push that waited out quiet hours says what the comment says now",
     async () => {
       const { application_server_key } = await ok<{
