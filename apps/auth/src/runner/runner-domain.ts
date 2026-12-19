@@ -21,7 +21,7 @@ async function postRunners(
 
 /** GET /runners: the account's runners. */
 async function getRunners(access: Account.ContextAccess): Promise<Response> {
-  return AccountOps.json(await RunnerOps.listRunners(access));
+  return AccountOps.json(await RunnerOps.listRunners(access, Date.now()));
 }
 
 /** GET /runners/:id: one runner. */
@@ -87,6 +87,14 @@ async function postVerify(access: Account.ContextAccess): Promise<Response> {
   );
 }
 
+/** POST /runner/leave: the bearer, a runner's credential, removes its own runner. */
+async function postLeave(access: Account.ContextAccess): Promise<Response> {
+  if (access.caller.kind !== "raw")
+    throw new HttpError({ status: 401, ...Credential.BAD_CREDENTIALS });
+  await RunnerOps.leaveRunner(access, access.caller.credential, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** POST /runner/container: the engine's claim for an agent's container, to its runner's seal. */
 async function postContainer(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await RunnerOps.verifyContainer(access, Date.now()));
@@ -115,6 +123,7 @@ export {
   getRunner,
   getRunners,
   postContainer,
+  postLeave,
   postStartSecrets,
   postPick,
   postRunners,
