@@ -463,6 +463,55 @@ describe("a repository's codespace secrets", () => {
   });
 });
 
+describe("a held-back secret goes somewhere new, or into machines, only with its value again", () => {
+  it.each([
+    ["a person's", "auth", "codespaces-user", "a"],
+    ["an organization's", "auth", "codespaces", "a"],
+    ["a repository's", "repo", "codespaces", "r"],
+  ] as const)("%s", async (_level, iss, purpose, prefix) => {
+    const id = fresh();
+    const token = await claim(iss, purpose, id);
+    const path = "/secrets/CLOUDFLARE_API_TOKEN";
+    const put = (body: Record<string, unknown>) =>
+      call<Codespaces.PutAnswer>(prefix + String(id), token, "PUT", path, {
+        by: id,
+        ...body,
+      });
+    const value = { value: VALUE };
+    const twoHosts = { ...WHERE, hosts: ["api.example.com", "b.example.com"] };
+    const oneCall = {
+      ...WHERE,
+      calls: [{ name: "me", method: "GET", path: "/v1/me" }],
+    };
+    expect((await put({ value })).status).toBe(201);
+    // Holding it back, then narrowing where it goes, host by host and call by call.
+    for (const place of [twoHosts, WHERE, oneCall])
+      expect((await put({ place })).status, JSON.stringify(place)).toBe(200);
+    for (const place of [
+      null,
+      WHERE,
+      { ...oneCall, hosts: ["other.example.net"] },
+      { ...oneCall, headers: [{ header: "x-other", how: "bare" }] },
+    ]) {
+      const refused = await put({ place });
+      expect(refused.status, JSON.stringify(place)).toBe(422);
+      expect(refused.body).toMatchObject({ type: "value-needed" });
+    }
+    const now = await call<Codespaces.SecretVal>(
+      prefix + String(id),
+      token,
+      "GET",
+      path,
+    );
+    expect(now.body.place).toEqual(oneCall);
+    // With the value, anywhere its setter says.
+    expect((await put({ value, place: twoHosts })).body.secret.place).toEqual(
+      twoHosts,
+    );
+    expect((await put({ value, place: null })).body.secret.place).toBeNull();
+  });
+});
+
 describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS.md §9)", () => {
   const AGENT = 2 ** 40 + 11;
   const OTHER = 2 ** 40 + 12;
@@ -582,7 +631,10 @@ describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS
     expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
       may: true,
     });
-    await p.put("CLOUDFLARE_API_TOKEN", { place: null });
+    await p.put("CLOUDFLARE_API_TOKEN", {
+      value: { value: VALUE },
+      place: null,
+    });
     expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
       may: false,
     });

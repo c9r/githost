@@ -206,7 +206,7 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Set one (secrets:write, a person who chose to): {encrypted_value, key_id} or {value}, and githost's `where`. Codespaces.PutAnswer; 201 when new.",
+      "Set one (codespaces-secrets:admin, a person who chose to): {encrypted_value, key_id} or {value}, and githost's `where`. Without the value, `where` may only narrow or hold back: 422 `value-needed`. Codespaces.PutAnswer; 201 when new.",
   },
   {
     aspect: "codespaces",
@@ -214,7 +214,8 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     path: "/codespaces/secrets/" + NAME,
     accepts: [principal],
     subrequests: 2,
-    summary: "Forget one (secrets:write, a person who chose to). 204.",
+    summary:
+      "Forget one (codespaces-secrets:admin, a person who chose to). 204.",
   },
 ];
 
