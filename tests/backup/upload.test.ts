@@ -689,6 +689,16 @@ void test("a backup reads back from its bucket, a few repositories at a time eac
       [2, 2, []],
     );
     assert.equal(r.files, 8);
+    // Every byte of every file, though they're fetched several at once.
+    const listed = JSON.parse(
+      b.objects
+        .get(`git.example.com/${u.entry.dir}/files.json`)!
+        .toString("utf8"),
+    ) as { files: { size: number }[] };
+    assert.equal(
+      r.bytes,
+      listed.files.reduce((n, f) => n + f.size, 0),
+    );
     assert.deepEqual(seen.sort(), ["acme/api", "acme/web"]);
     assert.deepEqual(readdirSync(root).includes("scratch"), false);
 

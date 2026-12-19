@@ -925,7 +925,10 @@ export async function download(
       out.held++;
       return;
     }
-    out.bytes += await fetchListed(target, f, file);
+    // Awaited first: `out.bytes += await …` would read the total before the fetch, and lose every one
+    // that ended meanwhile.
+    const bytes = await fetchListed(target, f, file);
+    out.bytes += bytes;
     out.fetched++;
   });
   const repositories = [
@@ -962,7 +965,7 @@ export interface ReadBack {
   verified: number;
   files: number;
   bytes: number;
-  /** By repository (owner/name), or `(other files)`, what didn't verify or didn't come back. Never logged: it names them. */
+  /** By repository (owner/name), `(other files)` or `(bytes)`, what didn't verify or didn't come back. Never logged: it names them. */
   problems: Record<string, string[]>;
 }
 
@@ -1008,11 +1011,13 @@ export async function readBack(
   };
   const fetch = (fs: FileList["files"], into: string): Promise<void> =>
     pool(fs, 8, async (f) => {
-      out.bytes += await fetchListed(
+      // Awaited first, as in download: several end at once.
+      const bytes = await fetchListed(
         target,
         f,
         join(into, ...f.path.split("/")),
       );
+      out.bytes += bytes;
       out.files++;
     });
   let n = 0;
@@ -1043,5 +1048,12 @@ export async function readBack(
     out.problems["(other files)"] = [(e as Error).message];
   }
   rmSync(scratch, { recursive: true, force: true });
+  // With every file back, at least the bytes the list gives came (more where one was fetched again):
+  // fewer means something here claims what it didn't read.
+  const listed = list.files.reduce((n, f) => n + f.size, 0);
+  if (Object.keys(out.problems).length === 0 && out.bytes < listed)
+    out.problems["(bytes)"] = [
+      `${String(out.bytes)} bytes read back of the ${String(listed)} files.json lists`,
+    ];
   return out;
 }
