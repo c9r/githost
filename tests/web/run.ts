@@ -5677,17 +5677,13 @@ jobs:
           /&(?:#39|#x27|quot|#34|amp);/g,
           (e) => ({ "&quot;": '"', "&#34;": '"', "&amp;": "&" })[e] ?? "'",
         );
-      // What the form carries of the release it opened.
+      // What the form carries of the release it opened: hidden inputs, the body's included.
       const held = (html: string) =>
-        Object.fromEntries([
-          ...[...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
+        Object.fromEntries(
+          [...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
             .filter(([, k]) => /_was$|^id$|^draft$/.test(k ?? ""))
             .map(([, k, v]) => [k ?? "", unescaped(v ?? "")]),
-          [
-            "body_was",
-            unescaped(/name="body_was"[^>]*>([^<]*)</.exec(html)?.[1] ?? ""),
-          ],
-        ]) as Record<string, string>;
+        ) as Record<string, string>;
       const typed = {
         tag: "v9.0.0",
         target: "main",
