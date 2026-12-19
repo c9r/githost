@@ -258,6 +258,7 @@ function owner(): CanAnswer {
     bypass: null,
     skipped: [],
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
+    teams: [],
     on: () => null,
     refs: [],
     paths: pathGate([]),
@@ -3290,6 +3291,67 @@ describe("record: issue files by number", () => {
       expect(at(kept.json, "file", "path")).toMatch(
         /^issues\/\d{4}-\d\d-\d\d-second\.md$/,
       );
+    });
+  });
+
+  it("makes two edits of one issue file sent together one after the other, neither refused (gh issue edit)", async () => {
+    const PAT = 21;
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [marked(first())],
+      calls: [],
+      roles: new Map([[PAT, "triage"]]),
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const pat = user(PAT, "pat");
+      const made = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Ship it",
+          body: "Can we?",
+          state: null,
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0,
+      );
+      const opened = RecordText.issueText("Ship it", "Can we?", {
+        state: "todo",
+      });
+      await keep(fake, made.path, opened);
+      // The engine holds what each commit wrote, as it would: the label's, then the assignee's.
+      const labelled = RecordText.withFront(opened, { labels: ["bug"] });
+      const both = RecordText.withFront(labelled, {
+        assignees: ["octo/helper"],
+      });
+      const written = [
+        { text: labelled, oid: await blobOid(labelled) },
+        { text: both, oid: await blobOid(both) },
+      ];
+      fake.onPut = () => {
+        const next = written.shift();
+        if (next !== undefined) fake.files.set(made.path, next);
+      };
+      const issue = `/issues/${String(made.number)}`;
+      // gh sends a label's mutation and an assignee's at once.
+      const [a, b] = await Promise.all([
+        asked(access, "PATCH", issue, { labels: ["bug"] }, pat),
+        asked(access, "PATCH", issue, { assignees: [AGENT] }, pat),
+      ]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      const row = RecordSql.selectFileRow(sql, "record_files", made.path);
+      expect(JSON.parse(row?.front ?? "null")).toMatchObject({
+        labels: ["bug"],
+        assignees: ["octo/helper"],
+      });
     });
   });
 

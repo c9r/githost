@@ -57,6 +57,19 @@ void test("mentions: a name with no owner too, which the read takes as the repos
   assert.deepEqual(mentions("thanks @build"), []);
 });
 
+void test("mentions: an agent by its full login, a person's or an organization's", () => {
+  assert.deepEqual(
+    mentions(
+      "@ines/builder-7 hold the push. @acme/scout.v2, re-run. Ask @Ines/Builder-7.",
+    ),
+    ["ines/builder-7", "acme/scout.v2"],
+  );
+  // Still being typed, after the owner or within the name: nothing yet.
+  assert.deepEqual(mentions("thanks @ines/"), []);
+  assert.deepEqual(mentions("thanks @ines/build"), []);
+  assert.deepEqual(mentions("thanks @ines/builder-7 "), ["ines/builder-7"]);
+});
+
 void test("mentions: never in code, a fence or a quote, nor an email or a path", () => {
   const draft = [
     "`@ines/inline` code",

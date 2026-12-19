@@ -39,7 +39,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import { FRONTS } from "@githost/lib/route-table";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { actingAgent, matchRoute, requireAccepted } from "../route-guard.ts";
@@ -314,11 +314,14 @@ class InboxDomain extends DurableObject<Env> {
   context: Ctx.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Ctx.Ports | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -409,9 +412,12 @@ class InboxDomain extends DurableObject<Env> {
       await QueueOps.scheduleNextAlarm(context, context.ports.now());
   }
 
-  /** The Domain's context if constructed, else undefined. */
+  /**
+   * The Domain's context if constructed, else undefined. An Inbox nobody constructed has no schema
+   * and gets none here (lib/migrate.ts Schema): a stray request writes nothing and is answered 404.
+   */
   initContext(): Ctx.Context | undefined {
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (!this.schema.built()) return undefined;
     const entity = InboxSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     const ports = this.portsOf();
@@ -784,7 +790,7 @@ class InboxDomain extends DurableObject<Env> {
         type: "wrong-inbox",
         message: "The body names another Inbox.",
       });
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const storage = this.ctx.storage;
     const now = this.portsOf().now();
     const made = storage.transactionSync(() => {
@@ -811,6 +817,7 @@ class InboxDomain extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.context = undefined;
+    this.schema.forget();
     return noContent();
   }
 

@@ -6,6 +6,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
 import migration0003 from "../../migrations/merge/0003-merge-base.sql";
+import ownersAsked0001 from "../../migrations/owners-asked/0001-owners-asked.sql";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -21,6 +22,12 @@ const mergeMigrations: readonly Migration[] = [
     sql: migration0002,
   },
   { aspect: "merge", version: 3, name: "merge-base", sql: migration0003 },
+  {
+    aspect: "owners-asked",
+    version: 1,
+    name: "owners-asked",
+    sql: ownersAsked0001,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -132,10 +139,12 @@ function ownerSetOf(v: unknown): Merge.OwnerSet | null {
   if (typeof pattern !== "string" || typeof paths !== "number") return null;
   return {
     pattern,
+    names: strings(Reflect.get(v, "names")),
     accounts: numbers(Reflect.get(v, "accounts")),
     teams: numbers(Reflect.get(v, "teams")),
     unresolved: strings(Reflect.get(v, "unresolved")),
     paths,
+    sample: strings(Reflect.get(v, "sample")),
   };
 }
 
@@ -146,6 +155,8 @@ function ownersOf(json: string): Merge.Owners {
     sets: [],
     truncated: false,
     error: UNREADABLE,
+    unowned: 0,
+    unownedSample: [],
   };
   if (typeof parsed !== "object" || parsed === null) return unreadable;
   const file: unknown = Reflect.get(parsed, "file");
@@ -164,8 +175,13 @@ function ownersOf(json: string): Merge.Owners {
     sets,
     truncated,
     error: typeof error === "string" ? error : null,
+    unowned: numberOr(Reflect.get(parsed, "unowned"), 0),
+    unownedSample: strings(Reflect.get(parsed, "unownedSample")),
   };
 }
+
+const numberOr = (v: unknown, or: number): number =>
+  typeof v === "number" ? v : or;
 
 function putCheck(sql: SqlStorage, number: number, check: Merge.Check): void {
   sql.exec(
@@ -179,6 +195,40 @@ function putCheck(sql: SqlStorage, number: number, check: Merge.Check): void {
     JSON.stringify(check.methods),
     check.owners === null ? null : JSON.stringify(check.owners),
     check.at,
+  );
+}
+
+// ---- code owners asked ----
+
+/** Note that pull `number`'s owners are asked at `head`; false when they already were at it. */
+function markOwnersAsked(
+  sql: SqlStorage,
+  number: number,
+  head: Repo.Oid,
+): boolean {
+  if (ownersAskedAt(sql, number, head)) return false;
+  sql.exec(
+    "INSERT INTO owners_asked (number, head_oid) VALUES (?, ?) " +
+      "ON CONFLICT (number) DO UPDATE SET head_oid = excluded.head_oid",
+    number,
+    head,
+  );
+  return true;
+}
+
+/** Whether pull `number`'s owners were asked at `head` already. */
+function ownersAskedAt(
+  sql: SqlStorage,
+  number: number,
+  head: Repo.Oid,
+): boolean {
+  return (
+    sql
+      .exec<{ head: string }>(
+        "SELECT head_oid AS head FROM owners_asked WHERE number = ?",
+        number,
+      )
+      .toArray()[0]?.head === head
   );
 }
 
@@ -479,6 +529,8 @@ export {
   selectOpenAfter,
   markCompute,
   clearCompute,
+  markOwnersAsked,
+  ownersAskedAt,
   markAttempt,
   clearAttempt,
   armSweep,

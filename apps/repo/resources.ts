@@ -105,6 +105,10 @@ export const resources: ResourcesOf = (mode) => {
       // A stand-in push service's origin, for tests (src/inbox/push/push-service.ts): "" is the browser
       // vendors' alone, as every deploy has it.
       PUSH_ORIGINS: "",
+      // The inbox's settle waits as a factor of production's (src/inbox/slots/slots-ops.ts
+      // settleFactor), for local suites that wait on what settles: "" is production's, as every
+      // deploy has it.
+      NOTIFY_SETTLE: "",
       // What a saved key is sealed to, the engine's public half (config/keys.ts). "": none is kept.
       KEYS_PUBLIC_KEYS: "",
       // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
