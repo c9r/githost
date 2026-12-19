@@ -652,6 +652,25 @@ function selectPushAct(
   return row === undefined ? undefined : ActsSql.select(sql, row.act);
 }
 
+/** `ref`'s last move, as its log says: when, and by whom (null: no account). One seek of ref_log_ref; null: never logged. */
+function lastMove(
+  sql: SqlStorage,
+  ref: string,
+): {
+  readonly at: number;
+  readonly agentId: number | null;
+  readonly ownerId: number | null;
+} | null {
+  return (
+    sql
+      .exec<{ at: number; agentId: number | null; ownerId: number | null }>(
+        "SELECT at, agent_id AS agentId, agent_owner_id AS ownerId FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+        ref,
+      )
+      .toArray()[0] ?? null
+  );
+}
+
 /** The act that last moved `ref`, as its log says; nobody's when no account did, or it never moved. */
 function lastMover(sql: SqlStorage, ref: string): Acts.Val {
   const row = sql
@@ -1253,6 +1272,7 @@ export {
   selectAcceptanceLog,
   lastLogSeq,
   lastMover,
+  lastMove,
   movedFromAt,
   selectKept,
   selectKeptMany,

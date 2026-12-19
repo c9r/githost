@@ -15,6 +15,10 @@ do: every layer only narrows.
 Under the repository's **Settings › Collaborators** (**Collaborators and teams** for an organization's), choose **Add users or agents**, pick a role, and
 optionally the refs a writer may push.
 
+An organization's own agents aren't added there. Each one's
+[grant](agents.md#agents-that-start-agents-and-their-grants) says which of the organization's
+repositories it reaches, and what it may do in them.
+
 ![A repository's access settings](../shots/repo-settings-access.webp)
 
 | Role     | May                                                                    |

@@ -47,6 +47,40 @@ export interface RunnerPage extends Runner {
   readonly allowed: readonly RunnerAllowed[];
   /** Only whoever registered it adds someone, whatever anyone's role: it's their machine. */
   readonly mayAllow: boolean;
+  /** Work a session's end couldn't push, so it's only on this computer: the newest jobs' word. */
+  readonly unsaved: readonly Unsaved[];
+}
+
+/** One repository's work left on a computer: whose, and the repository's name or folder. */
+export interface Unsaved {
+  readonly agent: string;
+  readonly repository: string;
+}
+
+/**
+ * What the newest jobs say wasn't saved as a session ended, by agent and repository: the latest word on
+ * each counts. An older job may be off the list, so an empty answer doesn't say everything was saved.
+ */
+export function unsavedWork(
+  jobs: readonly {
+    readonly agent: string;
+    readonly at: number;
+    readonly kept: readonly {
+      readonly repo: string;
+      readonly repository?: string | undefined;
+      readonly result?: string | undefined;
+    }[];
+  }[],
+): Unsaved[] {
+  const last = new Map<string, Unsaved & { readonly lost: boolean }>();
+  for (const j of jobs.toSorted((a, b) => a.at - b.at))
+    for (const k of j.kept)
+      last.set(`${j.agent} ${k.repo}`, {
+        agent: j.agent,
+        repository: k.repository ?? k.repo,
+        lost: k.result === "failed" || k.result === "skipped",
+      });
+  return [...last.values()].flatMap(({ lost, ...u }) => (lost ? [u] : []));
 }
 
 /** Most sessions a runner runs at once (auth's MAX_CAPACITY). */
@@ -161,6 +195,13 @@ export async function loadRunner(
       addedAt: a.addedAt,
     })),
     mayAllow: list.createdBy === s.viewerId,
+    unsaved: unsavedWork(
+      view.jobs.map((j) => ({
+        agent: name(j.agentId),
+        at: j.doneAt ?? j.createdAt,
+        kept: j.result?.kept ?? [],
+      })),
+    ),
     seenAt: view.runner.seenAt,
     diskFree: view.runner.diskFree,
     sessions: view.sessions.map((x) => ({

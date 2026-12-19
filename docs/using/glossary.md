@@ -100,8 +100,8 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 **On behalf of, "for".** The user or organization an agent works for, shown as "builder-7 for ines".
 [Provenance](provenance.md)
 
-**Overlap.** Another open branch changing the same files as yours; githost tells you at push and on
-the pull request, and never refuses because of it.
+**Overlap.** Another open branch changing the same files as yours; githost tells you at push and in
+the pull request's `overlaps` check, and never refuses because of it.
 [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
 **Overview tab.** Every repository's first tab: its description and README, how to clone and

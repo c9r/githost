@@ -30,10 +30,18 @@ const ACK = "ack_delivery";
 const SESSION = "session";
 const USAGE = "report_usage";
 const SINCE = "status_since";
+const TURN_END = "turn_end";
+const TURN_REST = "turn_rest";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
-export const HIDDEN = [TAKE, ACK, SESSION, USAGE, SINCE].map(
-  (t) => `mcp__${SERVER}__${t}`,
-);
+export const HIDDEN = [
+  TAKE,
+  ACK,
+  SESSION,
+  USAGE,
+  SINCE,
+  TURN_END,
+  TURN_REST,
+].map((t) => `mcp__${SERVER}__${t}`);
 /** Turns one usage report carries (githost's limit); what's used while more wait is summed in one. */
 export const MAX_TURNS = 20;
 /** Models one report names (githost's limit); past it in a turn, the rest are summed under the last. */
@@ -1409,6 +1417,291 @@ export class Nudge {
   }
 }
 
+// ---- the goal: at a turn's end, whether an agent whose goal isn't met goes on or rests ----
+
+/** What githost holds about the agent's goal at a turn's end (`turn_end`). */
+export interface TurnEnd {
+  /** Undefined when it has none: never set, cleared, or called done. */
+  goal:
+    | { sentence: string; url: string; version: number; saysDone: boolean }
+    | undefined;
+  /** What of its own is pending on githost: a review, a check, a merge, a mention. */
+  waiting: readonly Pending[];
+}
+
+export interface Pending {
+  /** What kind of thing, in githost's word. */
+  on: string;
+  /** Only a person can move it. */
+  person: boolean;
+}
+
+/** `turn_end`'s answer, or undefined when it isn't that shape. */
+export function parseTurnEnd(x: unknown): TurnEnd | undefined {
+  if (!isObj(x) || !("goal" in x) || !Array.isArray(x.waiting))
+    return undefined;
+  const pending: readonly unknown[] = x.waiting;
+  // One of a kind this version doesn't know is still pending.
+  const waiting = pending.map((w) => ({
+    on: (isObj(w) ? str(w, "on") : undefined) ?? "other",
+    person: isObj(w) && w.person === true,
+  }));
+  if (x.goal === null) return { goal: undefined, waiting };
+  if (!isObj(x.goal)) return undefined;
+  const sentence = str(x.goal, "sentence");
+  const version = x.goal.version;
+  if (sentence === undefined || typeof version !== "number") return undefined;
+  return {
+    goal: {
+      sentence,
+      url: str(x.goal, "url") ?? "",
+      version,
+      saysDone: x.goal.state === "says_done",
+    },
+    waiting,
+  };
+}
+
+/** Nudges in a row that started no tool use, past which the agent isn't nudged again. */
+export const STALLED_AFTER = 3;
+
+/** How far ahead a wake-up is looked for. One further off isn't waited for. */
+const WAKE_WITHIN_MIN = 8 * 24 * 60;
+
+/** A cron field's values; undefined where this doesn't read it (a name, or out of its range). */
+function cronField(
+  field: string,
+  min: number,
+  max: number,
+): ReadonlySet<number> | undefined {
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (m === null) return undefined;
+    const step = Number(m[3] ?? 1);
+    const from = Number(m[1] ?? min);
+    // `5/15` runs on from 5; a plain 5 is itself.
+    const to = Number(
+      m[2] ?? (m[1] === undefined || m[3] !== undefined ? max : from),
+    );
+    if (step < 1 || from < min || to > max) return undefined;
+    for (let v = from; v <= to; v += step) values.add(v);
+  }
+  return values;
+}
+
+/**
+ * When a five-field cron schedule next fires after `now`, in this computer's time, as Claude Code
+ * reads it. Undefined past WAKE_WITHIN_MIN, or where it can't be read.
+ */
+export function nextFire(schedule: string, now: number): number | undefined {
+  const f = schedule.trim().split(/\s+/);
+  if (f.length !== 5) return undefined;
+  const minute = cronField(f[0] ?? "", 0, 59);
+  const hour = cronField(f[1] ?? "", 0, 23);
+  const day = cronField(f[2] ?? "", 1, 31);
+  const month = cronField(f[3] ?? "", 1, 12);
+  const weekday = cronField(f[4] ?? "", 0, 7);
+  if (
+    minute === undefined ||
+    hour === undefined ||
+    day === undefined ||
+    month === undefined ||
+    weekday === undefined
+  )
+    return undefined;
+  const anyDay = f[2]?.startsWith("*") === true;
+  const anyWeekday = f[4]?.startsWith("*") === true;
+  const start = Math.floor(now / 60_000) + 1;
+  for (let i = 0; i < WAKE_WITHIN_MIN; i++) {
+    const at = (start + i) * 60_000;
+    const d = new Date(at);
+    const onDay = day.has(d.getDate());
+    const onWeekday =
+      weekday.has(d.getDay()) || (d.getDay() === 0 && weekday.has(7));
+    // Both named: either does, as cron has it.
+    const today =
+      anyDay || anyWeekday ? onDay && onWeekday : onDay || onWeekday;
+    if (
+      minute.has(d.getMinutes()) &&
+      hour.has(d.getHours()) &&
+      month.has(d.getMonth() + 1) &&
+      today
+    )
+      return at;
+  }
+  return undefined;
+}
+
+/**
+ * The earliest wake-up the session set itself (Claude Code's Stop event lists them), ms since the
+ * epoch. One whose time can't be told doesn't count: githost couldn't wake the session to it.
+ */
+export function wakesAt(e: unknown, now: number): number | undefined {
+  const crons: unknown = isObj(e) ? e.session_crons : undefined;
+  if (!Array.isArray(crons)) return undefined;
+  const times = crons.flatMap((c) => {
+    const schedule = isObj(c) ? str(c, "schedule") : undefined;
+    const at = schedule === undefined ? undefined : nextFire(schedule, now);
+    return at === undefined ? [] : [at];
+  });
+  return times.length === 0 ? undefined : Math.min(...times);
+}
+
+/** What only this machine knows as the session stops. */
+export interface Machine {
+  /** A background task of the session is still running. */
+  background: boolean;
+  /** When the session wakes itself, if it set a time. */
+  wakeAt?: number | undefined;
+}
+
+/** What a turn's end is judged on: facts githost holds, and what only this machine knows. */
+export interface Ending extends TurnEnd, Machine {
+  /** The turn that just ended was this check's own nudge. */
+  nudged: boolean;
+  /** Nudges in a row, this one included, after which no tool was used. */
+  toolless: number;
+}
+
+/** `none`: no goal, so nothing to keep it at. The rest are rests githost is told of. */
+export type Verdict = "continue" | "none" | Rest;
+export type Rest = "waiting" | "idle" | "stalled";
+
+/**
+ * Continue or rest (MECHANISMS.md, "The goal"). Facts only: what the agent said never counts, and
+ * whether the goal is met is its supervisor's to say. An agent waiting on something is left alone;
+ * any other is nudged once, and rests if it stops again.
+ */
+export function continueOrRest(e: Ending): Verdict {
+  if (e.goal === undefined) return "none";
+  if (
+    e.goal.saysDone ||
+    e.waiting.length > 0 ||
+    e.background ||
+    e.wakeAt !== undefined
+  )
+    return "waiting";
+  if (e.toolless >= STALLED_AFTER) return "stalled";
+  return e.nudged ? "idle" : "continue";
+}
+
+/** The nudge, the goal quoted so it reads as the words of whoever set it. */
+export function renderNudge(goal: NonNullable<TurnEnd["goal"]>): string {
+  const at = goal.url === "" ? "" : `\n(${flat(goal.url, 200)})`;
+  return [
+    "githost: you stopped with your goal not yet called done, and githost sees nothing pending on it. Your goal:",
+    `${quoteWords(goal.sentence)}${at}`,
+    "Keep going, or ask whoever you're waiting on, with a mention or a review request on githost: then you can rest until they answer.",
+  ].join("\n");
+}
+
+/** What a waiting agent waits on, for githost: each kind once, and whether people alone can move it. */
+function waitingOn(
+  { goal, waiting }: TurnEnd,
+  { background, wakeAt }: Machine,
+): { on: string[]; person_only: boolean; wake_at?: string } {
+  const says = goal?.saysDone === true;
+  return {
+    on: [
+      ...new Set(waiting.map((w) => w.on)),
+      ...(says ? ["call"] : []),
+      ...(background ? ["background"] : []),
+      ...(wakeAt === undefined ? [] : ["wake"]),
+    ],
+    person_only:
+      !says &&
+      !background &&
+      wakeAt === undefined &&
+      waiting.length > 0 &&
+      waiting.every((w) => w.person),
+    ...(wakeAt === undefined
+      ? {}
+      : { wake_at: new Date(wakeAt).toISOString() }),
+  };
+}
+
+/** Whether Claude Code's Stop event lists a background task still running. */
+export function runsInBackground(e: unknown): boolean {
+  const tasks: unknown = isObj(e) ? e.background_tasks : undefined;
+  return (
+    Array.isArray(tasks) &&
+    tasks.some(
+      (t) => isObj(t) && (t.status === "running" || t.status === "pending"),
+    )
+  );
+}
+
+/**
+ * Asks githost at each turn's end and answers whether the session goes on. Where githost can't be
+ * reached, or is slow, the session rests: a nudge on a guess would cost a turn for nothing.
+ */
+export class GoalCheck {
+  private nudged = false;
+  private usedTool = false;
+  private toolless = 0;
+
+  private readonly ask: (args: Obj) => Promise<unknown>;
+  private readonly rest: (args: Obj) => Promise<unknown>;
+
+  constructor(
+    ask: (args: Obj) => Promise<unknown>,
+    rest: (args: Obj) => Promise<unknown>,
+  ) {
+    this.ask = ask;
+    this.rest = rest;
+  }
+
+  /** The main conversation used a tool. */
+  tool(): void {
+    this.usedTool = true;
+    this.toolless = 0;
+  }
+
+  /**
+   * The session is stopping; `reopened` when a Stop hook kept it going since its last prompt. The
+   * words that keep it going, or undefined to let it stop.
+   */
+  async stopping(
+    machine: Machine,
+    reopened: boolean,
+  ): Promise<string | undefined> {
+    // A prompt since the nudge starts over: the turn that ended wasn't the nudge's alone.
+    const nudged = this.nudged && reopened;
+    const usedTool = this.usedTool;
+    this.nudged = false;
+    this.usedTool = false;
+    if (nudged && !usedTool) this.toolless++;
+    let end: TurnEnd | undefined;
+    try {
+      end = parseTurnEnd(
+        await this.ask(nudged ? { nudged: { used_tool: usedTool } } : {}),
+      );
+    } catch {
+      return undefined;
+    }
+    if (end === undefined) return undefined;
+    const verdict = continueOrRest({
+      ...end,
+      ...machine,
+      nudged,
+      toolless: this.toolless,
+    });
+    if (end.goal === undefined || verdict === "none") return undefined;
+    if (verdict === "continue") {
+      this.nudged = true;
+      return renderNudge(end.goal);
+    }
+    // Not waited for: the session has stopped whether or not githost hears why.
+    void this.rest({
+      version: end.goal.version,
+      as: verdict,
+      ...(verdict === "waiting" ? waitingOn(end, machine) : {}),
+    }).catch(() => undefined);
+    return undefined;
+  }
+}
+
 // ---- the courier: one long-poll at a time, each delivery into the session once ----
 
 /** What the courier needs from the session; register() makes it from Claude Code's `$`. */
@@ -1483,6 +1776,8 @@ export class Courier {
   readonly unacked = new Map<string, number>();
   /** The live session as last read: undefined before the first read, null for none. */
   session: Session | null | undefined;
+  /** Whether githost says this is an agent's session, started by a runner or not; false until it does. */
+  isAgent = false;
   /** Drop machinery (GITHOST_MACHINERY, "drop" unless it says "keep"). */
   dropMachinery = true;
   /** What waits for the session, by thread. */
@@ -1588,7 +1883,9 @@ export class Courier {
 
   private async readSession(): Promise<void> {
     try {
-      const s = parseSession(await this.port.session());
+      const answer = await this.port.session();
+      if (isObj(answer)) this.isAgent = answer.agent === true;
+      const s = parseSession(answer);
       if (s === undefined)
         this.warn(
           "session",
@@ -2058,6 +2355,9 @@ export async function resend(
 let courier: Courier | undefined;
 let purse: Purse | undefined;
 let nudge: Nudge | undefined;
+let goalCheck: GoalCheck | undefined;
+/** The budget refused the last request: the session can't go on, whatever its goal. */
+let refusedByBudget = false;
 
 /** A runner started this session (githostd sets GITHOST_SESSION), so githost keeps its budget. */
 let runs: boolean | undefined;
@@ -2139,6 +2439,10 @@ export function register(on: On): void {
         nudge = n;
         c.goalSaid = () => n.goalSet();
       }
+      goalCheck = new GoalCheck(
+        (args) => callWithin($, SESSION_MS, TURN_END, args),
+        (args) => callWithin($, ANSWER_MS, TURN_REST, args),
+      );
       c.dropMachinery = (await $.env.get("GITHOST_MACHINERY")) !== "keep";
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
@@ -2205,6 +2509,27 @@ export function register(on: On): void {
     return next(e);
   });
 
+  // Before the turn is over: an agent stopping with its goal unmet and nothing pending goes on once.
+  on("classic.Stop", async (_$, e, next) => {
+    const below = await next(e);
+    // Another hook already keeps it going, or ends it; a subagent's end isn't the session's.
+    if (
+      isObj(below) &&
+      (below.block !== undefined || below.preventContinuation === true)
+    )
+      return below;
+    if (!isObj(e) || e.agent_id !== undefined || refusedByBudget) return below;
+    // Only an agent has a goal: a person's stop never waits on githost.
+    if (courier?.isAgent !== true) return below;
+    const words = await goalCheck?.stopping(
+      { background: runsInBackground(e), wakeAt: wakesAt(e, Date.now()) },
+      e.stop_hook_active === true,
+    );
+    return words === undefined
+      ? below
+      : { ...(isObj(below) ? below : {}), block: words };
+  });
+
   on("turn.complete", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.completed();
@@ -2237,6 +2562,7 @@ export function register(on: On): void {
       await hear(courier?.known());
     }
     const no = await purse?.ask(helper, hear, runs);
+    if (!helper) refusedByBudget = no !== undefined;
     if (no !== undefined) {
       yield { kind: "text", index: 0, text: no };
       yield { kind: "stop", stopReason: "end_turn", usage: null };
@@ -2260,6 +2586,9 @@ export function register(on: On): void {
       for (;;) {
         const r = await stream.next();
         if (r.done === true) {
+          const uses: unknown = isObj(r.value) ? r.value.toolUses : undefined;
+          if (!helper && Array.isArray(uses) && uses.length > 0)
+            goalCheck?.tool();
           done(isObj(r.value) ? r.value.usage : undefined);
           return r.value;
         }
