@@ -996,6 +996,8 @@ const reviewEntries = [
     title: "Stream large files",
     authorId: 2 ** 40 + 1,
     involved: [101],
+    // builder-1 asks ada a question in it: Home's Ready for you lists it as mentioning her.
+    mentions: [101],
     updatedAt: now - 4 * H,
     comments: 0,
     role: "admin",
@@ -1329,9 +1331,17 @@ export default {
         .toLowerCase()
         .split(/\s+/)
         .filter((w) => w !== "");
+      // review-requested: and mentions: (reviews-narrow.ts): the entries that name the account.
+      const requestedId = url.searchParams.get("requestedId");
+      const mentionedId = url.searchParams.get("mentionedId");
+      const names = (list: unknown, id: string | null) =>
+        id === null ||
+        (Array.isArray(list) && list.some((x) => String(x) === id));
       return json({
         reviews: reviewEntries.filter(
           (e) =>
+            names("requested" in e ? e.requested : [], requestedId) &&
+            names("mentions" in e ? e.mentions : [], mentionedId) &&
             (kind === null || kind === "" || e.kind === kind) &&
             (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
             words.every((w) => e.title.toLowerCase().includes(w)) &&
@@ -1509,11 +1519,28 @@ const label = (labelId: number, name: string, color: string) => ({
 });
 const BUG = label(1, "bug", "d73a4a");
 const DOCS = label(2, "docs", "0075ca");
+/** One end of issue 5's dependencies, as the Repo links it. */
+const dependency = (
+  number: number,
+  title: string,
+  state: "open" | "closed",
+  stateReason: "completed" | "not_planned" | null,
+) => ({
+  repoId: 7,
+  number,
+  title,
+  state,
+  stateReason,
+  createdAt: now - 48 * H,
+  addedAt: now - H,
+});
 const issue = (
   number: number,
   title: string,
   author: number,
   o: {
+    /** How many open issues block it. */
+    blockedBy?: number | undefined;
     state?: "open" | "closed" | undefined;
     labels?: unknown[] | undefined;
     assignees?: number[] | undefined;
@@ -1542,9 +1569,9 @@ const issue = (
   parent: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
-    blockedBy: 0,
+    blockedBy: o.blockedBy ?? 0,
     blocking: 0,
-    totalBlockedBy: 0,
+    totalBlockedBy: o.blockedBy ?? 0,
     totalBlocking: 0,
   },
   type: null,
@@ -1652,6 +1679,7 @@ const pulls = [
 
 const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
+    blockedBy: 1,
     labels: [BUG],
     assignees: [BUILDER],
     comments: 1,
@@ -1959,6 +1987,49 @@ const ciCheck = (
   updatedAt: now - 4 * H,
   ...over,
 });
+// Two check runs tools reported on main's tip, each with a page of its own (/runs/<id>): lint
+// annotates a line; githost's overlaps says, in Markdown with HTML in it, what it found.
+const ciLint = ciCheck(30, {
+  kind: "check",
+  runId: null,
+  name: "lint",
+  output: {
+    title: "1 warning",
+    summary: null,
+    text: null,
+    annotations: 1,
+    annotationsDropped: 0,
+  },
+});
+const ciOverlaps = ciCheck(31, {
+  kind: "check",
+  runId: null,
+  name: "overlaps",
+  conclusion: "neutral",
+  creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
+  detailsUrl: "javascript:alert(1)",
+  output: {
+    title: "Overlaps fix/quotes on 1 file",
+    summary: "fix/quotes also changes `src/csv.ts`.<script>alert(1)</script>",
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+});
+const ciLintNote = {
+  repoId: 7,
+  checkId: 30,
+  annotationId: 1,
+  path: "src/parse.ts",
+  startLine: 3,
+  endLine: 3,
+  startColumn: null,
+  endColumn: null,
+  level: "warning",
+  title: "Undefined name",
+  message: "fields is not defined",
+  rawDetails: null,
+};
 const step = (number: number, name: string, conclusion: string) => ({
   number,
   name,
@@ -2189,17 +2260,7 @@ function ciAnswer(url: URL): Response | undefined {
   // githost's own.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
     return json({
-      items: [
-        ...ciJobs,
-        ciCheck(30, { kind: "check", runId: null, name: "lint" }),
-        ciCheck(31, {
-          kind: "check",
-          runId: null,
-          name: "overlaps",
-          conclusion: "neutral",
-          creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
-        }),
-      ],
+      items: [...ciJobs, ciLint, ciOverlaps],
       next: null,
     });
   // No statuses there: the page draws the checks only once this answers too.
@@ -2240,13 +2301,27 @@ function ciAnswer(url: URL): Response | undefined {
         : [];
     return json({ oid: notes[1], items, total: items.length, dropped: 0 });
   }
+  // Lint's one annotation, a page at a time: its cursor "1" is past it, any other isn't one.
+  const marks = /^\/ci\/checks\/30\/annotations$/.exec(p);
+  if (marks !== null) {
+    const cursor = url.searchParams.get("cursor");
+    if (cursor !== null && cursor !== "1")
+      return json({ type: "bad-request", message: "Bad cursor" }, 400);
+    return json({
+      items: cursor === null ? [ciLintNote] : [],
+      next: null,
+      headOid: CI_HEAD,
+      total: 1,
+      dropped: 0,
+    });
+  }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
     const found =
       [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
-      (job[1] === "checks" && id === 30
-        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+      (job[1] === "checks"
+        ? [ciLint, ciOverlaps].find((c) => c.checkId === id)
         : undefined);
     return found === undefined
       ? json({ type: "not-found", message: "Not Found" }, 404)
@@ -3121,7 +3196,13 @@ export class RepoDomain {
         kind: string,
         title: string,
         body: string,
-        added: ReturnType<typeof by>,
+        added: Omit<ReturnType<typeof by>, "author"> & {
+          author: {
+            accountId: number;
+            name: string;
+            claimed?: { accountId: number | null; name: string };
+          };
+        },
         blob: string,
       ) => ({
         path,
@@ -3157,7 +3238,25 @@ export class RepoDomain {
           "issue",
           roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
-          by(ADA, "Ada", now - 4 * H),
+          roadmap
+            ? {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada pushed it; its commit names someone else.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Lin Q." },
+                },
+              }
+            : {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada's own login, which its page doesn't say again as a claim.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Ada" },
+                },
+              },
           oid(0xc1),
         ),
         decision: null,
@@ -3170,9 +3269,22 @@ export class RepoDomain {
             by(BUILDER, "Builder One", now - 2 * H),
             oid(0xc2),
           ),
+          // A CI job pushed this one.
+          ...(roadmap
+            ? [
+                file(
+                  "issues/roadmap/1.md",
+                  "comment",
+                  "",
+                  "The nightly build passed.",
+                  by(-1, "github-actions[bot]", now - H),
+                  oid(0xc3),
+                ),
+              ]
+            : []),
         ],
         commentsMore: false,
-        commentsTotal: 1,
+        commentsTotal: roadmap ? 2 : 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -3615,6 +3727,14 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        // Blocked by one open issue and one done; blocks another, closed as not planned.
+        dependencies: {
+          blockedBy: [
+            dependency(8, "Decide what an empty row is", "open", null),
+            dependency(2, "Read a file as a stream", "closed", "completed"),
+          ],
+          blocking: [dependency(9, "Publish 1.0", "closed", "not_planned")],
+        },
         types: [
           {
             typeId: 1,
@@ -3747,6 +3867,10 @@ export class RepoDomain {
                 path,
                 branch: null,
                 author: null,
+                // One's commit names someone other than Ada, who pushed it.
+                ...(card.text.includes("title: Backslash escapes")
+                  ? { claimed: "Lin Q." }
+                  : {}),
                 assignees: [],
                 column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
                 truncated: false,
@@ -4294,9 +4418,24 @@ const SPOKEN: readonly Listing.Listed[] = [
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
-  (method: string, url: URL, body: unknown) => Response | undefined
+  (
+    method: string,
+    url: URL,
+    body: unknown,
+    /** Whether the caller is builder-1 (its seal), not a person: a Tenant answers its owners only what's theirs. */
+    agent: boolean,
+  ) => Response | undefined
 > = {
-  t1: (method, url, body) => {
+  t1: (method, url, body, agent) => {
+    // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
+    // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
+    if (method === "GET" && url.pathname === "/statuses/latest" && !agent)
+      return json({
+        agents: [
+          { agentId: SCOUT, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
+      });
     // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
     const members = [
       { accountId: 101, role: "owner", state: "active" },
@@ -4780,7 +4919,7 @@ const TENANTS: Record<
       });
     return undefined;
   },
-  t101: (method, url) => {
+  t101: (method, url, _body, agent) => {
     // Her agents as they started one another (/agents/tree), or those below one.
     if (
       method === "GET" &&
@@ -4864,6 +5003,20 @@ const TENANTS: Record<
         ],
         cursor: null,
       });
+    // ada's agents' newest words (Home, Standing): builder-1 has said nothing yet.
+    // Every agent's words are ada's alone (status-ops readsAll): her agent asking is refused.
+    if (
+      method === "GET" &&
+      url.pathname === "/statuses/latest" &&
+      url.searchParams.get("creatorId") === null &&
+      !agent
+    )
+      return json({
+        agents: [
+          { agentId: BUILDER, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
+      });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
     // ada's own: her notes, which she administers.
@@ -4919,6 +5072,47 @@ const TENANTS: Record<
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
     // atlas#3; back at work after waiting on its limit; an
     // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
+    // ada's conversation with builder-1 (with=101): its message, her reply after it, and an older
+    // reply from before it, which the message's page leaves out.
+    if (
+      method === "GET" &&
+      url.pathname === "/timeline" &&
+      url.searchParams.get("accountId") === String(BUILDER) &&
+      url.searchParams.get("with") === "101"
+    ) {
+      const one = (
+        id: string,
+        hoursAgo: number,
+        fromAda: boolean,
+        text: string,
+      ) => ({
+        id,
+        at: now - hoursAgo * H,
+        agentId: BUILDER,
+        kind: "message",
+        direction: fromAda ? "received" : "sent",
+        fromId: fromAda ? 101 : BUILDER,
+        fromKind: fromAda ? "user" : "agent",
+        toId: fromAda ? BUILDER : 101,
+        toKind: fromAda ? "agent" : "user",
+        text,
+        session: "s2",
+        steering: fromAda,
+        heard: null,
+      });
+      return json({
+        events: [
+          one("r2", 2, true, "Thanks, I'll review it this afternoon."),
+          one("m45", 3, false, "The parser fix is up for review"),
+          one("r1", 5, true, "Start on the parser when you can."),
+        ],
+        next: null,
+        retainedSince: 0,
+        unheard: null,
+        latest: null,
+        made: [],
+      });
+    }
     if (
       method === "GET" &&
       url.pathname === "/timeline" &&
@@ -5188,6 +5382,44 @@ const FAILING = new Map<string, number>();
  * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
  * Tenant refuses a stranger its membership.
  */
+/**
+ * `GET /agents/home?at=`: what stopped an owner's agents and what they spent (Home's totals). The org
+ * has two agents on scout's spent budget; ada's own spent three times what they usually do today.
+ */
+function agentsHome(url: URL, org: boolean): Response {
+  const at = (url.searchParams.get("at") ?? "").split(",").map(Number);
+  const days = at
+    .slice(1)
+    .map((_, i, all) => (i === all.length - 1 ? 6_300_000 : 2_000_000));
+  return json({
+    incidents: {
+      incidents: org
+        ? [
+            {
+              cause: "budget",
+              about: `account:${String(SCOUT)}`,
+              since: Date.now() - 3 * 3_600_000,
+              until: null,
+              agents: 2,
+              login: "acceptance/scout",
+            },
+          ]
+        : [],
+      total: org ? { incidents: 1, agents: 2 } : { incidents: 0, agents: 0 },
+      filling: false,
+    },
+    spend: {
+      days: org ? days.map(() => 0) : days,
+      lastHour: 0,
+      left: org ? 0 : 12_500_000,
+      unlimited: 0,
+      since: Date.now() - 20 * 86_400_000,
+      leads: [],
+      filling: false,
+    },
+  });
+}
+
 export class TenantDomain {
   readonly name: string;
   constructor(state: { id: { name?: string } }) {
@@ -5224,6 +5456,13 @@ export class TenantDomain {
         },
         failing,
       );
+    if (
+      request.method === "GET" &&
+      url.pathname === "/agents/home" &&
+      request.headers.get("authorization") !== null &&
+      (this.name === "t1" || this.name === "t101")
+    )
+      return agentsHome(url, this.name === "t1");
     // A stranger lists an owner's public repositories, and nothing else.
     if (request.headers.get("authorization") === null) {
       if (this.name === "t102" && url.pathname === "/directory/repos")
@@ -5256,7 +5495,9 @@ export class TenantDomain {
       request.method === "POST" || request.method === "PUT"
         ? await request.json().catch(() => null)
         : null;
-    const answer = TENANTS[this.name]?.(request.method, url, body);
+    const agent =
+      request.headers.get("authorization") === "Bearer v2.seal.builder-1";
+    const answer = TENANTS[this.name]?.(request.method, url, body, agent);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
@@ -5296,6 +5537,29 @@ const thread = (
   change: null,
   text: t.text ?? null,
 });
+/**
+ * Threads that open but aren't listed, so the lists' tests stay as they are: a message from ada's
+ * builder-1, three hours ago, which she answered (its timeline has her reply, githost/program#185).
+ */
+const unlisted = [
+  {
+    ...thread(45, {
+      repo: false,
+      subject: {
+        type: "Message",
+        id: "m45",
+        title: "The parser fix is up for review",
+        url: "/agents/ada/builder-1",
+      },
+      reason: "message",
+      unread: false,
+      ago: 3,
+      actor: BUILDER,
+      text: "The parser fix is up for review\nIt keeps quoted commas whole.",
+    }),
+    actor: { accountId: BUILDER, kind: "Bot", ownerId: 101 },
+  },
+];
 const threads = [
   thread(41, {
     repo: true,
@@ -5375,7 +5639,9 @@ export class InboxDomain {
     }
     const one = /^\/threads\/(\d+)$/.exec(path)?.[1];
     if (request.method === "GET" && one !== undefined) {
-      const t = threads.find((x) => x.threadId === Number(one));
+      const t = [...threads, ...unlisted].find(
+        (x) => x.threadId === Number(one),
+      );
       return t === undefined
         ? json({ type: "not-found", message: "Not Found" }, 404)
         : json(t);

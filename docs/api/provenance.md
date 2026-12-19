@@ -1,5 +1,5 @@
 ---
-title: Provenance
+title: Provenance API
 description: "Who pushed what, for whom, and the sessions behind it: what githost keeps about who did the work."
 order: 13
 ---

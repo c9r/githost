@@ -2,6 +2,15 @@
 // request here is an item of. Every statement reads or writes one issue's rows by key.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
+import {
+  PROJECTS_OF_MAX,
+  PROJECTS_OF_ROWS,
+  type ItemStatus,
+  type Listed,
+  type ListedPage,
+  type Membership,
+  type ProjectHolding,
+} from "./project-items.ts";
 import migration0001 from "../../migrations/project-items/0001-project-items.sql";
 import migration0002 from "../../migrations/project-items/0002-status.sql";
 import migration0003 from "../../migrations/project-items/0003-folders.sql";
@@ -18,28 +27,6 @@ const projectItemsMigrations: readonly Migration[] = [
   { aspect: "project-items", version: 3, name: "folders", sql: migration0003 },
   { aspect: "project-items", version: 4, name: "auto-add", sql: migration0004 },
 ];
-
-/** One Project an issue is an item of. */
-interface Membership {
-  readonly projectId: number;
-  readonly itemId: number;
-}
-
-/** An item's Status option, as its Project told it; null for none. */
-type ItemStatus = { readonly optionId: string; readonly name: string } | null;
-
-/** A membership as `projectItems` reads it: with the item's Status. */
-interface Listed extends Membership {
-  readonly status: ItemStatus;
-}
-
-/** A page of an issue's memberships, by Project id. */
-interface ListedPage {
-  readonly rows: readonly Listed[];
-  readonly total: number;
-  /** The Project id to page on from; null at the end. */
-  readonly after: number | null;
-}
 
 /** The issue is item `itemId` of Project `projectId`: recorded, or its item id told again. */
 function join(
@@ -75,6 +62,35 @@ function rejoin(
     number,
     m.projectId,
   );
+}
+
+/**
+ * A restored Project's items here: each membership with its Status, and the folder it's the board of.
+ * A number the repository has no issue or pull request for is passed over. The caller's transaction.
+ */
+function restore(
+  sql: SqlStorage,
+  projectId: number,
+  items: readonly (Pick<Membership, "itemId"> & {
+    readonly number: number;
+    readonly status: ItemStatus;
+  })[],
+  folder: string | null,
+  now: number,
+): void {
+  for (const i of items)
+    sql.exec(
+      "INSERT INTO project_items (number, project_id, item_id, status_option, status_name, joined_at) " +
+        "SELECT number, ?, ?, ?, ?, ? FROM issues WHERE number = ? " +
+        "ON CONFLICT (number, project_id) DO UPDATE SET item_id = excluded.item_id, status_option = excluded.status_option, status_name = excluded.status_name",
+      projectId,
+      i.itemId,
+      i.status?.optionId ?? null,
+      i.status?.name ?? null,
+      now,
+      i.number,
+    );
+  if (folder !== null) setFolder(sql, projectId, folder);
 }
 
 /** The issue is no longer an item of `projectId`. */
@@ -152,6 +168,31 @@ function memberships(
     total,
     after: rows.length > q.first ? (page.at(-1)?.projectId ?? null) : null,
   };
+}
+
+/** Which Projects `numbers` (at most PROJECTS_OF_MAX) are items of: those holding the most first. */
+function projectsOf(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): ProjectHolding[] {
+  const rows = sql
+    .exec<{ project_id: number; number: number }>(
+      // In the primary key's order, so the LIMIT stops the read: at most PROJECTS_OF_ROWS memberships.
+      "SELECT project_id, number FROM project_items WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number, project_id LIMIT ?",
+      JSON.stringify(numbers.slice(0, PROJECTS_OF_MAX)),
+      PROJECTS_OF_ROWS,
+    )
+    .toArray();
+  const held = new Map<number, number[]>();
+  for (const r of rows)
+    held.set(r.project_id, [...(held.get(r.project_id) ?? []), r.number]);
+  return [...held]
+    .map(([projectId, ns]) => ({ projectId, numbers: ns }))
+    .sort((a, b) =>
+      a.numbers.length !== b.numbers.length
+        ? b.numbers.length - a.numbers.length
+        : a.projectId - b.projectId,
+    );
 }
 
 /** Project `projectId` is the board of folder `path` here, or (null) of none here. */
@@ -259,6 +300,7 @@ function takeOffer(
 
 export type { ItemStatus, Listed, ListedPage, Membership };
 export {
+  projectsOf,
   projectItemsMigrations as migrations,
   folderOf,
   foldersOf,
@@ -267,6 +309,7 @@ export {
   markChanged,
   memberships,
   rejoin,
+  restore,
   setFolder,
   setAutoAdd,
   countAutoAddsBut,

@@ -9,6 +9,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { createTeam } from "../../../../lib/account/org-settings";
 import { flash } from "../../../../lib/page";
 import Box from "../../../../components/Box.astro";
+import OrgFacts from "../../../../components/OrgFacts.astro";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { plural, teamPath } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
@@ -41,9 +42,10 @@ const list = await orgTeams(services, o, at.after === null ? 0 : Number(at.after
 const teams = list.items;
 const total = exactly(list.total);
 const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.next));
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? total : null }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`Teams · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="stack-lg">
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <div class="set-sec">
