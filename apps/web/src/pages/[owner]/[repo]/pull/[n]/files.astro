@@ -129,7 +129,7 @@ const drafted = page.pending === null ? null : pendingOf(page.pending, who, Date
 // Each comment's Markdown as HTML, as the conversation draws it.
 const withHtml = <T extends { body_html?: string | undefined }>(x: T, h: string | undefined): T => (h === undefined ? x : { ...x, body_html: h });
 const pending = drafted === null ? null : { ...drafted, comments: drafted.comments.map((c, i) => withHtml(c, data.html.drafts[i])) };
-const comments = data.ts.items.flatMap((t) => t.comments.map((c) => withHtml(lineCommentOf(c, who), data.html.lines.get(c.commentId))));
+const comments = data.ts.items.flatMap((t) => t.comments.map((c) => withHtml(lineCommentOf(c, who, page.viewer), data.html.lines.get(c.commentId))));
 const pagedThreads = cursorLinks(at, data.ts.next, (cursor, trail) => withCursor(filesPage(pageNo), cursor, trail));
 const threadsPaged = at.cursor !== undefined || data.ts.next !== null;
 const files = budgeted(data.files.files.map(pullFileOf), loaded);

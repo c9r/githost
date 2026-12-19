@@ -1,4 +1,4 @@
-// The changelog's days, their numbers and the page's totals, all derived from the entries at build
+// The changelog's days and the page's totals, all derived from the entries at build
 // time (pages/changelog.astro), so the page never states a number of its own.
 import type { CollectionEntry } from "astro:content";
 
@@ -15,8 +15,6 @@ export interface Day {
   weekday: string;
   /** "December 13" */
   label: string;
-  /** Counted from BEGAN, which is day 1. */
-  n: number;
   entries: Entry[];
 }
 
@@ -31,12 +29,11 @@ export const dayNumber = (date: string): number =>
 export const longDate = (date: string): string =>
   fmt(date, { month: "long", day: "numeric", year: "numeric" });
 
-/** A day's head: its weekday, its date and its number. */
+/** A day's head: its weekday and its date. */
 export const dayHead = (date: string): Omit<Day, "entries"> => ({
   date,
   weekday: fmt(date, { weekday: "long" }),
   label: fmt(date, { month: "long", day: "numeric" }),
-  n: dayNumber(date),
 });
 
 /** Newest day first, and within a day by its order (1 the newest). */

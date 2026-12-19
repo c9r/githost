@@ -945,7 +945,7 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Def,
+  body: Status.Saying,
 ): Promise<Status.Val> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
@@ -963,7 +963,7 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
-/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and where it named. */
+/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and in every repository given a copy. */
 async function removeTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -972,7 +972,7 @@ async function removeTenantStatus(
   await callTenant(access, ref, "DELETE", "/statuses/" + seg(id));
 }
 
-/** The same from the repository it named (repo `status`), which has judged it: only at the home. */
+/** The same from a repository given a copy (repo `status`), which has judged it: everywhere but there. */
 async function removeTenantStatusFrom(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
