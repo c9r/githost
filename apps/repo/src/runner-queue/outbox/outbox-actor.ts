@@ -104,6 +104,7 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
     workdir: m.workdir,
     until: m.until,
     remoteControlUrl: m.remoteControlUrl,
+    ran: m.ran,
     ...(m.incident === null ? {} : { incident: m.incident }),
     kept:
       m.kept?.map((k) => ({
@@ -162,6 +163,7 @@ const outboxPolicies: Queue.Policies<OutboxMessage> = {
     kind: "must-not-be-lost",
     why: "A move never told leaves the agent's Account showing the wrong state. Queued so sends run one at a time, in seq order, off the request path.",
     cost: 1,
+    rows: { read: 30, written: 9 },
   },
 };
 

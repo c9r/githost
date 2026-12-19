@@ -119,7 +119,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 `?all=1` removes every kept tip in the repository instead. The answer is 202 with
 `{"removed": 1}`: how many were removed. It can't be undone.
 
-On the web, it's **Remove…** beside the tip in the repository's ref log. A forced push or a deletion
+On the web, it's **Remove…** beside the tip in the repository's Activity. A forced push or a deletion
 prints that page's address, until when the old commits are kept, and, if they held a secret, to
 change it first and then remove them for good, with a link here.
 
@@ -175,7 +175,7 @@ request, and object made through the API that reaches it. What only a person can
 branch, a tag, an open pull request, the merge queue, an open merge decision, a draft release) is never
 let go of: it's named, for you to clear first. **Change the secret first,** as above.
 
-On the web, it's **Remove a commit…** on the repository's ref log (`/<owner>/<repo>/log`), which
+On the web, it's **Remove a commit…** on the repository's Activity (`/<owner>/<repo>/activity`), which
 walks through the same steps. Through the API:
 
 ```sh

@@ -24,7 +24,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `GET …/projectsV2/{number}`                                                                      | A project.                                                                                       |
 | `GET`, `POST …/projectsV2/{number}/fields`                                                       | Its fields; add a text, number, date, single select or iteration field.                          |
 | `GET …/projectsV2/{number}/fields/{field_id}`                                                    | A field.                                                                                         |
-| `GET`, `POST …/projectsV2/{number}/items`                                                        | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request.               |
+| `GET`, `POST …/projectsV2/{number}/items`                                                        | A page of its items (`fields`, `per_page`, `after`, `q=is:archived` for the archived ones); add an issue or pull request. |
 | `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}`                                   | An item; set its field values; remove it.                                                        |
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                     |
 | `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                              |

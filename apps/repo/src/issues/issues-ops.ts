@@ -63,6 +63,29 @@ function conflict(message: string): never {
   throw new HttpError({ status: 409, type: "conflict", message });
 }
 
+/** Text as two readings of it compare: a form sends every line ending as CRLF. */
+const evened = (text: string): string => text.replace(/\r\n?/g, "\n");
+
+/**
+ * An edit that says which text it began from (`was`) replaces that text and no other: 409 when
+ * `stored` has changed since, so one person's save never silently undoes another's. An edit that
+ * writes what's stored already is no conflict, and one with no `was` (GitHub's API has none)
+ * replaces whatever is there. Call it inside the write's own transaction.
+ */
+function mustBeAsRead(
+  what: string,
+  stored: string,
+  was: string | undefined,
+  next: string,
+): void {
+  if (
+    was !== undefined &&
+    evened(stored) !== evened(was) &&
+    evened(stored) !== evened(next)
+  )
+    conflict("the " + what + " changed since it was read");
+}
+
 function atLeast(acting: Issues.Acting, role: Role): boolean {
   return rank(acting.role) >= rank(role);
 }
@@ -74,13 +97,13 @@ function isAuthor(acting: Issues.Acting, author: Repo.AccountId): boolean {
 function checkTitle(title: string): string {
   if (title.trim() === "") invalid("title cannot be blank");
   if (title.length > Issues.MAX_TITLE)
-    invalid("title is longer than " + String(Issues.MAX_TITLE));
+    invalid("title is longer than " + String(Issues.MAX_TITLE) + " characters");
   return title;
 }
 
 function checkBody(body: string): string {
   if (body.length > Issues.MAX_BODY)
-    invalid("body is longer than " + String(Issues.MAX_BODY));
+    invalid("body is longer than " + String(Issues.MAX_BODY) + " characters");
   return body;
 }
 
@@ -925,6 +948,10 @@ function applyIssueEdit(
       invalid("a pull request has no issue type");
     if (patch.state === "open" && row.state === "closed")
       mayReopen(access, row);
+    if (title !== undefined)
+      mustBeAsRead("title", row.title, patch.titleWas, title);
+    if (body !== undefined)
+      mustBeAsRead("description", row.body, patch.bodyWas, body);
     const changes: { [key: string]: Events.Json } = {};
     let named: readonly Repo.AccountId[] = [];
     if (title !== undefined && title !== row.title) {
@@ -1249,6 +1276,8 @@ function mustCommentRow(
 interface CommentEdit {
   readonly commentId: number;
   readonly body: string;
+  /** The text the edit began from (mustBeAsRead). */
+  readonly bodyWas?: string | undefined;
   readonly mentions: readonly Repo.AccountId[];
 }
 
@@ -1266,6 +1295,7 @@ function editComment(
     const row = mustCommentRow(access, edit.commentId);
     if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))
       forbidden("only the comment's author or someone with triage access");
+    mustBeAsRead("comment", row.body, edit.bodyWas, body);
     if (row.body !== body) {
       const version = keep(
         access,
@@ -2327,6 +2357,7 @@ export {
   editIssue,
   promoteItem,
   applyIssueEdit,
+  mustBeAsRead,
   checkTitle,
   checkBody,
   emit,

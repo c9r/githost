@@ -10,7 +10,7 @@
 // 1 to 2 (the directory's id for a login, or the Tenant's for a team's slug, then the Tenant).
 
 import * as Tenant from "@githost/repo/tenant";
-import { isAgentId, namedByIds } from "@githost/directory/read";
+import { agentsByLogins, isAgentId, namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Collaborator, Permission, RepoTeam } from "../access";
 import { accountIdOf } from "../account/org-settings";
@@ -176,6 +176,7 @@ export async function accessView(
                 maker === undefined
                   ? null
                   : (named(maker)?.login ?? `account ${String(maker)}`),
+              direct: source?.kind === "direct",
               // The direct grant's own role, which the row changes; the highest is People's.
               permission: PERMISSION[source?.role ?? p.role ?? "read"],
               refPatterns: p.refs === null ? null : [...p.refs],
@@ -249,9 +250,51 @@ export async function accessView(
 }
 
 /**
+ * The agent `login`, to be given access. Not one of the organization's own in its own repository: its
+ * grant alone decides what it does there, so a role or a limit stored here would do nothing while the
+ * page said it did (422 `own-agent`). One shut out is let back in by giving it a role (`readmit`).
+ */
+async function agentToAdd(
+  s: Services,
+  r: FoundRepo,
+  login: string,
+  readmit: boolean,
+): Promise<number> {
+  const dir = await s.directory();
+  s.budget.spend("directory account by login");
+  const agent = (await agentsByLogins(dir, [login])).get(login.toLowerCase());
+  if (agent === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `there's no user or agent ${login}`,
+    });
+  if (
+    !readmit &&
+    agent.ownerType === "Organization" &&
+    agent.ownerId === r.view.repo.ownerId
+  )
+    throw new HttpError({
+      status: 422,
+      type: "own-agent",
+      message: `${agent.login} is the organization's own agent: its grant decides what it does here`,
+    });
+  return agent.id;
+}
+
+/** A direct grant as a form showed it. */
+export interface GrantSeen {
+  readonly role: Permission;
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+}
+
+/**
  * Gives `login` the role `permission` (writes limited to `limits`' refs and paths, null: every
  * one). The grant is replaced whole, so a limit left out is lifted. An agent, or anyone already
- * holding a direct grant (`change`), is granted at once; a person is invited, with the limits.
+ * holding a direct grant (`change`), is granted at once; a person is invited, with the limits. `was`
+ * is the grant the form showed, null for none: what it left alone stays as stored, and the Tenant
+ * refuses (409) what someone else changed meanwhile.
  */
 export async function grantAccess(
   s: Services,
@@ -263,8 +306,12 @@ export async function grantAccess(
     readonly paths: readonly string[] | null;
   },
   change: boolean,
+  was: GrantSeen | null,
 ): Promise<"granted" | "invited"> {
-  const id = await accountIdOf(s, login);
+  const readmit = change && was === null;
+  const id = login.includes("/")
+    ? await agentToAdd(s, r, login, readmit)
+    : await accountIdOf(s, login);
   const role = ROLE[permission];
   return onTenant(s, async (t) => {
     if (change || isAgentId(id)) {
@@ -272,6 +319,7 @@ export async function grantAccess(
       await Tenant.putAccess(t, tenantOf(r), r.repoId, id, {
         role,
         ...limits,
+        was: was === null ? null : { ...was, role: ROLE[was.role] },
       });
       return "granted";
     }

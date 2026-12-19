@@ -466,6 +466,7 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     effort: s.effort,
     model_from: s.modelFrom,
     effort_from: s.effortFrom,
+    ran: s.ran ?? null,
     ...(s.resumes !== null
       ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.freshWhy }
       : {}),
@@ -900,23 +901,27 @@ async function grantView(
 // ---- start, set_goal, stop, renew ----
 
 const MODEL = {
-  type: "string",
+  type: ["string", "null"],
   description:
-    'The model it runs on from this start on, as its harness names it (Claude Code: "claude-opus-5-5", "claude-sonnet-5-5"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `model`, else yours.',
+    'The model it runs on from this start on, as its harness names it (Claude Code: "claude-opus-5-5", "claude-sonnet-5-5"). Left out, it keeps the one chosen for it; null chooses none. With none chosen, its role\'s file\'s `model`, else yours.',
 } as const;
 const EFFORT = {
-  type: "string",
+  type: ["string", "null"],
   description:
-    'How hard it thinks from this start on, as its harness names it (Claude Code: "low", "medium", "high", "xhigh", "max"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `effort`, else yours.',
+    'How hard it thinks from this start on, as its harness names it (Claude Code: "low", "medium", "high", "xhigh", "max"). Left out, it keeps the one chosen for it; null chooses none. With none chosen, its role\'s file\'s `effort`, else yours.',
 } as const;
 
 /** A start's or renew's model and effort, or why they aren't right. */
 function runsOnOf(
   a: Record<string, unknown>,
-): { readonly model?: string; readonly effort?: string } | string {
+):
+  | { readonly model?: string | null; readonly effort?: string | null }
+  | string {
   const { model, effort } = a;
-  if (model !== undefined && !isModelName(model)) return MODEL_SAID;
-  if (effort !== undefined && !isEffortName(effort)) return EFFORT_SAID;
+  if (model !== undefined && model !== null && !isModelName(model))
+    return MODEL_SAID;
+  if (effort !== undefined && effort !== null && !isEffortName(effort))
+    return EFFORT_SAID;
   return {
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
@@ -944,7 +949,8 @@ const startAgent: Tool = {
       message: MESSAGE,
       runner: {
         type: "string",
-        description: "A runner's id, to choose it yourself.",
+        description:
+          "A runner's id, or \"githost\" for a container of githost's, to choose it yourself.",
       },
       role: ROLE,
       program: PROGRAM,
@@ -1396,7 +1402,7 @@ const reassign: Tool = {
   name: "reassign",
   title: "Hand a report to another",
   description:
-    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. `to` reads its messages and transcripts from then on, not the ones before. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
   inputSchema: object(
     {
       agent: {
@@ -1446,7 +1452,7 @@ const adopt: Tool = {
   name: "adopt",
   title: "Take an agent as your report",
   description:
-    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, and you may fund, steer, stop and set it. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
+    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, you may fund, steer, stop and set it, and you read its messages from then on, and the transcripts of conversations it starts afresh from then on, not the ones before (`renew_agent` starts one). Whoever it answered to is told. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
   inputSchema: object(
     {
       agent: {
@@ -1480,7 +1486,8 @@ const adopt: Tool = {
         creator: ctx.principal.login,
         chain_length: adopted.chain.length,
       },
-      report.login + " answers to you now.",
+      report.login +
+        " answers to you now. You read its messages from now on, and the transcripts of conversations it starts afresh from now on, not the ones before: `renew_agent` starts one. Whoever it answered to is told.",
     );
   },
 };

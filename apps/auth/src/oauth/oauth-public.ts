@@ -1,6 +1,7 @@
 // githost as its own OAuth 2.1 authorization server for mcp (routes.ts PUBLIC_ROUTES; ported from the
-// gateway's oauth/oauth.ts): the authorization server's metadata (RFC 8414), GET /oauth/authorize
-// and POST /oauth/token. Clients register only by a client ID metadata document (client-document.ts).
+// gateway's oauth/oauth.ts): the authorization server's metadata (RFC 8414), GET /oauth/authorize,
+// POST /oauth/token, and POST /oauth/revoke (RFC 7009), where a client gives back its own token.
+// Clients register only by a client ID metadata document (client-document.ts).
 // Authorize checks the request against that document and sends the browser to web's consent page,
 // /connect?req=<sealed request>, which signs the person in first; consent comes back through the
 // service scope (oauth-service.ts). The token endpoint exchanges a code (PKCE S256) or a refresh
@@ -87,6 +88,8 @@ function metadata(env: Env): Response {
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
+    revocation_endpoint: issuer + "/oauth/revoke",
+    revocation_endpoint_auth_methods_supported: ["none"],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     scopes_supported: ConnectorOps.SCOPES,
@@ -228,5 +231,45 @@ async function token(access: FlowAccess, request: Request): Promise<Response> {
   }
 }
 
+/**
+ * POST /oauth/revoke (RFC 7009): a client gives back its own access or refresh token, at the person
+ * it names (1), which ends its connection. `token_type_hint` is a hint, and githost reads the kind
+ * from the token. Answers 200 whether or not githost knew the token, so nobody learns which tokens
+ * exist; another client's token is refused with invalid_client and stands.
+ */
+async function revoke(access: FlowAccess, request: Request): Promise<Response> {
+  const { env } = access;
+  const fields = await form(request);
+  if (fields === undefined)
+    return oauthError(
+      400,
+      "invalid_request",
+      "send application/x-www-form-urlencoded, at most 10 KB",
+    );
+  const presented = fields.get("token") ?? "";
+  if (presented === "")
+    return oauthError(400, "invalid_request", "token is required");
+  const clientId = fields.get("client_id") ?? "";
+  if (clientId === "")
+    return oauthError(400, "invalid_request", "client_id is required");
+  const done = noStore(new Response(null, { status: 200 }));
+  const parsed = Credential.parse(presented);
+  if (parsed === undefined || (parsed.kind !== "u" && parsed.kind !== "r"))
+    return done;
+  try {
+    await ConnectorClient.revokeConnectorToken(
+      { AccountDomain: env.AccountDomain, token: presented },
+      { accountId: parsed.accountId },
+      { clientId },
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status >= 500) throw error;
+    if (error.type === "invalid_client")
+      return oauthError(401, "invalid_client", error.message);
+    // No such account, or one that took nothing: a token githost doesn't know.
+  }
+  return done;
+}
+
 export type { SealedRequest };
-export { REQUEST_SEAL, authorize, back, issuerOf, metadata, token };
+export { REQUEST_SEAL, authorize, back, issuerOf, metadata, revoke, token };

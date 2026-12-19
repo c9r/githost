@@ -109,6 +109,7 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The repository and the caller's permission, whether they're inside, whether it keeps a record, and for an administrator the payer's usage. Not-found for a caller who can't read it.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "repo",
