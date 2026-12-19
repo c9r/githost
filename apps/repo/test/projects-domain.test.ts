@@ -1730,7 +1730,7 @@ describe("its fields and items", () => {
     for (const gone of [two, four])
       expect(
         (await call(P, owner, "DELETE", "/items/" + String(gone))).status,
-      ).toBe(204);
+      ).toBe(200);
     expect(await counts()).toEqual({ all: 2, open: 2, n: 2, m: 2 });
     // The archive's page, count and repositories read only the archived rows (items_archived).
     const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
@@ -2142,10 +2142,17 @@ describe("its items follow their issues", () => {
     expect(used.read).toBeLessThanOrEqual(most.read);
     expect(used.written).toBeLessThanOrEqual(most.written);
 
-    // Deleting the item ends the membership in the Repo.
-    await ok(
-      call(projectOf(p.id), owner, "DELETE", "/items/" + String(item.itemId)),
+    // Deleting the item ends the membership in the Repo, and answers the item as it was.
+    const deleted = await ok(
+      call<{ item: { itemId: number; content: { type: string } } }>(
+        projectOf(p.id),
+        owner,
+        "DELETE",
+        "/items/" + String(item.itemId),
+      ),
     );
+    expect(deleted.item.itemId).toBe(item.itemId);
+    expect(deleted.item.content.type).toBe("Issue");
     expect(await members(repo.id)).toEqual([]);
   });
 

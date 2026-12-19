@@ -702,8 +702,7 @@ class ProjectDomain extends DurableObject<Env> {
         return await conflictAware(() => ProjectsOps.moveItem(ctx, itemId, m));
       }
       case "DELETE /items/:itemId(\\d+)":
-        await ProjectsOps.deleteItem(ctx, itemId);
-        return noContent();
+        return json(await ProjectsOps.deleteItem(ctx, itemId));
       case "PUT /folder":
         return json(
           await ProjectsOps.setFolder(

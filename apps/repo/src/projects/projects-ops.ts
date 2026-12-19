@@ -2440,10 +2440,19 @@ async function moveItem(
  * deleteProjectV2Item. An issue's or pull request's Repo forgets the membership first: it refuses
  * (403) a person whose paths don't cover a folder-Project's folder (the path rule), and that stops
  * the delete. Another failure doesn't: the item goes all the same, and the Repo forgets it at the
- * issue's next change, when this Project answers 404 (contentChanged).
+ * issue's next change, when this Project answers 404 (contentChanged). It answers the item as it
+ * was, as the caller may see it, so whoever deleted it can say what went without reading it first.
  */
-async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
-  const { project } = await allowed(ctx, "write");
+async function deleteItem(
+  ctx: ProjectContext,
+  itemId: number,
+): Promise<WithItem> {
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOfItem(ctx, itemId),
+  );
+  const was = withItem(ctx, itemId, readable).item;
   const content =
     ProjectsSql.selectItem(ctx.sql, itemId)?.content ?? notFound();
   const facts = Projects.contentFacts(content);
@@ -2463,6 +2472,7 @@ async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
+  return { ...framed(ctx), item: was };
 }
 
 /** A folder link, `<repoId>:<path>`, read back. */

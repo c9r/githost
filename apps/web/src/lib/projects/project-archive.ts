@@ -4,8 +4,8 @@
 // hidden as it is in a view; a writer brings them back, one or several in one write, where they were.
 //
 // Bounds, in subrequests, beside the shell's: the directory's number (1), then the page of items (1).
-// A write: the directory's number (1), then one POST (1) whatever the count, or the item read (1) and
-// deleted (1), then a redirect.
+// A write: the directory's number (1), then one POST (1) whatever the count, or one DELETE (1), then
+// a redirect.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as ProjectsClient from "@githost/repo/projects-client";

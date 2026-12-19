@@ -539,16 +539,13 @@ export function deletedSaid(item: ItemVal): string {
   return `Deleted “${itemTitle(item)}” from this project. The ${what} is still in ${c.facts.owner}/${c.facts.repo}.`;
 }
 
-/** One item deleted, read first so the outcome can say what it was (2 subrequests). */
+/** One item deleted, and what it was, from the delete's own answer (1 subrequest). */
 export async function deleteFromProject(
   s: Services,
   projectId: number,
   itemId: number,
 ): Promise<string> {
-  const { item } = await onProject(s, "project item", (a) =>
-    ProjectsClient.item(a, projectId, itemId),
-  );
-  await onProject(s, "project item delete", (a) =>
+  const { item } = await onProject(s, "project item delete", (a) =>
     ProjectsClient.deleteItem(a, projectId, itemId),
   );
   return deletedSaid(item);
