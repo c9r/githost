@@ -254,12 +254,14 @@ describe("GET /record/top", () => {
         }),
       ),
     );
-    const [small, large] = used.map((u) => u.read);
-    expect(large, used.map((u) => u.each).join("\n----\n")).toBe(small);
+    const [small = 0, large = 0] = used.map((u) => u.read);
+    const each = used.map((u) => u.each).join("\n----\n");
+    // Flat: ten times the issues, the same seeks. Only the cards shown differ (their assignees).
+    expect(Math.abs(large - small), each).toBeLessThanOrEqual(3);
     const rows = declared(RECORD_ROUTES, "GET", "/record/top");
     expect(small).toBeLessThanOrEqual(rows.read);
     // Architect's bound for Home: ≤ 20 rows a repository.
-    expect(small, used[0]?.each).toBeLessThanOrEqual(20);
+    expect(Math.max(small, large), each).toBeLessThanOrEqual(20);
   });
 
   it("passes over open issues moved to the closed column without reading them", async () => {

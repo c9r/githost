@@ -209,7 +209,10 @@ const byRank = (a: Seen, b: Seen): number =>
   a.num !== b.num ? a.num - b.num : a.path < b.path ? -1 : 1;
 
 /** The first `take` of the seeks together, lowest rank first, reading each only as far as needed. */
-function merged(seeks: readonly Seek[], take: number): Seen[] {
+function merged(
+  seeks: readonly Seek[],
+  take: number,
+): { readonly seen: Seen[]; readonly more: boolean } {
   const heads = seeks.map((it) => ({ it, head: it.next() }));
   const out: Seen[] = [];
   while (out.length < take) {
@@ -226,13 +229,14 @@ function merged(seeks: readonly Seek[], take: number): Seen[] {
     out.push(best.head.value);
     best.head = best.it.next();
   }
-  return out;
+  // Each seek's next entry is already read: whether any is left says whether more follow.
+  return { seen: out, more: heads.some((h) => h.head.done !== true) };
 }
 
 /**
  * The top `limit` (≤ TOP_MAX) open ranked cards of the root board, and whether more follow. Reads:
  * the root's schema (a few rows); from the indexes alone, a seek for each open state (numbered
- * issues and files) and for files with none, merged lazily to `limit` + 1; then the rows of the
+ * issues and files) and for files with none, merged lazily to `limit`; then the rows of the
  * cards shown, their numbers and assignees.
  */
 function readTop(
@@ -256,16 +260,19 @@ function readTop(
     ...new Set([...listed, ...(aliases["open"] === undefined ? [] : ["open"])]),
   ];
   const issueStates = [...new Set([...open, "open"])];
-  const seen = merged(
+  const { seen, more } = merged(
     [
       ...[null, ...open].map((state) => filesIn(sql, state, n + 1)),
       ...issueStates.map((state) => issuesIn(sql, state, n + 1)),
     ],
-    n + 1,
+    n,
   );
-  const cards = details(sql, seen);
-  return { indexed: true, cards: cards.slice(0, n), more: cards.length > n };
+  return { indexed: true, cards: details(sql, seen), more };
 }
+
+/** `n` placeholders, for the shown cards' keys (at most TOP_MAX): bound as they are, no json_each rows. */
+const marks = (n: number): string =>
+  Array.from({ length: n }, () => "?").join(", ");
 
 /** The cards' rows, numbers and assignees, in the order Home shows them: rank, depth, path. */
 function details(sql: SqlStorage, seen: readonly Seen[]): Record_.TopCard[] {
@@ -279,8 +286,10 @@ function details(sql: SqlStorage, seen: readonly Seen[]): Record_.TopCard[] {
             "SELECT f.path, f.project, f.title, f.front, " +
               FILE_STATE +
               " AS state, n.number FROM record_files f LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
-              "WHERE f.path IN (SELECT value FROM json_each(?))",
-            JSON.stringify(files),
+              "WHERE f.path IN (" +
+              marks(files.length) +
+              ")",
+            ...files,
           )
           .toArray()
           .map((r) => [r.path, r] as const),
@@ -291,8 +300,10 @@ function details(sql: SqlStorage, seen: readonly Seen[]): Record_.TopCard[] {
       : sql
           .exec<IssueRow>(
             "SELECT number, title, board_state AS state, board_rank AS rank FROM issues " +
-              "WHERE number IN (SELECT value FROM json_each(?))",
-            JSON.stringify(issues),
+              "WHERE number IN (" +
+              marks(issues.length) +
+              ")",
+            ...issues,
           )
           .toArray()
           .map((r) => [r.number, r] as const),
@@ -301,8 +312,10 @@ function details(sql: SqlStorage, seen: readonly Seen[]): Record_.TopCard[] {
   if (issues.length > 0)
     for (const r of sql
       .exec<{ number: number; account_id: number }>(
-        "SELECT number, account_id FROM issue_assignees WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number, account_id",
-        JSON.stringify(issues),
+        "SELECT number, account_id FROM issue_assignees WHERE number IN (" +
+          marks(issues.length) +
+          ") ORDER BY number, account_id",
+        ...issues,
       )
       .toArray())
       who.set(r.number, [...(who.get(r.number) ?? []), r.account_id]);
