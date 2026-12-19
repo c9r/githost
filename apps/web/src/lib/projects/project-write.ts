@@ -55,6 +55,7 @@ import {
   type AddBatchForm,
   type AddForm,
   type ArchiveForm,
+  type ColumnForm,
   type FieldForm,
   type KeySet,
   type MoveForm,
@@ -529,6 +530,28 @@ async function addBatch(
   };
 }
 
+/** What a delete took, and what it left: an issue is where it was, a draft is nowhere. */
+export function deletedSaid(item: ItemVal): string {
+  const c = item.content;
+  if (c.type === "DraftIssue") return `Deleted the draft “${itemTitle(item)}”.`;
+  if (c.type === "Redacted")
+    return "Deleted a redacted item from this project. It’s still in its repository.";
+  const what = c.type === "PullRequest" ? "pull request" : "issue";
+  return `Deleted “${itemTitle(item)}” from this project. The ${what} is still in ${c.facts.owner}/${c.facts.repo}.`;
+}
+
+/** One item deleted, and what it was, from the delete's own answer (1 subrequest). */
+export async function deleteFromProject(
+  s: Services,
+  projectId: number,
+  itemId: number,
+): Promise<string> {
+  const { item } = await onProject(s, "project item delete", (a) =>
+    ProjectsClient.deleteItem(a, projectId, itemId),
+  );
+  return deletedSaid(item);
+}
+
 const refused = (said: string): Outcome => ({
   kind: "refused",
   item: undefined,
@@ -629,6 +652,17 @@ function copyOf(
   };
 }
 
+/** What a column's write did. */
+function columnSaid(name: string, set: ColumnForm["set"]): string {
+  if ("hidden" in set)
+    return set.hidden
+      ? `Hid the column “${name}”. Its items are as they were, and Show brings it back, after the last column.`
+      : `“${name}” shows again.`;
+  return set.limit === null
+    ? `“${name}” has no limit now.`
+    : `“${name}” has a limit of ${set.limit}.`;
+}
+
 /** A view's write, made: where it lands (a view's path), and what it says there. */
 async function viewWrite(
   s: Services,
@@ -706,6 +740,27 @@ async function viewWrite(
       first === undefined ? projectPath : at(first.number),
       `Deleted the view “${view.name}”. Its items are as they were.`,
     );
+  }
+  if (form.op === "view-column") {
+    await onProject(s, "project column", (a) =>
+      ProjectsClient.patchColumn(a, projectId, n, {
+        key: form.key,
+        limit: "limit" in form.set ? form.set.limit : undefined,
+        hidden: "hidden" in form.set ? form.set.hidden : undefined,
+      }),
+    );
+    return said(href.with({}), columnSaid(form.name, form.set));
+  }
+  if (form.op === "view-option") {
+    await onProject(s, "project option", (a) =>
+      ProjectsClient.patchOption(a, projectId, form.fieldId, {
+        id: form.key,
+        name: form.name,
+        color: form.color,
+        description: form.description,
+      }),
+    );
+    return said(href.with({}), `Saved the column “${form.name}”.`);
   }
   const { view: v } = await onProject(s, "project view", (a) =>
     ProjectsClient.view(a, projectId, n),
@@ -786,7 +841,14 @@ export async function projectWrite(
                   ? await addBatch(s, found.id, form)
                   : form.op === "archive" || form.op === "restore"
                     ? await archive(s, found.id, form)
-                    : refused("Nothing changed: the form names no view.");
+                    : form.op === "delete"
+                      ? {
+                          kind: "deleted",
+                          item: undefined,
+                          said: await deleteFromProject(s, found.id, form.item),
+                          undo: undefined,
+                        }
+                      : refused("Nothing changed: the form names no view.");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     outcome = refusedBy(e);

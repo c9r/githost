@@ -109,6 +109,8 @@ export function roadmapSample(today: string): {
       labels: [],
       parent: null,
       subIssues: { total: 0, completed: 0 },
+      linkedPulls: [],
+      reviewers: [],
       updatedAt: T,
       itemUpdatedAt: T,
       values: [],
