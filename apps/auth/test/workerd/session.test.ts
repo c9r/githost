@@ -2316,7 +2316,13 @@ describe("goal and role", () => {
     const madeBy = async (runs: object | null): Promise<void> => {
       await runInDurableObject(
         env.AccountDomain.getByName(Account.objectName({ accountId: MAKER })),
-        async (_instance, state) => state.storage.deleteAll(),
+        async (instance, state) => {
+          await state.storage.deleteAll();
+          if (instance instanceof AccountDomain) {
+            instance.context = undefined;
+            instance.schema.forget();
+          }
+        },
       );
       const made = await call(
         MAKER,
