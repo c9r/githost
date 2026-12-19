@@ -374,9 +374,14 @@ describe("Repo's /codespaces", () => {
       call(r, token, "PUT", "/secrets/DEPLOY", body);
     const held = place(["api.example.com", "b.example.com"]);
     const narrower = place(["api.example.com"]);
-    expect((await put(owner, { value: "made-up", where: held })).status).toBe(
-      201,
-    );
+    expect(
+      (
+        await put(owner, {
+          ...(await sealed(r, owner, "made-up")),
+          where: held,
+        })
+      ).status,
+    ).toBe(201);
     expect((await call(r, writer, "GET", "/secrets")).status).toBe(200);
     expect((await call(r, writer, "GET", "/public-key")).status).toBe(200);
     // Refused for who they are: the narrowing is the administrator's to make below.
@@ -384,7 +389,7 @@ describe("Repo's /codespaces", () => {
       { where: narrower },
       { where: place(["other.example.net"]) },
       { where: null },
-      { value: "another" },
+      await sealed(r, owner, "another"),
     ])
       expect((await put(writer, body)).status, JSON.stringify(body)).toBe(403);
     expect((await call(r, writer, "DELETE", "/secrets/DEPLOY")).status).toBe(
@@ -396,9 +401,14 @@ describe("Repo's /codespaces", () => {
       expect(refused.status, JSON.stringify(where)).toBe(422);
       expect(refused.body).toMatchObject({ type: "value-needed" });
     }
-    expect((await put(owner, { value: "made-up", where: null })).status).toBe(
-      200,
-    );
+    expect(
+      (
+        await put(owner, {
+          ...(await sealed(r, owner, "made-up")),
+          where: null,
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it("says whether an agent's start may have this repository's secrets: an agent of its owner's yes, a stranger's no", async () => {

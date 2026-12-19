@@ -30,6 +30,15 @@ interface Answered<T> {
   readonly body: T;
 }
 
+/** The clear value in a PUT's body, written as `{value: {value}}`. */
+function clearValue(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const value = (body as Record<string, unknown>)["value"];
+  if (typeof value !== "object" || value === null) return undefined;
+  const clear = (value as Record<string, unknown>)["value"];
+  return typeof clear === "string" ? clear : undefined;
+}
+
 async function call<T>(
   name: string,
   token: string,
@@ -37,6 +46,14 @@ async function call<T>(
   path: string,
   body?: unknown,
 ): Promise<Answered<T>> {
+  // A value written in clear here, `{value: {value}}`, goes sealed to this level's key, as gh sends it: the keys
+  // object takes nothing else (MECHANISMS.md §9).
+  const clear = clearValue(body);
+  if (clear !== undefined)
+    body = {
+      ...(body as Record<string, unknown>),
+      value: await sealedAt(name, token, clear),
+    };
   const stub = env.KeysDomain.getByName(name);
   const res = await stub.fetch("https://keys.local/codespaces" + path, {
     method,

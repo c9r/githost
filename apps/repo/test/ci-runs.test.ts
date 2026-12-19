@@ -271,11 +271,11 @@ describe("what a job is handed", () => {
     });
     const org = env.KeysDomain.getByName("o" + String(ownerId));
     // Sealed to the organization's public key, as gh seals it: the keys object takes nothing else.
-    const k = (await (
+    const k = await (
       await org.fetch("https://keys.local/codespaces/public-key", {
         headers: { Authorization: "Bearer " + token },
       })
-    ).json()) as { keyId: string; key: string };
+    ).json<{ keyId: string; key: string }>();
     const sealed = (value: string) => {
       const encrypted = sealValue(value, k.key);
       if (encrypted === undefined) throw new Error("no public key");
@@ -383,7 +383,16 @@ describe("what a job is handed", () => {
       sub: { kind: "service", purpose: "codespaces", for: id },
     });
     const put = async (object: string, name: string, more: object) => {
-      const res = await env.KeysDomain.getByName(object).fetch(
+      const stub = env.KeysDomain.getByName(object);
+      // Sealed to that object's key, as gh seals it.
+      const k = await (
+        await stub.fetch("https://keys.local/codespaces/public-key", {
+          headers: { Authorization: "Bearer " + token },
+        })
+      ).json<{ keyId: string; key: string }>();
+      const encrypted = sealValue("made-up", k.key);
+      if (encrypted === undefined) throw new Error("no public key");
+      const res = await stub.fetch(
         "https://keys.local/codespaces/secrets/" + name,
         {
           method: "PUT",
@@ -393,7 +402,7 @@ describe("what a job is handed", () => {
           },
           body: JSON.stringify({
             by: id,
-            value: { value: "made-up" },
+            value: { encrypted, keyId: k.keyId },
             ...more,
           }),
         },

@@ -195,10 +195,19 @@ describe("the runtime credential", () => {
   it("is only of those chosen for the agent, read afresh each time", async () => {
     const p = await person();
     const token = await auth(p.id, "codespaces-user");
-    const put = async (secret: string, body: unknown) =>
+    // A value goes sealed to the person's key, as gh sends it.
+    const put = async (
+      secret: string,
+      body: { value?: { value: string } } & Record<string, unknown>,
+    ) => {
+      const sealed =
+        body.value === undefined
+          ? body
+          : { ...body, value: await sealedAt(p.name, token, body.value.value) };
       expect([200, 201, 204]).toContain(
-        (await call(p.name, token, "PUT", "/secrets/" + secret, body)).status,
+        (await call(p.name, token, "PUT", "/secrets/" + secret, sealed)).status,
       );
+    };
     const of = async (agentId: number) =>
       (await claude<CodespacesClaude.Runtime>(p.name, "/runtime", { agentId }))
         .body;

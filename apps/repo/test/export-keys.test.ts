@@ -22,6 +22,7 @@ import { handleRepoService } from "../src/service.ts";
 import { addAccount, addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { sealValue } from "../src/ci/secret-seal.ts";
 
 const OWNER_ID = 21;
 const OTHER_ID = 22;
@@ -418,8 +419,29 @@ describe("a repository's Codespaces secrets in its export and restore", () => {
   }
   const PLAIN = "made-up-plain-value";
   const HELD = "made-up-held-value";
-  const set = (repoId: number, name: string, json: unknown) =>
-    secrets(repoId, "repo", "codespaces", "PUT", "/secrets/" + name, json);
+  // A value written in clear, `{value: {value}}`, goes sealed to the repository's key, as gh sends it.
+  const set = async (repoId: number, name: string, json: unknown) => {
+    const { value, ...rest } = json as { value?: { value?: string } };
+    const clear = value?.value;
+    if (clear === undefined)
+      return secrets(
+        repoId,
+        "repo",
+        "codespaces",
+        "PUT",
+        "/secrets/" + name,
+        json,
+      );
+    const k = await body<{ keyId: string; key: string }>(
+      await secrets(repoId, "repo", "codespaces", "GET", "/public-key"),
+    );
+    const encrypted = sealValue(clear, k.key);
+    if (encrypted === undefined) throw new Error("no public key");
+    return secrets(repoId, "repo", "codespaces", "PUT", "/secrets/" + name, {
+      ...rest,
+      value: { encrypted, keyId: k.keyId },
+    });
+  };
   const start = async (repoId: number) =>
     (
       await body<Codespaces.StartAnswer>(
