@@ -17,7 +17,7 @@ import type { AgentState } from "../../lib/account/agent-state";
 import type { Started } from "../../lib/started";
 import { startsOnWords, type StartsOn } from "../../lib/runs-on";
 import StartedBy from "../sessions/StartedBy.astro";
-import { agentPath, orgPath, profilePath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, orgPath, profilePath, repoSettingsPath, sessionPath, sessionsPath } from "../../lib/format";
 import { closedThere, goalHref, goalWords, usd, type AgentSession, type Budget } from "../../lib/sessions";
 import Button from "../Button.astro";
 import Icon from "../Icon.astro";
@@ -101,6 +101,10 @@ const running = state.live && !ending;
 // What it may use: its keys (null: not the viewer's to see) and whether it holds its owner's Claude login now.
 const keys = uses?.keys ?? null;
 const holds = uses?.claudeLogin?.holds === true;
+// Where "Give it a key…" saves one: the repository its session's goal is in, else one a key it has came from. Keys are a
+// repository's, and that repository decides who may save one there and give it.
+const goalRepo = live !== undefined && live.goal !== null && "repo" in live.goal ? live.goal.repo : null;
+const giveIn = goalRepo ?? keys?.find((k) => k.repository !== null)?.repository ?? null;
 const whoseLogin = owner === viewer || (owner === null && person === viewer) ? "your" : `${owner ?? person ?? "its owner"}'s`;
 const keyWords = (k: { name: string; repository: string | null }) => (k.repository !== null ? `${k.name} in ${k.repository}` : k.name);
 // The line names two keys at most, then counts the rest: More lists them all.
@@ -197,6 +201,9 @@ const hasActs = steer || hasMore || actsSlot !== "";
                     </li>
                   ))}
                   {keys !== null && keys.length === 0 && <li class="ah-key ah-key-none">It has no saved keys.</li>}
+                  {keys !== null && (giveIn !== null
+                    ? <li class="ah-key"><a class="ah-key-act" href={`${repoSettingsPath(giveIn, "keys")}/new?${new URLSearchParams({ agent: login }).toString()}`}>Give it a key…</a><span class="ah-key-when"> in {giveIn}</span></li>
+                    : <li class="ah-key ah-key-none">To give it a key, save one in a repository's Keys settings.</li>)}
                   {beyond && <li class="ah-key ah-key-none">More, in repositories past these, on each repository's Keys settings.</li>}
                 </ul>
               </div>

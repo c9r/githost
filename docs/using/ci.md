@@ -740,6 +740,12 @@ within 6 hours fails, saying why.
   for a pull request's run too; "failed" for a run that timed out as well). Its `subject.url` is
   null, as GitHub sends a check suite's, and `subject.html_url` is the run's page. Successful and cancelled runs notify nobody.
 
+- **A run held for approval notifies** (reason `approval_requested`) the people who administer the
+  repository: its owner, an organization's owners, and anyone with admin there. Never the change's
+  author. The thread's subject is the pull request, where **Approve and run** is, so several workflows
+  or pushes are one line; a run of no pull request is its own. Once someone approves it, or
+  the pull request closes, the line no longer waits for anyone.
+
 ### Logs
 
 The runner masks every secret value (and `::add-mask::` values) before log bytes leave it.
