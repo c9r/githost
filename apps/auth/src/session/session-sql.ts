@@ -4,10 +4,16 @@
 // statement reads by a key or an index; the list is a page, and retention lets go PRUNE_SESSIONS
 // sessions a start.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import type { ModelChoice, RunsOn, RunsOnFrom } from "@githost/lib/agent-model";
+import type {
+  ModelChoice,
+  RanOn,
+  RunsOn,
+  RunsOnFrom,
+} from "@githost/lib/agent-model";
 import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
 import modelChoice0001 from "../../migrations/model-choice/0001-model-choice.sql";
+import ran0001 from "../../migrations/ran/0001-ran.sql";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
@@ -64,6 +70,7 @@ const sessionMigrations: readonly Migration[] = [
     name: "model-choice",
     sql: modelChoice0001,
   },
+  { aspect: "ran", version: 1, name: "ran", sql: ran0001 },
 ];
 
 /**
@@ -84,7 +91,7 @@ const COLUMNS =
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
   "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
   "remoteControlUrl, activity, activitySince, activityAt, metered, " +
-  "model, effort, modelFrom, effortFrom";
+  "model, effort, modelFrom, effortFrom, ranModel, ranEffort";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -319,7 +326,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -958,6 +965,22 @@ function setRemoteControlUrl(
   );
 }
 
+/** Note what a session's newest answer ran on: whether that's new to it. */
+function setRan(sql: SqlStorage, ref: Session.Ref, ran: RanOn): boolean {
+  return (
+    sql.exec(
+      "UPDATE Session SET ranModel = ?, ranEffort = ? WHERE accountId = ? AND id = ? " +
+        "AND (ranModel IS NOT ? OR ranEffort IS NOT ?)",
+      ran.model,
+      ran.effort,
+      ref.accountId,
+      ref.id,
+      ran.model,
+      ran.effort,
+    ).rowsWritten > 0
+  );
+}
+
 /** Record what a start by hand was asked (session-ops.ts startKey). */
 function setStartKey(sql: SqlStorage, ref: Session.Ref, key: string): void {
   sql.exec(
@@ -1183,6 +1206,7 @@ export {
   selectModelChoice,
   selectRunsOn,
   setModelChoice,
+  setRan,
   setRemoteControlUrl,
   deletePrepare,
   selectPrepare,

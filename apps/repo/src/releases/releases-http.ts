@@ -43,6 +43,10 @@ function parsePatch(body: unknown): Releases.Patch {
     draft: Parse.optBool(b["draft"], "draft"),
     prerelease: Parse.optBool(b["prerelease"], "prerelease"),
     makeLatest: Parse.optOneOf(MAKE_LATEST, b["makeLatest"], "makeLatest"),
+    tagWas: Parse.optStr(b["tagWas"], "tagWas"),
+    targetWas: Parse.optStr(b["targetWas"], "targetWas"),
+    nameWas: Parse.nullableStr(b["nameWas"], "nameWas"),
+    bodyWas: Parse.nullableStr(b["bodyWas"], "bodyWas"),
   };
 }
 

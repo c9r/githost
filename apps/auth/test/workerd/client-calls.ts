@@ -326,6 +326,14 @@ const CALLS = {
     const ref = refOf(f);
     return ConnectorClient.exchangeConnectorToken(access, ref, f.body);
   },
+  "POST /connector/revoke": (
+    f: Fixture<Connector.RevokeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.revokeConnectorToken(access, ref, f.body);
+  },
   "GET /connector/grants": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

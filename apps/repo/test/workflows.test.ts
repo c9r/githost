@@ -540,7 +540,7 @@ describe("a hook on an issue", () => {
     expect(got.after).toBe(1);
     expect(got.runs[0]).toMatchObject({ hook: "thanks", outcome: "threw" });
     expect(got.runs[0]?.message).toContain(
-      "wren landed register.ts and may not",
+      "wren put register.ts in place and may not",
     );
   });
 
@@ -781,7 +781,7 @@ describe("what register.ts may write", () => {
       w.roles.delete(ADMIN);
     });
     expect(gone.commented).toBe(false);
-    expect(gone.message).toContain("ada landed register.ts and may not");
+    expect(gone.message).toContain("ada put register.ts in place and may not");
   });
 
   it("is nothing as someone removed, though anyone may comment on a public repository", async () => {
@@ -799,7 +799,9 @@ describe("what register.ts may write", () => {
       );
     const [byAda, why] = await as(ADMIN);
     expect(byAda).toBe(0);
-    expect(why).toContain("ada landed register.ts and may not comment here");
+    expect(why).toContain(
+      "ada put register.ts in place and may not comment here",
+    );
     expect((await as(STRANGER))[0]).toBe(1);
   });
 
@@ -1539,7 +1541,7 @@ describe("a draft release", () => {
     expect(await heard(STRANGER, true)).toEqual([
       [
         "skipped",
-        expect.stringContaining("sam, who landed register.ts, can't"),
+        expect.stringContaining("sam, who put register.ts in place, can't"),
       ],
     ]);
     // Published, anyone who reads the repository sees it.
@@ -1798,7 +1800,7 @@ describe("a hook that starts an agent", () => {
       "no one githost knows",
       {},
       { accountId: null, login: null },
-      "doesn't know who landed",
+      "doesn't know who put register.ts in place",
     ],
   ] as const)(
     "starts nothing when register.ts was landed with %s, and the run says why",

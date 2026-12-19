@@ -54,6 +54,7 @@ const judgePolicy: Queue.TypePolicy = {
     "An agent with work waiting and nothing listening is woken only by this. Scheduled: at the next " +
     "moment the answer can change. A failed send is unmarked and retried by its successor, never thrown.",
   cost: 1,
+  rows: { read: 120, written: 17 },
 };
 
 /** A listen within this long means the agent's session is listening. */

@@ -96,6 +96,27 @@ void test("not offered: a branch whose tip is already a pull request's head, mer
   );
 });
 
+void test("not offered: a branch at a commit the default branch is at, or was", () => {
+  const log = [
+    push("same", "rhea", B, 1000),
+    push("behind", "rhea", A, 1500),
+    push("ahead", "rhea", C, 2000),
+    { ...push("main", "rhea", B, 3000), old: A },
+  ];
+  const r = recentPushes(
+    "rhea",
+    log,
+    refs({ same: B, behind: A, ahead: C, main: B }),
+    [],
+    "main",
+    now,
+  );
+  assert.deepEqual(
+    r.shown.map((p) => p.branch),
+    ["ahead"],
+  );
+});
+
 void test("three shown, the rest counted; nobody signed in sees none", () => {
   const log = ["a", "b", "c", "d", "e"].map((b, i) =>
     push(b, "rhea", A, 1000 * (i + 1)),

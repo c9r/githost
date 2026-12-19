@@ -59,6 +59,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ProjectView: the Project, the caller's role, its items and fields counted. The owner's Tenant for the caller's standing (1).",
+    rows: { read: 190, written: 0 },
   },
   {
     aspect: "projects",
@@ -131,6 +132,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1), the directory's counts (1).",
+    rows: { read: 240, written: 6 },
   },
   {
     aspect: "projects",
@@ -166,6 +168,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. With ?texts=1 the page ends before its items come from more than MAX_TEXT_REPOS repositories. The Tenant (1).",
+    rows: { read: 180, written: 0 },
   },
   {
     aspect: "projects",
@@ -184,6 +187,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The archived items, the latest archived first (?first ≤ 100, ?after the last page's cursor, ?query words of a title, matched only in what the caller reads): Projects.FramedArchive. The Tenant (1).",
+    rows: { read: 180, written: 0 },
   },
   {
     aspect: "projects",
@@ -211,6 +215,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+    rows: { read: 230, written: 7 },
   },
   {
     aspect: "projects",
@@ -308,6 +313,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
+    rows: { read: 330, written: 11 },
   },
   {
     aspect: "projects",
@@ -389,6 +395,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.FramedViews: every view, in order (≤ MAX_VIEWS), with the Project and its fields. The Tenant (1).",
+    rows: { read: 180, written: 0 },
   },
   {
     aspect: "projects",
@@ -415,6 +422,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
+    rows: { read: 390, written: 9 },
   },
   {
     aspect: "projects",
@@ -487,6 +495,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
+    rows: { read: 180, written: 0 },
   },
 ];
 

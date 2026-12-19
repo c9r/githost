@@ -15,6 +15,8 @@
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
+import { ranOnOf, type RanOn } from "./agent-model.ts";
+
 /** The queues auth consumes. */
 const WAKE_QUEUE = "githost-wake";
 const SESSION_MOVED_QUEUE = "githost-session-moved";
@@ -138,6 +140,11 @@ interface InboundSessionMovedMessage {
    * Absent from a RunnerQueue older than it.
    */
   readonly remoteControlUrl?: string | null | undefined;
+  /**
+   * What its newest answer really ran on, as of the move; null until a turn said. Absent from a
+   * RunnerQueue older than it.
+   */
+  readonly ran?: RanOn | null | undefined;
   /**
    * The cause this move shares with others, as one key (`runner:<runner>:<report>` for the sessions
    * one runner's report ended, later `deploy:<version>` and `limit:<until>`): their makers
@@ -453,6 +460,9 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
       (typeof v["until"] === "number" && Number.isSafeInteger(v["until"]))) &&
     (v["remoteControlUrl"] === undefined ||
       isNullableString(v["remoteControlUrl"])) &&
+    (v["ran"] === undefined ||
+      v["ran"] === null ||
+      ranOnOf(v["ran"]) !== undefined) &&
     (v["incident"] === undefined ||
       (typeof v["incident"] === "string" &&
         v["incident"] !== "" &&

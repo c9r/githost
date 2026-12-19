@@ -119,7 +119,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
     {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
 
     <section class="set-sec" aria-labelledby="lands-h">
-      <div class="set-head"><h2 id="lands-h">How a change lands</h2></div>
+      <div class="set-head"><h2 id="lands-h">How a change gets in</h2></div>
       <div class="set-sheet">
       <form method="post" action={here}>
         <div class="set-body">
@@ -164,7 +164,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
         <div class="set-body rq-foot">
           {rows.length > 0 && <p class="hint rq-help" id="rq-help">“githost runs it”: only githost's own run of the workflow job counts, never a check run or status someone posts with its name. “Anyone with write can report it”: either counts.</p>}
           <BoxWas name="strict" on={strict} />
-          <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it lands, so checks run on what will land</label>
+          <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it merges, so checks run on what will merge</label>
         </div>
         <div class="set-foot">
           <Button type="submit" name="action" value="save">{own ? "Save checks" : "Protect " + pattern}</Button>
