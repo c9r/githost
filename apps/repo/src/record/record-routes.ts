@@ -178,7 +178,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Change a project's saved views (contents:write), ?project=<path>, {op: save|add|rename|move|delete, …}: one commit to the project's own views.yaml (started from the views it inherits), against the blob read. A save whose view changed since `was` is a 409; others' changes to other views merge. 201 with {path, commit, slug}.",
+      "Change a project's saved views (contents:write), ?project=<path>, {op: save|add|rename|move|place|delete, …}: one commit to the project's own views.yaml (started from the views it inherits), against the blob read. A save whose view changed since `was` is a 409; others' changes to other views merge. 201 with {path, commit, slug}.",
   },
   {
     aspect: "record",

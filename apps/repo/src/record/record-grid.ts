@@ -279,10 +279,24 @@ function viewOf(
   number: number,
 ): Projects.ViewVal {
   const group = v.group === undefined ? undefined : fieldNamed(input, v.group);
-  const sortField =
-    v.sort === undefined
-      ? undefined
-      : fieldNamed(input, v.sort.replace(/^-/, ""));
+  // `-due, title`: the sort, then what orders its ties.
+  const sortBy = (v.sort ?? "").split(",").flatMap((part) => {
+    const name = part.trim();
+    const fieldId = fieldNamed(input, name.replace(/^-/, ""));
+    return fieldId === undefined
+      ? []
+      : [
+          {
+            fieldId,
+            direction: name.startsWith("-")
+              ? ("desc" as const)
+              : ("asc" as const),
+          },
+        ];
+  });
+  const named = (name: string | undefined): number | undefined =>
+    name === undefined ? undefined : fieldNamed(input, name);
+  const columns = named(v.columns) ?? FIELD.status;
   const visible = (v.fields ?? []).flatMap((f) => {
     const id = fieldNamed(input, f);
     return id === undefined ||
@@ -302,26 +316,33 @@ function viewOf(
       visible.length > 0
         ? [FIELD.title, ...visible.filter((id) => id !== FIELD.title)]
         : [],
-    sortBy:
-      sortField === undefined
-        ? []
-        : [
-            {
-              fieldId: sortField,
-              direction: v.sort?.startsWith("-") === true ? "desc" : "asc",
-            },
-          ],
+    sortBy,
     // A board's columns are its states; its group is the lanes. A table's or roadmap's group is its groups.
-    groupBy:
-      group === undefined || (board && group === FIELD.status) ? [] : [group],
-    verticalGroupBy: board ? [FIELD.status] : [],
-    sliceBy: null,
-    fieldSums: { fields: input.schema.sums.map(sumFieldId), count: false },
+    groupBy: group === undefined || (board && group === columns) ? [] : [group],
+    verticalGroupBy: board ? [columns] : [],
+    sliceBy: named(v.slice) ?? null,
+    // The schema's number fields, unless the view says which.
+    fieldSums:
+      v.sums === undefined
+        ? { fields: input.schema.sums.map(sumFieldId), count: false }
+        : {
+            fields: input.schema.sums
+              .filter((k) =>
+                v.sums?.some((s) => s.toLowerCase() === k.toLowerCase()),
+              )
+              .map(sumFieldId),
+            count: v.sums.includes("count"),
+          },
     roadmap: {
-      startField: FIELD.start,
-      targetField: FIELD.due,
+      startField: named(v.start) ?? FIELD.start,
+      targetField: named(v.target) ?? FIELD.due,
       zoom,
-      markers: [],
+      markers: (v.markers ?? []).flatMap((m) => {
+        const fieldId = named(m);
+        return fieldId === undefined
+          ? []
+          : [{ kind: "date" as const, fieldId }];
+      }),
     },
     columns: {
       limits: Object.fromEntries(

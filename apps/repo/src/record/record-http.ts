@@ -181,9 +181,19 @@ function columnSet(b: Readonly<Record<string, unknown>>): Record_.ColumnSet {
   return out;
 }
 
-const VIEW_STRS = ["layout", "query", "group", "sort", "zoom"] as const;
+const VIEW_STRS = [
+  "group",
+  "sort",
+  "zoom",
+  "columns",
+  "slice",
+  "start",
+  "target",
+] as const;
+/** A view's lists of field names; an empty one says the same as none, but for what's shown and summed. */
+const VIEW_LISTS = ["fields", "hide", "cardhide", "sums", "markers"] as const;
 
-/** A view's settings as sent: layout, query, group, sort, fields, hide, zoom. */
+/** A view's settings as sent: its layout and query, and VIEW_STRS and VIEW_LISTS. */
 function viewSettings(
   v: unknown,
   field: string,
@@ -218,27 +228,19 @@ function viewSettings(
       type: "validation",
       message: field + ".layout is board, table or roadmap",
     });
-  const out: {
-    layout: ViewsFile.Layout;
-    query: string;
-    group?: string;
-    sort?: string;
-    fields?: string[];
-    hide?: string[];
-    zoom?: string;
-  } = {
+  const out: Omit<ViewsFile.SavedView, "slug" | "name"> = {
     layout: layout as ViewsFile.Layout,
     query: fit(Parse.optStr(b["query"], field + ".query") ?? "", 1024, "query"),
   };
   for (const k of VIEW_STRS) {
-    if (k === "layout" || k === "query") continue;
     const s = Parse.optStr(b[k], field + "." + k);
     if (s !== undefined && s !== "") out[k] = fit(s, 64, k);
   }
-  const fields = Parse.optStrs(b["fields"], field + ".fields");
-  if (fields !== undefined) out.fields = fit(fields, 50, "fields");
-  const hide = Parse.optStrs(b["hide"], field + ".hide");
-  if (hide !== undefined && hide.length > 0) out.hide = fit(hide, 50, "hide");
+  for (const k of VIEW_LISTS) {
+    const l = Parse.optStrs(b[k], field + "." + k);
+    if (l !== undefined && (l.length > 0 || k === "fields" || k === "sums"))
+      out[k] = fit(l, 50, k);
+  }
   return out;
 }
 
@@ -279,13 +281,19 @@ function parseViewOp(body: unknown): ViewsFile.ViewOp {
         });
       return { op, name: Parse.str(b["name"], "name"), by };
     }
+    case "place":
+      return {
+        op,
+        name: Parse.str(b["name"], "name"),
+        after: Parse.nullableStr(b["after"], "after") ?? null,
+      };
     case "delete":
       return { op, name: Parse.str(b["name"], "name") };
   }
   throw new HttpError({
     status: 422,
     type: "validation",
-    message: "op is save, add, rename, move or delete",
+    message: "op is save, add, rename, move, place or delete",
   });
 }
 

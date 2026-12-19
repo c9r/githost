@@ -35,6 +35,17 @@ export interface SavedView {
   /** The board's card fields hidden (`cardhide=`). */
   cardhide?: string[];
   zoom?: string;
+  /** The field a board's columns are, where it isn't the state. */
+  columns?: string;
+  /** The field the slice panel lists. */
+  slice?: string;
+  /** What a heading sums: `count`, and the schema's number fields. */
+  sums?: string[];
+  /** A roadmap's date fields, where they aren't `start` and `due`. */
+  start?: string;
+  target?: string;
+  /** The date fields a roadmap marks. */
+  markers?: string[];
 }
 
 export interface ViewsFile {
@@ -124,6 +135,14 @@ function viewOf(
   if (hide !== undefined && hide.length > 0) v.hide = hide;
   if (cardhide !== undefined && cardhide.length > 0) v.cardhide = cardhide;
   if (zoom !== undefined && zoom !== "") v.zoom = zoom;
+  for (const key of ["columns", "slice", "start", "target"] as const) {
+    const s = str(o[key]);
+    if (s !== undefined && s !== "") v[key] = s;
+  }
+  const sums = list(o["sums"]);
+  const markers = list(o["markers"]);
+  if (sums !== undefined) v.sums = sums;
+  if (markers !== undefined && markers.length > 0) v.markers = markers;
   return v;
 }
 
@@ -184,6 +203,12 @@ const VIEW_KEYS = [
   "hide",
   "cardhide",
   "zoom",
+  "columns",
+  "slice",
+  "sums",
+  "start",
+  "target",
+  "markers",
 ] as const;
 
 /** A view as it's written: its keys in a fixed order, defaults left out, so the file stays short. */
@@ -198,6 +223,12 @@ export function entryOf(v: Omit<SavedView, "slug">): Record<string, unknown> {
   if (v.cardhide !== undefined && v.cardhide.length > 0)
     e["cardhide"] = v.cardhide;
   if (v.zoom !== undefined) e["zoom"] = v.zoom;
+  if (v.columns !== undefined) e["columns"] = v.columns;
+  if (v.slice !== undefined) e["slice"] = v.slice;
+  if (v.sums !== undefined) e["sums"] = v.sums;
+  if (v.start !== undefined) e["start"] = v.start;
+  if (v.target !== undefined) e["target"] = v.target;
+  if (v.markers !== undefined && v.markers.length > 0) e["markers"] = v.markers;
   return e;
 }
 
@@ -226,6 +257,8 @@ export type ViewOp =
   | { op: "add"; view: Omit<SavedView, "slug">; after: string | null }
   | { op: "rename"; name: string; to: string }
   | { op: "move"; name: string; by: -1 | 1 }
+  /** Puts the view after another by name, or first for null: a tab dragged any distance. */
+  | { op: "place"; name: string; after: string | null }
   | { op: "delete"; name: string };
 
 export type Written =
@@ -381,6 +414,25 @@ export function writeViews(
         `Move view ${change.by < 0 ? "left" : "right"}: ${at[i]!.name}`,
         at[i]!.slug,
       );
+    }
+    case "place": {
+      const i = idx(change.name);
+      if (i < 0) return gone(change.name);
+      const { after } = change;
+      if (after !== null && idx(after) < 0) return gone(after);
+      const name = at[i]!.name;
+      if (after?.toLowerCase() === name.toLowerCase())
+        return { refused: `${name} can't go after itself.`, kind: "invalid" };
+      const [node] = seq.items.splice(i, 1);
+      const rest = at.toSpliced(i, 1);
+      const to =
+        after === null
+          ? 0
+          : rest.findIndex(
+              (v) => v?.name.toLowerCase() === after.toLowerCase(),
+            ) + 1;
+      seq.items.splice(to, 0, node);
+      return out(`Move view: ${name}`, at[i]!.slug);
     }
     case "delete": {
       const i = idx(change.name);
