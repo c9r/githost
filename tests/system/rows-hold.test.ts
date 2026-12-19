@@ -154,6 +154,30 @@ void describe("findCeilings", () => {
     ]);
   });
 
+  void it("says how much of a statement's writes are FTS5's own", () => {
+    const [f] = findCeilings([
+      use({
+        written: CEILING.written + 9,
+        top: [
+          {
+            sql: "INSERT INTO commits",
+            read: 0,
+            written: CEILING.written + 9,
+            statements: 1,
+            fts: 8,
+          },
+        ],
+      }),
+    ]);
+    ok(f !== undefined);
+    ok(
+      formatFinding(f).endsWith(
+        `\n    0 R ${String(CEILING.written + 9)} W (8 FTS5) INSERT INTO commits`,
+      ),
+      formatFinding(f),
+    );
+  });
+
   void it("is what holdCeilings prints", () => {
     const uses = [use({ written: CEILING.written + 1 })];
     deepStrictEqual(holdCeilings(uses), findCeilings(uses).map(formatFinding));

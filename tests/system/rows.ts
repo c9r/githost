@@ -41,8 +41,11 @@ const OBJECT_ROWS: Readonly<Record<string, ObjectRows>> = {
 /** Rows and statements. */
 export interface Rows {
   readonly read: number;
+  /** Rows written, FTS5's shadow-table rows among them (lib row-meter.ts). */
   readonly written: number;
   readonly statements: number;
+  /** How many of `written` FTS5 wrote to its own tables, which no cursor reports; 0 where none. */
+  readonly fts?: number;
 }
 
 /** One invocation's rows, as its span reports them. */
@@ -373,7 +376,7 @@ export function formatFinding(f: Finding): string {
     head,
     ...f.top.map(
       (t) =>
-        `    ${sign}${String(t.read)} R ${sign}${String(t.written)} W ${t.sql}`,
+        `    ${sign}${String(t.read)} R ${sign}${String(t.written)} W${(t.fts ?? 0) > 0 ? ` (${sign}${String(t.fts)} FTS5)` : ""} ${t.sql}`,
     ),
   ].join("\n");
 }
@@ -510,6 +513,7 @@ const ATTRIBUTES = [
   "read",
   "written",
   "statements",
+  "fts",
   "parts",
   "top",
   "plans",
@@ -558,6 +562,7 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
       read: num("read"),
       written: num("written"),
       statements: num("statements"),
+      fts: num("fts"),
       parts: parts === undefined ? {} : partsOf(JSON.parse(parts)),
       top: topOf(str("top")),
       plans: plansOf(str("plans")),
@@ -705,6 +710,7 @@ function topOf(text: string | undefined): (Rows & { sql: string })[] {
       read: n("read"),
       written: n("written"),
       statements: n("statements"),
+      fts: n("fts"),
     };
   });
 }

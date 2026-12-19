@@ -12,6 +12,14 @@
 // - the key-value API counts as Cloudflare bills it, in its hidden table: a row read per key got (a
 //   list, per entry it yields), a row written per key put or deleted;
 // - each `setAlarm` is a row written, as Cloudflare bills it;
+// - FTS5 writes its shadow tables (`<name>_data`, `_idx`, `_docsize`) through statements of its own,
+//   which no cursor counts: an insert into a full-text index reports 1 row written and writes about
+//   eight. So a statement that writes a table the index is fed from (the FTS5 table, or a table one of
+//   whose triggers names it) is bracketed by SQLite's `total_changes()`, and what it changed beyond its
+//   own `changes()` is added to the rows written, and shown apart as `rows.fts`. A trigger's own row
+//   is counted twice that way (the cursor has it too), which errs high, the safe side for a ceiling.
+//   Counting the shadow tables' rows before and after wouldn't do: FTS5 rewrites rows in place and
+//   merges segments away, so the count can fall while hundreds are written;
 // - the first time a class runs a statement, its plan is read (`EXPLAIN QUERY PLAN`, with the same
 //   bindings, through the unpatched exec: it reads no rows), and one that sorts, groups or scans a
 //   table without an index (query-plan.ts) is named on each invocation that runs it, `rows.plans`.
@@ -57,6 +65,8 @@ const HANDLERS = [
 const outside = new WeakMap<object, Tally>();
 /** Whether this isolate's storage prototypes are patched yet. */
 let patched = false;
+/** `sql.exec` as the runtime has it, for the meter's own statements, which count nowhere. */
+let rawExec: ((...args: unknown[]) => unknown) | undefined;
 /** What each class's statements' plans do without an index, once a statement is explained: by class and text. */
 const explained = new Map<string, readonly PlanKind[]>();
 
@@ -104,6 +114,111 @@ function plan(
   return kinds;
 }
 
+/** One number from a statement run through the unpatched exec, or undefined if it fails. */
+function scalar(
+  sql: object,
+  query: string,
+): Record<string, unknown> | undefined {
+  if (rawExec === undefined) return undefined;
+  try {
+    const cursor: unknown = Reflect.apply(rawExec, sql, [query]);
+    const rows: unknown =
+      typeof cursor === "object" && cursor !== null
+        ? Reflect.apply(
+            Reflect.get(cursor, "toArray") as () => unknown,
+            cursor,
+            [],
+          )
+        : [];
+    const row: unknown = Array.isArray(rows) ? rows[0] : undefined;
+    return typeof row === "object" && row !== null
+      ? (row as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The tables whose writes reach a full-text index: each FTS5 table, and each table a trigger copies into one. */
+function fedTables(sql: object): ReadonlySet<string> {
+  if (rawExec === undefined) return new Set();
+  let rows: unknown = [];
+  try {
+    const cursor: unknown = Reflect.apply(rawExec, sql, [
+      "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table', 'trigger') AND sql IS NOT NULL",
+    ]);
+    rows =
+      typeof cursor === "object" && cursor !== null
+        ? Reflect.apply(
+            Reflect.get(cursor, "toArray") as () => unknown,
+            cursor,
+            [],
+          )
+        : [];
+  } catch {
+    return new Set();
+  }
+  const entries = (Array.isArray(rows) ? rows : []).map((r: unknown) => {
+    const get = (k: string): string =>
+      typeof r === "object" && r !== null ? String(Reflect.get(r, k)) : "";
+    return {
+      type: get("type"),
+      name: get("name"),
+      table: get("tbl_name"),
+      sql: get("sql"),
+    };
+  });
+  const fts = entries
+    .filter((e) => e.type === "table" && /\busing\s+fts5\b/i.test(e.sql))
+    .map((e) => e.name);
+  const fed = new Set(fts);
+  for (const e of entries)
+    if (e.type === "trigger" && fts.some((f) => mentions(e.sql, f)))
+      fed.add(e.table);
+  return fed;
+}
+
+/** Whether `query` names `table` as a word (quoted or not). */
+function mentions(query: string, table: string): boolean {
+  const escaped = table.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^\\w$])${escaped}(?:$|[^\\w$])`, "i").test(query);
+}
+
+/**
+ * Settle the meter's pending full-text write, if any: what it changed past its own rows, counted as
+ * written and as `fts` (its part's too). Runs before the next statement, and when the invocation ends.
+ */
+function settle(meter: Meter): void {
+  const pending = meter.pending;
+  if (pending === undefined) return;
+  meter.pending = undefined;
+  const row = scalar(
+    pending.sql,
+    "SELECT total_changes() AS total, changes() AS own",
+  );
+  const hidden =
+    row === undefined
+      ? 0
+      : Math.max(0, Number(row.total) - pending.before - Number(row.own));
+  if (!(hidden > 0)) return;
+  for (const t of pending.part === undefined
+    ? [meter.direct]
+    : [meter.direct, pending.part]) {
+    t.written += hidden;
+    t.fts += hidden;
+  }
+  let q = meter.hidden.get(pending.query);
+  if (q === undefined) {
+    q = tally();
+    meter.hidden.set(pending.query, q);
+  }
+  q.written += hidden;
+  q.fts += hidden;
+}
+
+/** Whether `query` writes (and so may feed a full-text index). */
+const WRITES = /^\s*(?:WITH\b[\s\S]*?\b)?(?:INSERT|UPDATE|DELETE|REPLACE)\b/i;
+
 /** Count rows into the running meter (and its part), or else into `owner`'s outside tally. */
 function add(
   slot: Slot | undefined,
@@ -141,6 +256,8 @@ function patch(storage: DurableObjectStorage): void {
   if (typeof sqlProto === "object" && sqlProto !== null) {
     const exec: unknown = Reflect.get(sqlProto, "exec");
     if (typeof exec === "function")
+      rawExec = exec as (...a: unknown[]) => unknown;
+    if (typeof exec === "function")
       Reflect.set(
         sqlProto,
         "exec",
@@ -157,7 +274,31 @@ function patch(storage: DurableObjectStorage): void {
             if (kinds.length > 0 && typeof args[0] === "string")
               slot.meter.plans.set(args[0], kinds);
           }
-          const cursor: unknown = Reflect.apply(exec, this, args);
+          if (slot !== undefined) {
+            settle(slot.meter);
+            const query = typeof args[0] === "string" ? args[0] : "";
+            if (WRITES.test(query)) {
+              slot.meter.fed ??= fedTables(this);
+              if ([...slot.meter.fed].some((t) => mentions(query, t))) {
+                const row = scalar(this, "SELECT total_changes() AS total");
+                if (row !== undefined)
+                  slot.meter.pending = {
+                    before: Number(row.total),
+                    part: slot.part,
+                    query,
+                    sql: this,
+                  };
+              }
+            }
+          }
+          let cursor: unknown;
+          try {
+            cursor = Reflect.apply(exec, this, args);
+          } catch (error) {
+            // A statement that failed changed nothing that stays.
+            if (slot !== undefined) slot.meter.pending = undefined;
+            throw error;
+          }
           if (!isRowCounts(cursor)) return cursor;
           // In a meter, its count is read when the invocation ends; outside one, as it stands now.
           if (slot !== undefined)
@@ -246,9 +387,12 @@ function emit(
   request: Request | undefined,
   meter: Meter,
 ): void {
+  settle(meter);
   const total = { ...meter.direct };
   // Cursor statements are counted by `add` only for those outside a meter; here, each cursor's.
-  const byQuery = new Map<string, Tally>();
+  const byQuery = new Map<string, Tally>(
+    [...meter.hidden].map(([q, t]) => [q, { ...t, statements: 0 }]),
+  );
   for (const { cursor, part, query } of meter.cursors) {
     let q = byQuery.get(query);
     if (q === undefined) {
@@ -318,6 +462,7 @@ function span(
     s.setAttribute("rows.read", total.read);
     s.setAttribute("rows.written", total.written);
     s.setAttribute("rows.statements", total.statements);
+    if (total.fts > 0) s.setAttribute("rows.fts", total.fts);
     if (parts.size > 0)
       s.setAttribute("rows.parts", JSON.stringify(Object.fromEntries(parts)));
     if (plans.size > 0)
@@ -421,6 +566,9 @@ function meterRows(
           parts: new Map(),
           className: cls.name,
           plans: new Map(),
+          fed: undefined,
+          pending: undefined,
+          hidden: new Map(),
         };
         const request =
           name === "fetch" && args[0] instanceof Request ? args[0] : undefined;
