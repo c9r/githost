@@ -80,7 +80,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:41",
       check:
         "An object read or written by an export or restore is one of the manifest's packs or lies under one of its prefixes, with no `..` or `//` (400): no path reaches another repository's objects.",
-      system: "apps/repo/src/export/export.ts:153",
+      system: "apps/repo/src/export/export.ts:162",
       anchor:
         'if (path.includes("..") || path.includes("//")) return undefined;',
       status: "same",
