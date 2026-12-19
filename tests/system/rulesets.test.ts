@@ -212,6 +212,7 @@ void describe("rulesets on serve:system", () => {
         ref_name: { include: ["refs/heads/release/*"], exclude: [] },
       },
       rules: [
+        { type: "creation" },
         { type: "deletion" },
         { type: "non_fast_forward" },
         {
@@ -235,7 +236,10 @@ void describe("rulesets on serve:system", () => {
         got.data.rules?.map((r) => r.type).sort(),
         got.data.bypass_actors?.map((a) => a.actor_type),
       ],
-      [["deletion", "non_fast_forward", "pull_request"], ["RepositoryRole"]],
+      [
+        ["creation", "deletion", "non_fast_forward", "pull_request"],
+        ["RepositoryRole"],
+      ],
     );
     const moved = await admin.rest.repos.updateRepoRuleset({
       ...REPO,

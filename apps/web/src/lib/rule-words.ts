@@ -34,6 +34,7 @@ export function ruleWords(rule: Protection.Rule): string[] {
     out.push("Merges go through the merge queue, in order.");
   if (!rule.forcePushes) out.push("Force pushes are refused.");
   if (!rule.deletions) out.push("Deleting the branch is refused.");
+  if (rule.blockCreations) out.push("Creating a branch it covers is refused.");
   return out;
 }
 

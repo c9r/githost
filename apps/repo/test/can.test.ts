@@ -1148,6 +1148,52 @@ describe("can: branch protection", () => {
     ]);
   });
 
+  it("lets a writer create a branch a rule covers, unless the rule refuses creating one; a change to it is held", async () => {
+    const open: Protection.Rule = { ...MIGRATED, blockCreations: false };
+    const ask = (rule: Protection.Rule, more: Params, who = PERSON) =>
+      decide({
+        claims: person(who),
+        action: "contents:write",
+        params: push("release/1", more),
+        reach: who === PERSON ? writer : admin,
+        patterns: ["release/*"],
+        rules: [rule],
+      });
+    const no = refused(403, "forbidden");
+    const create = { create: true };
+    expect(await ask(open, create)).toEqual({
+      ok: true,
+      role: "write",
+      bypass: null,
+    });
+    expect(await ask(open, {})).toEqual(no);
+    expect(await ask(MIGRATED, create)).toEqual(no);
+    // On its own, with nothing else asked of a change.
+    const alone: Protection.Rule = { ...MIGRATED, reviews: null };
+    expect(await ask(alone, create)).toEqual(no);
+    expect(await ask(alone, {})).toMatchObject({ ok: true });
+    // A locked branch isn't created either.
+    expect(await ask({ ...open, lock: true }, create)).toEqual(no);
+  });
+
+  it("lets a bypass create a branch the rule refuses, named as that in the audit log", async () => {
+    const skipped: (readonly string[])[] = [];
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: push("release/1", { create: true }),
+        reach: writer,
+        patterns: ["release/*"],
+        rules: [{ ...MIGRATED, bypass: [PERSON] }],
+        tell: (a) => {
+          skipped.push(a.skipped);
+        },
+      }),
+    ).toEqual({ ok: true, role: "write", bypass: "refs/heads/release/*" });
+    expect(skipped).toEqual([["creation"]]);
+  });
+
   it("lets a member of an allowed team through, and no other team", async () => {
     const teamRule: Protection.Rule = {
       ...MIGRATED,

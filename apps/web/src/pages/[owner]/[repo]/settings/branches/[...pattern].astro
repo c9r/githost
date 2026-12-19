@@ -72,7 +72,7 @@ if (Astro.request.method === "POST") {
       const lands = landsOf(String(form.get("lands") ?? ""));
       if (lands === null) formError = "Choose how a change lands.";
       else {
-        await saveLands(services, page, pattern, found, lands);
+        await saveLands(services, page, pattern, found, lands, form.get("block-creations") === "on");
         return Astro.redirect(withQ({ done: own ? "Saved." : `${pattern} is protected.` }), 303);
       }
     } else if (action.startsWith("remove:")) {
@@ -107,6 +107,7 @@ if (Astro.request.method === "POST") {
 const note = flash(Astro.url);
 const strict = found?.rule.checks?.strict === true;
 const lands = landsBy(found);
+const blockCreations = found?.rule.blockCreations === true;
 const queue = queueView(found);
 const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
 ---
@@ -122,13 +123,17 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
       <div class="set-head"><h2 id="lands-h">How a change gets in</h2></div>
       <div class="set-sheet">
       <form method="post" action={here}>
-        <div class="set-body">
+        <div class="set-body stack">
           <div class="field">
             <label for="lands">A change lands by</label>
             <select id="lands" name="lands" aria-describedby="lands-hint">
               {LANDS.map((l) => <option value={l.key} selected={l.key === String(lands)}>{l.label}</option>)}
             </select>
             <span class="hint" id="lands-hint">Authors can't approve their own pull requests, so if you work here alone, choose no approval needed. Required checks hold pull requests, not pushes. githost still commits questions and issue files to the folders <code>.githost/</code> names.</span>
+          </div>
+          <div class="mq-toggle">
+            <label class="mq-on"><input type="checkbox" id="block-creations" name="block-creations" checked={blockCreations} aria-describedby="block-creations-hint" /> Refuse new branches with a name this rule covers</label>
+            <span class="hint" id="block-creations-hint">Without this, anyone who can write here can start such a branch with commits nobody has reviewed, and a workflow that runs on it runs their code, with any secrets the workflow uses. The rule holds from the branch's next change on.</span>
           </div>
         </div>
         <div class="set-foot">

@@ -162,6 +162,7 @@ function queueParams(q: Protection.QueueConfig) {
 function ruleObjects(r: Protection.Rule): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   if (r.lock) out.push({ type: "update" });
+  if (r.blockCreations) out.push({ type: "creation" });
   if (!r.deletions) out.push({ type: "deletion" });
   if (!r.forcePushes) out.push({ type: "non_fast_forward" });
   if (r.linearHistory) out.push({ type: "required_linear_history" });
@@ -323,6 +324,7 @@ const ADMIN_ACTORS: ReadonlySet<string> = new Set([
 
 /** The rule types a ruleset may hold here; any other is refused, by name. */
 const RULE_TYPES: ReadonlySet<string> = new Set([
+  "creation",
   "update",
   "deletion",
   "non_fast_forward",
@@ -479,6 +481,7 @@ function rulesOnto(
         : {};
   return {
     ...base,
+    blockCreations: has("creation") ?? base.blockCreations,
     lock: has("update") ?? base.lock,
     deletions:
       has("deletion") === undefined ? base.deletions : has("deletion") !== true,
@@ -523,6 +526,7 @@ const NOTHING: Protection.RuleWrite = {
   linearHistory: false,
   forcePushes: true,
   deletions: true,
+  blockCreations: false,
   lock: false,
   conversationResolution: false,
   bypass: [],

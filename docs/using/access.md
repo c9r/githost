@@ -281,8 +281,14 @@ what merging asks for:
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets how a change gets in (a push too, or only a pull request, with none to six approvals)
-and the required checks; the rest is GitHub's branch protection API
+A rule for a pattern holds a branch from its first change on. Anyone who can write here can still
+**create** a branch the pattern covers, as on GitHub, starting it with commits nobody has reviewed. If a
+workflow runs on such branches (a deploy on `release/*`, say), it runs that code, with any secrets it uses.
+Choose **Refuse new branches with a name this rule covers** when creating one should be up to the people
+who may skip the rule. Rules made before this setting that require a pull request have it on.
+
+The page sets how a change gets in (a push too, or only a pull request, with none to six approvals),
+whether new branches are refused, and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 

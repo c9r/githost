@@ -44,7 +44,8 @@ function protectedPush(
 
 /**
  * The parts of its branch's rule an allowed update was let past, by GitHub's rule names: the pull
- * request requirement when can() let the pusher bypass it, and a force push an admin may make where
+ * request requirement when can() let the pusher bypass it (for a new branch, that the rule refuses
+ * its creation), and a force push an admin may make where
  * the rule doesn't enforce admins (protectedPush).
  */
 function skippedRules(
@@ -57,6 +58,7 @@ function skippedRules(
   // Ended work an administrator moved (can's only bypass there): audited as that, not a rule's.
   if (bypassed && c.ref.startsWith(ENDED) && c.old !== ZERO_OID)
     return ["ended_work"];
+  if (bypassed && c.old === ZERO_OID) return ["creation"];
   const skipped = bypassed ? ["pull_request"] : [];
   const rule = mostSpecific(normalizePattern(c.ref), rules);
   if (

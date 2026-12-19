@@ -15,6 +15,7 @@ const open = {
   bypass: [],
   bypassTeams: [],
   mergeQueue: null,
+  blockCreations: false,
 };
 
 void test("a rule that asks for nothing says nothing", () => {
@@ -65,4 +66,10 @@ void test("no approval asked for, no word of approvals", () => {
     }),
     ["Changes go through a pull request."],
   );
+});
+
+void test("a rule that refuses new branches says so", () => {
+  assert.deepEqual(ruleWords({ ...open, blockCreations: true }), [
+    "Creating a branch it covers is refused.",
+  ]);
 });
