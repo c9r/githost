@@ -464,6 +464,8 @@ async function main() {
   ({ call, ok, until, basic, bearer, remote, mkRepo } = h);
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.ts): the
   // parts write in bulk through these few accounts. The defaults are tests/api/limits.ts's.
+  // Lifting them is the administrator's own write, one for each, so they come first.
+  await unthrottle(call, server.admin.login);
   const mk = h.mk;
   const alice = await mk("alice"); // writer, unscoped
   const bob = await mk("bob"); // writer scoped to refs/heads/bob/**
@@ -2339,9 +2341,6 @@ async function main() {
       "cross-repository views stay within the subrequest budget at 60 repositories",
       async () => {
         const N = 60;
-        // The administrator writes the 60 grants below in a burst, past the 80 writes a minute
-        // every account gets: lifted as the parts' bulk writers are (tests/api/unthrottle.ts).
-        await unthrottle(call, server.admin.login);
         const others: Principal[] = [];
         for (let i = 0; i < 20; i++) others.push(await mk(`scale-agent-${i}`));
         const w = join(tmp, "scale");
