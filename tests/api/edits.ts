@@ -51,9 +51,15 @@ export async function run(t: Helpers, push: PushService): Promise<void> {
         )
       ).id,
     )}`;
-  const take = async (): Promise<Taken["delivery"]> =>
-    (await ok<Taken>("GET", "/api/v3/notifications?wait=0", as(agent)))
-      .delivery;
+  /** `turn`: as a turn starts, which also hands over what's said by others where the agent takes part. */
+  const take = async (turn = false): Promise<Taken["delivery"]> =>
+    (
+      await ok<Taken>(
+        "GET",
+        `/api/v3/notifications?wait=0${turn ? "&turn=true" : ""}`,
+        as(agent),
+      )
+    ).delivery;
   const quotes = (d: Taken["delivery"]): string[] =>
     (d?.lines ?? []).flatMap((l) => (l.said ?? []).map((s) => s.quote));
   const ack = (d: Taken["delivery"]): Promise<unknown> =>
@@ -129,21 +135,22 @@ export async function run(t: Helpers, push: PushService): Promise<void> {
         body: { body: `#${n} is fine now.` },
       });
       await rest(SETTLED_MS);
-      const d = await take();
+      // Said by someone outside the agent's tree where it only takes part: it waits for a turn.
+      const d = await take(true);
       const said = JSON.stringify(d);
-      console.log(`  walk: the agent's line on #${n} says ${said}`);
+      console.log(`  walk: the agent's turn was handed ${said}`);
+      if (d !== null) await ack(d);
       eq(
         [said.includes("OLD-SECRET"), said.includes(`#${n} is fine now.`)],
         [false, true],
         "the old words, the new ones",
       );
-      if (d !== null) await ack(d);
       // Named again, then the comment deleted before the agent hears it: nothing of it is left.
       const again = await comment(await issue(), `OLD-SECRET again in #${n}.`);
       await rest(SETTLED_MS / 4);
       await ok("DELETE", again, as(writer));
       await rest(SETTLED_MS);
-      const gone = JSON.stringify(await take());
+      const gone = JSON.stringify(await take(true));
       eq(gone.includes("OLD-SECRET"), false, "a deleted sentence, unheard");
     },
   );
