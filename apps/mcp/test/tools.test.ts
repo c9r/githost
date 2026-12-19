@@ -154,6 +154,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
     take_delivery: {},
+    waiting_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
@@ -337,6 +338,7 @@ const ISSUE: Issues.Val = {
   closedBy: null,
   mergedAt: null,
   parent: null,
+  parentElsewhere: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
     blockedBy: 0,
@@ -1969,7 +1971,7 @@ function answerFor(s: Sent): Answer {
         next: null,
       } satisfies Inbox.WatchesAnswer,
     };
-  if (s.path === "/deliveries/take")
+  if (s.path === "/deliveries/take" || s.path === "/deliveries/waiting")
     return {
       status: 200,
       body: { delivery: null } satisfies Inbox.TakeAnswer,
@@ -2362,7 +2364,7 @@ describe("the tool table", () => {
     // But githost's plugin, signed in as the person, takes and acknowledges their deliveries
     // (githost#287), with neither in the list above.
     const answered = fakeWorld({ inbox: answerFor });
-    for (const name of ["take_delivery", "ack_delivery"]) {
+    for (const name of ["take_delivery", "waiting_delivery", "ack_delivery"]) {
       const t = PLUGIN_ONLY.find((x) => x.name === name);
       expect(t, name).toBeDefined();
       const c = await callTool(
@@ -5715,6 +5717,26 @@ describe("send", () => {
     expect(at(on.body, "result", "structuredContent", "sent")).toEqual([
       { to: "mona", id: "m-9", retired: "mona/scout" },
     ]);
+    // Someone else's agent may not read it right away: the answer says so, for that recipient.
+    const outside = fakeWorld({
+      inbox: () => ({
+        status: 201,
+        body: {
+          messageId: "m-7",
+          uncertain: true,
+        } satisfies Inbox.MessageAnswer,
+      }),
+    });
+    const late = await callTool(outside, outside.accounts.agent.token, "send", {
+      to: "mona/scout",
+      text: "hi",
+    });
+    expect(at(late.body, "result", "structuredContent", "sent")).toEqual([
+      { to: "mona/scout", id: "m-7", uncertain: true },
+    ]);
+    expect(JSON.stringify(at(late.body, "result", "content"))).toContain(
+      "mona/scout may not read this right away",
+    );
     const many = await callTool(w, w.accounts.agent.token, "send", {
       to: ["a", "b", "c", "d", "e", "f"],
       text: "hi",
