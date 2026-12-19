@@ -164,13 +164,15 @@ function modelsOf(text: string | null): readonly string[] | null {
 type GoalSaid = {
   readonly claimed: Listing.GoalClaim["evidence"] | null;
   readonly call: Listing.GoalCall | null;
+  /** The goal's version: absent in what was kept before it was. */
+  readonly version?: number | null;
 };
 
 function goalOf(r: Row): Listing.Goal | null {
   const { goalState: state, goalSetBy: setBy, goalSetAt: setAt } = r;
   if (state === null || setBy === null || setAt === null) return null;
   const said: unknown = JSON.parse(r.goalSaid ?? "{}");
-  const { claimed, call } = isObject(said) ? said : {};
+  const { claimed, call, version } = isObject(said) ? said : {};
   return {
     state,
     sentence: r.goalSentence ?? "",
@@ -181,6 +183,7 @@ function goalOf(r: Row): Listing.Goal | null {
         ? null
         : { at: r.claimedAt, evidence: ListingGoal.evidenceOf(claimed) ?? [] },
     lastCall: ListingGoal.callOf(call) ?? null,
+    version: typeof version === "number" ? version : null,
   };
 }
 
@@ -621,6 +624,7 @@ function setGoal(
   const said: GoalSaid = {
     claimed: claim?.evidence ?? null,
     call: lastCall,
+    version: goal.version,
   };
   patch(
     sql,

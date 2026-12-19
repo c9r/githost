@@ -18,6 +18,7 @@ import migration0012 from "../../migrations/projects/0012-iteration-start.sql";
 import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
 import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
 import migration0015 from "../../migrations/projects/0015-open-items.sql";
+import migration0016 from "../../migrations/projects/0016-archived-order.sql";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
@@ -62,6 +63,12 @@ const projectsMigrations: readonly Migration[] = [
     sql: migration0014,
   },
   { aspect: "projects", version: 15, name: "open-items", sql: migration0015 },
+  {
+    aspect: "projects",
+    version: 16,
+    name: "archived-order",
+    sql: migration0016,
+  },
 ];
 
 // ---- the Project ----
@@ -1025,20 +1032,29 @@ function selectItems(
   readonly more: boolean;
 } {
   const where = archivedWhere(q.archived);
-  const rows = sql
-    .exec<ItemRow>(
-      "SELECT " +
-        ITEM_COLUMNS +
-        " FROM items WHERE " +
-        where +
-        " AND (? IS NULL OR position > ? OR (position = ? AND item_id > ?)) ORDER BY position, item_id LIMIT ?",
-      q.after === undefined ? null : 1,
-      q.after?.position ?? 0,
-      q.after?.position ?? 0,
-      q.after?.itemId ?? 0,
-      q.first + 1,
-    )
-    .toArray();
+  // Down items_open, items_archived_order or items_position, from the cursor's place: a range seek,
+  // so a later page reads no more than the first.
+  const rows = (
+    q.after === undefined
+      ? sql.exec<ItemRow>(
+          "SELECT " +
+            ITEM_COLUMNS +
+            " FROM items WHERE " +
+            where +
+            " ORDER BY position, item_id LIMIT ?",
+          q.first + 1,
+        )
+      : sql.exec<ItemRow>(
+          "SELECT " +
+            ITEM_COLUMNS +
+            " FROM items WHERE " +
+            where +
+            " AND (position, item_id) > (?, ?) ORDER BY position, item_id LIMIT ?",
+          q.after.position,
+          q.after.itemId,
+          q.first + 1,
+        )
+  ).toArray();
   // Kept on the Project's row (migration 0011): counting here would read every item.
   const total =
     q.archived === "no"
@@ -1575,13 +1591,21 @@ function moveItem(
   );
 }
 
-/** The item just before `itemId` in the Project's order; null when it's first. */
-function itemBefore(sql: SqlStorage, itemId: number): number | null {
+/**
+ * The item just before `item` (at its position) in the Project's order; null when it's first. One
+ * step back down items_position from the item's own place: a join comparing every item with it read
+ * them all.
+ */
+function itemBefore(
+  sql: SqlStorage,
+  item: { readonly itemId: number; readonly position: number },
+): number | null {
   return (
     sql
       .exec<{ item_id: number }>(
-        "SELECT b.item_id FROM items b, items i WHERE i.item_id = ? AND b.item_id != i.item_id AND (b.position < i.position OR (b.position = i.position AND b.item_id < i.item_id)) ORDER BY b.position DESC, b.item_id DESC LIMIT 1",
-        itemId,
+        "SELECT item_id FROM items WHERE (position, item_id) < (?, ?) ORDER BY position DESC, item_id DESC LIMIT 1",
+        item.position,
+        item.itemId,
       )
       .toArray()[0]?.item_id ?? null
   );
