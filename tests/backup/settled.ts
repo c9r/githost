@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 // The host serves while this reads, so its temporary files (the engine's views) come and go: one
 // gone between the listing and its stat, or its own listing, was never a Durable Object's file.
-const files = (dir: string): string[] =>
+export const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
     const p = join(dir, d.name);
     if (d.isFile()) return p.endsWith(".sqlite") ? [p] : [];

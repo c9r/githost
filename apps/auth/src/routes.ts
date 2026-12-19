@@ -600,7 +600,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers (1) marks the agents whose chain starts from someone who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents, by name or as a tree (?tree=1), to the owner and an organization's members (whichMembers, 1). Each one's run, spend, stop and readiness, and whether its chain starts from someone who left the org, are its home Tenant's listing row (GET /agents/listing/rows, 1 for the page). ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
@@ -900,9 +900,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/reach",
     accepts: [service(FRONTS, "reach")],
-    subrequests: 6,
+    subrequests: 8,
     summary:
-      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, and manage (the viewer is its person or in its chain). The front judges the repository. 404 retired, revoked or no viewer.",
+      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, manage (the viewer is its person or in its chain), and sees (they may read its sessions, as GET /session/list judges it: 2). The budgets above it are 6. The front judges the repository. 404 retired, revoked or no viewer.",
   },
   {
     aspect: "session",
@@ -1004,6 +1004,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
     summary: "The agent took its inbox (a took message).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/retell",
+    accepts: [service(["auth"], "retell")],
+    subrequests: 0,
+    summary:
+      "At an agent: its owner's Account asks it, once (agents/retell), to tell its home Tenant its run, its spend and any stop as they stand, which it otherwise sends only as they change. Recorded on its stream and delivered on its queue. 204; 403 for anyone but its owner.",
   },
   {
     aspect: "session",

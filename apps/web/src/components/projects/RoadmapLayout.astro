@@ -28,6 +28,7 @@ import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
 import TitleText from "../TitleText.astro";
 import ProjectRoadmapDrag from "./ProjectRoadmapDrag.astro";
+import SumWords from "./SumWords.astro";
 import { paneHref } from "../../lib/projects/item-pane";
 import { roadmapOf, daysOf, type Bar, type Row } from "../../lib/project-roadmap";
 import { dayLabel, dayOf, firstOf, isoOf, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, stepped, yearOf, ZOOMS, type Zoom } from "../../lib/roadmap";
@@ -233,7 +234,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                 <span class="rm-row">
                   <span class="rm-t rm-gt">
                     <button type="button" class="rm-foldbtn" aria-expanded="true" aria-controls={`rmg-${gi}`} data-rm-fold><Icon name="chevron-right" class="rm-fold" /><span class="sr-only">Fold {g.name}</span></button>
-                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span><span class="rm-gcount">{g.count}</span></span>
+                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span><span class="rm-gcount">{g.count}</span><SumWords sums={read.groups.find((x) => x.key === g.key)?.sums ?? null} fields={read.fields} /></span>
                   </span>
                   <span class="rm-track">
                     {g.span !== undefined && g.span.outside === undefined && (() => {

@@ -374,8 +374,26 @@ async function patchView(
   p: Projects.ViewPatch,
 ): Promise<Projects.FramedView> {
   return (
-    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/views/" + seg(number),
+      viewPatchBody(p),
+    )
   ).json<Projects.FramedView>();
+}
+
+/**
+ * A ViewPatch on the wire (projects-parse.ts parseViewPatch): what it leaves (null) is absent, and
+ * the slice is bare, so a null there is "clear it", never "leave it".
+ */
+function viewPatchBody(p: Projects.ViewPatch): Record<string, unknown> {
+  const { sliceBy, ...rest } = p;
+  const body: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rest)) if (v !== null) body[k] = v;
+  if (sliceBy !== null) body["sliceBy"] = sliceBy.field;
+  return body;
 }
 
 async function deleteView(
@@ -403,6 +421,14 @@ function gridParams(q: Projects.GridQuery): URLSearchParams {
   p.set("perCell", String(q.perCell));
   if (q.layout !== null) p.set("layout", q.layout);
   if (q.slice !== null) p.set("slice", q.slice);
+  if (q.sliceBy !== null) p.set("sliceBy", String(q.sliceBy.field ?? ""));
+  if (q.fieldSums !== null)
+    p.set(
+      "fieldSums",
+      [...(q.fieldSums.count ? ["count"] : []), ...q.fieldSums.fields].join(
+        ",",
+      ),
+    );
   if ("cell" in q.page) {
     p.set("group", q.page.cell.group);
     p.set("column", q.page.cell.column);
