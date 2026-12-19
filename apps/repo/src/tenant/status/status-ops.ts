@@ -20,6 +20,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Listing from "../listing/listing.ts";
 import * as ListingSql from "../listing/listing-sql.ts";
+import * as RetiredSql from "../listing/retired-sql.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -99,7 +100,10 @@ function listedOf(s: Status.Val): Listing.Status {
   };
 }
 
-/** A removed status leaves the listing row, when it's the one shown there. */
+/**
+ * A removed status leaves the listing row, when it's the one shown there; a retired agent's place moves
+ * to what it said before it.
+ */
 function unlist(
   sql: SqlStorage,
   agentId: number,
@@ -108,6 +112,7 @@ function unlist(
 ): void {
   if (ListingSql.select(sql, agentId)?.status?.id === statusId)
     ListingSql.setStatus(sql, agentId, null, at);
+  RetiredSql.place(sql, agentId);
 }
 
 /** `POST /statuses`: the agent acting says what it's on, at its own home. */

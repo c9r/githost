@@ -3,6 +3,7 @@
 // name it, and a repository's clone URL. Also rest's own refusals.
 
 import {
+  GITHOST_ID,
   JOB_ID,
   MAX_LOOKUP,
   accountByLogin,
@@ -17,7 +18,11 @@ import {
   type DirectoryRepo,
   type WriteNames,
 } from "@githost/directory/read";
-import { JOB_USER, type Account } from "@githost/github-shapes/users";
+import {
+  GITHOST_USER,
+  JOB_USER,
+  type Account,
+} from "@githost/github-shapes/users";
 import { candidates, loginsIn } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
@@ -116,9 +121,12 @@ export async function namesOf(
 ): Promise<Names> {
   const repoSet = [...new Set(repoIds)];
   const asked = new Set(accountIds);
-  const accounts = new Map<number, Account>(
-    asked.delete(JOB_ID) ? [[JOB_ID, JOB_USER]] : [],
-  );
+  const accounts = new Map<number, Account>([
+    ...(asked.delete(JOB_ID) ? [[JOB_ID, JOB_USER] as [number, Account]] : []),
+    ...(asked.delete(GITHOST_ID)
+      ? [[GITHOST_ID, GITHOST_USER] as [number, Account]]
+      : []),
+  ]);
   const accountSet = [...asked];
   if (repoSet.length === 0 && accountSet.length === 0)
     return { repos: new Map(), accounts, retired: new Set() };
