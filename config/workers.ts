@@ -32,6 +32,15 @@ export interface Edge {
   readonly classes: readonly string[];
   /** Bound in this mode only; absent, in both. */
   readonly mode?: Mode | undefined;
+  /**
+   * An edge against the graph's order: `to` deploys after this Worker, so on a fresh instance it doesn't
+   * exist yet when this one deploys, and Cloudflare refuses a binding to a Worker that doesn't exist
+   * ([10143]). The deploy puts a placeholder up under `to`'s name first, which `to`'s own deploy
+   * replaces; removing the instance redeploys this Worker without the edge first, since Cloudflare
+   * refuses to delete either of two Workers bound to each other ([10142]). Only engine → api is one
+   * (config/check.ts holds it to that).
+   */
+  readonly against?: true | undefined;
 }
 
 export interface WorkerSpec {
@@ -96,10 +105,16 @@ const edge = (
   mode?: Mode,
 ): Edge => ({ to, classes, mode });
 
+/** The edges a deploy orders by: every one but an edge against the graph's order. */
+export function orderedEdges(spec: WorkerSpec, mode: Mode): readonly Edge[] {
+  return edgesIn(spec, mode).filter((e) => e.against !== true);
+}
+
 /**
  * The DAG (system-design.md, "No router Worker"): web → git; {web, api, mcp, git} → {auth, repo};
  * api → engine (the scheduled backup, for a site administrator);
- * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. web receives the
+ * auth → repo; repo → {hooks, engine}; hooks → nothing in the platform; and engine → api, the one edge
+ * against the order (Edge.against). web receives the
  * instance's host and hands git's infix paths to git unchanged; no Worker binds anything only
  * locally.
  */
@@ -213,7 +228,10 @@ export const WORKERS: readonly WorkerSpec[] = [
     ],
     // A scheduled backup names the commit it was taken on (backup-domain.ts).
     version: true,
-    binds: [],
+    // api: the Containers that act for the instance (a scheduled backup, a restore) call it through
+    // the engine (src/api-egress.ts), never through the instance's public origin. Every path back to
+    // engine (api's, repo's) makes it a cycle, and the one edge against the graph's order.
+    binds: [{ to: "api", classes: [], against: true }],
   },
 ];
 
