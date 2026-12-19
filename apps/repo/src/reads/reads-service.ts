@@ -1022,51 +1022,49 @@ async function named(
     x: { readonly number: number } | { readonly path: string },
   ) => ("number" in x ? "#" + String(x.number) : x.path);
   const answers = await Promise.all(
-    [...asks].map(
-      async ([repoId, ask], n): Promise<Reads.NamedAnswer> => {
-        const unread = ask.refs.map((ref) => ({ ref, repo: ask.repo }));
-        if (n >= MAX_NAMED_REPOS) return { found: [], unread };
-        try {
-          const now = new Map(
-            (
-              await SaidClient.issues(
-                { RepoDomain: env.RepoDomain, token },
-                repoId,
-                ask.refs.flatMap(issueOf),
-              )
-            ).map((x) => [keyOfIssue(x.issue), x]),
-          );
-          return {
-            found: ask.refs.flatMap((ref) =>
-              issueOf(ref).flatMap((issue) => {
-                const x = now.get(keyOfIssue(issue));
-                return x === undefined
-                  ? []
-                  : [
-                      {
-                        ref,
-                        repo: ask.repo,
-                        title: x.title,
-                        isPull: x.isPull,
-                        state: x.state,
-                      },
-                    ];
-              }),
-            ),
-            unread: [],
-          };
-        } catch (error) {
-          if (
-            error instanceof HttpError &&
-            error.status >= 400 &&
-            error.status < 500
-          )
-            return { found: [], unread: [] };
-          console.error("reads: r" + String(repoId) + " failed", error);
-          return { found: [], unread };
-        }
-      },
-    ),
+    [...asks].map(async ([repoId, ask], n): Promise<Reads.NamedAnswer> => {
+      const unread = ask.refs.map((ref) => ({ ref, repo: ask.repo }));
+      if (n >= MAX_NAMED_REPOS) return { found: [], unread };
+      try {
+        const now = new Map(
+          (
+            await SaidClient.issues(
+              { RepoDomain: env.RepoDomain, token },
+              repoId,
+              ask.refs.flatMap(issueOf),
+            )
+          ).map((x) => [keyOfIssue(x.issue), x]),
+        );
+        return {
+          found: ask.refs.flatMap((ref) =>
+            issueOf(ref).flatMap((issue) => {
+              const x = now.get(keyOfIssue(issue));
+              return x === undefined
+                ? []
+                : [
+                    {
+                      ref,
+                      repo: ask.repo,
+                      title: x.title,
+                      isPull: x.isPull,
+                      state: x.state,
+                    },
+                  ];
+            }),
+          ),
+          unread: [],
+        };
+      } catch (error) {
+        if (
+          error instanceof HttpError &&
+          error.status >= 400 &&
+          error.status < 500
+        )
+          return { found: [], unread: [] };
+        console.error("reads: r" + String(repoId) + " failed", error);
+        return { found: [], unread };
+      }
+    }),
   );
   return {
     found: answers.flatMap((a) => a.found),

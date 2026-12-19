@@ -249,7 +249,9 @@ function issues(
   );
   const file = (path: string, issue: Said.Issue): Said.IssueNow[] => {
     const f = files.get(path);
-    return f === undefined ? [] : [
+    return f === undefined
+      ? []
+      : [
           {
             issue,
             title: f.title,

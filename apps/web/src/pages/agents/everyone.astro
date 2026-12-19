@@ -47,7 +47,7 @@ const plain = (agent: Principal): WorkRow => ({ agent, said: null, silent: false
 const [index, work] = await Promise.all([
   reading,
   everyone
-    ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false }))
+    ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false, links: new Map() }))
     : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null }),
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
