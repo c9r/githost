@@ -458,12 +458,12 @@ const TEAM: Member[] = [
     name: "runner-pool",
     by: "runner-cloud",
     budget: 30,
-    display: "Account pool",
+    display: "Warm engines",
     spend: 30.4,
     end: "budget-spent",
     goal: "hosted",
     status: {
-      text: "Switching accounts before a limit works for one engine; two engines switching at once still collide.",
+      text: "An engine kept warm starts an agent in two seconds, not twenty. Two agents starting at once can still be handed the same one.",
       issue: "hosted",
     },
   },
@@ -635,7 +635,7 @@ const ISSUES: Record<string, { by: string; title: string; body: string }> = {
   hosted: {
     by: "runner-cloud",
     title: "Run agents in githost's own containers",
-    body: "Hosted sessions: their spend counted from Claude's answers, sizes that fit our own build, and accounts that switch before a limit.",
+    body: "Hosted sessions: their spend counted from Claude's answers, sizes that fit our own build, and engines kept warm so an agent starts at once.",
   },
   keys: {
     by: "keys-lead",
@@ -901,12 +901,12 @@ const PRS: Pr[] = [
   {
     key: "pool",
     by: "runner-pool",
-    branch: "hosted/account-pool",
+    branch: "hosted/warm-engines",
     m: 70,
     checks: "pending",
     issue: "hosted",
-    title: "Switch Claude accounts before a limit is hit",
-    body: "Engines read each account's remaining limit and move to the next before the current one runs out. Two engines switching at once still pick the same account; not ready.",
+    title: "Keep a few engines warm, so an agent starts at once",
+    body: "A small pool of engines waits with the tools already loaded, and an agent takes one when it starts: two seconds, not twenty. Two agents starting at once can still take the same engine; not ready.",
     files: { "apps/engine/src/pool.ts": lines(44, (i) => `// pool ${i}`) },
   },
   {
