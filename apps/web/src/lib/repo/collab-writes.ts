@@ -183,26 +183,30 @@ export function repoIssueWrites(
       };
       if ("reviewComment" in target) {
         const id = idOf(target.reviewComment, "comment");
-        await onRepo(s, "repo react", (a) =>
-          on
-            ? PullsClient.reactOnLine(a, repo.repoId, id, content)
-            : PullsClient.unreactOnLine(a, repo.repoId, id, content).catch(
-                gone,
-              ),
-        );
+        await onRepo(s, "repo react", async (a) => {
+          if (on) await PullsClient.reactOnLine(a, repo.repoId, id, content);
+          else
+            await PullsClient.unreactOnLine(a, repo.repoId, id, content).catch(
+              gone,
+            );
+        });
         return;
       }
       const [subject, id] =
         "comment" in target
           ? (["issue-comment", idOf(target.comment, "comment")] as const)
           : (["issue", idOf(target.issue, "issue")] as const);
-      await onRepo(s, "repo react", (a) =>
-        on
-          ? IssuesClient.react(a, repo.repoId, subject, id, content)
-          : IssuesClient.unreact(a, repo.repoId, subject, id, content).catch(
-              gone,
-            ),
-      );
+      await onRepo(s, "repo react", async (a) => {
+        if (on) await IssuesClient.react(a, repo.repoId, subject, id, content);
+        else
+          await IssuesClient.unreact(
+            a,
+            repo.repoId,
+            subject,
+            id,
+            content,
+          ).catch(gone);
+      });
     },
     async subscribe(on) {
       await onRepo(s, "repo subscribe", (a) =>

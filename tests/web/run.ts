@@ -6133,7 +6133,11 @@ jobs:
       await b.post(page, { action: "react", target: comment, content: "eyes" });
       for (const target of [`issue:${issueN}`, comment]) {
         await reacted(target, true);
-        r = await b.post(page, { action: "react", target, content: "off:eyes" });
+        r = await b.post(page, {
+          action: "react",
+          target,
+          content: "off:eyes",
+        });
         expect(said(r, "done") === "Reaction removed.", `${r.location}`);
         await reacted(target, false);
       }
