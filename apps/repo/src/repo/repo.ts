@@ -153,6 +153,11 @@ interface RepoView {
   /** Open pull requests (the header's count): one aggregate over the issues table. */
   readonly openPulls: number;
   /**
+   * Its public direct forks not deleted (GitHub's forks_count): one row, kept as forks come and go.
+   * Always answered by GET /; optional for the views other callers build (tests' fakes): read as 0.
+   */
+  readonly forksCount?: number;
+  /**
    * The caller holds a role here (owner, grant, team, membership), not only the visibility's read:
    * who holds roles is shown to those inside.
    */
