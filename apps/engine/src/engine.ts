@@ -1769,8 +1769,8 @@ export interface IndexResult {
 }
 
 /**
- * POST /search/query: a code search over this repository's index (search_query.rs), under a `code`
- * grant. `segments` are the manifest's keys (≤ SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
+ * POST /search/query: a code search over this repository's index (search_query.rs), under a `search`
+ * grant. `segments` are the manifest's keys (at most twice SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
  * `commit` the one they index. `q` is the query text past repo's qualifiers, as GitHub reads it.
  */
 export interface SearchCodeRequest extends Granted {

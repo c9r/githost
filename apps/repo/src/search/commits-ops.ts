@@ -41,11 +41,12 @@ const PAGE = 500;
  * for its message, which grow with the message, to MAX_MESSAGE. How many commits a step adds is how
  * many landed since the last (pushes inside WALK_DELAY_MS walk once), so a ceiling read off one run
  * holds only until a slower machine batches one more push: the step is priced per commit instead.
- * The per-commit part is the worst case measured (commit-search.test.ts: a whole page of messages of
- * MAX_MESSAGE distinct words, into an index already a page deep).
+ * The per-commit part is the worst case measured with a quarter to spare (commit-search.test.ts: a
+ * whole page of messages of MAX_MESSAGE distinct words, into an index already a page deep, read 2,011
+ * rows and wrote 2,503, about 4 and 5 a commit).
  */
 const STEP_ROWS = { read: 60, written: 40 };
-const COMMIT_ROWS = { read: 20, written: 30 };
+const COMMIT_ROWS = { read: 5, written: 6 };
 const WALK_ROWS = {
   read: STEP_ROWS.read + PAGE * COMMIT_ROWS.read,
   written: STEP_ROWS.written + PAGE * COMMIT_ROWS.written,

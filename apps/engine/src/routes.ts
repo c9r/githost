@@ -240,8 +240,8 @@ const DOMAIN_ROUTES: readonly Route[] = [
     accepts: [packs],
     subrequests: FORWARD,
     summary:
-      "A code search over this repository's own index, under a search grant: the segments its manifest names, at most twice SEARCH_MAX_SEGMENTS, read by the Container through its egress (FORWARD).",
-    // The egress's mint reads a kv row; nothing is written (the rows suite: read 1, written 0).
+      "A code search over this repository's own index, under a search grant: the one Container call (FORWARD). The segments its manifest names, at most twice SEARCH_MAX_SEGMENTS, the Container reads through its egress, which are its subrequests, not this Worker's.",
+    // Nothing is written (the rows suite: read 1, written 0). The egress's mint is crypto alone.
     rows: { read: 20, written: 0 },
   },
   {
