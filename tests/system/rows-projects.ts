@@ -99,10 +99,14 @@ export async function projectActions({
   );
   await tool(me, "project_set_item", { ...at, item: shelved, archived: true });
   const items = `/api/v3/users/${me.name}/projectsV2/${String(number)}/items`;
-  // Issues to add three at a time, fresh each time: a batch prices adding, not finding them there.
-  // Only as many as the warm-up and REPEAT runs take: a person's writes are capped per minute.
+  // Issues to add BATCH at a time (3 unless BATCH says; at most MAX_BATCH_ADD), fresh each time: a
+  // batch prices adding, not finding them there. Only as many as the warm-up and REPEAT runs take,
+  // and paced: a person's writes are capped at 80 a minute.
+  const batch = Number(process.env.BATCH ?? "3");
   const pool: number[] = [];
-  for (let i = 0; i < 3 * (Number(process.env.REPEAT ?? "3") + 1); i++)
+  for (let i = 0; i < batch * (Number(process.env.REPEAT ?? "3") + 1); i++) {
+    if (i > 0 && i % 60 === 0)
+      await new Promise((r) => setTimeout(r, 61_000));
     pool.push(
       Number(
         field(
@@ -118,6 +122,7 @@ export async function projectActions({
         ),
       ),
     );
+  }
 
   return [
     {
@@ -162,12 +167,12 @@ export async function projectActions({
       act: () => rest("GET", items + "?q=is:archived", me.token),
     },
     {
-      name: "projects: MCP project_add_item, three of a repository's issues at once",
+      name: `projects: MCP project_add_item, ${batch === 3 ? "three" : String(batch)} of a repository's issues at once`,
       act: () =>
         tool(me, "project_add_item", {
           ...at,
           repo: `${me.name}/${repo}`,
-          issues: pool.splice(0, 3),
+          issues: pool.splice(0, batch),
         }),
     },
     {
