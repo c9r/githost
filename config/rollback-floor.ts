@@ -47,5 +47,21 @@ export const ROLLBACK_FLOOR = {
       path: "apps/auth/migrations/agents/0016-ask-goals.sql",
       why: "live-ops and outside-watch, 2026-12-19: it only sets AgentsRetell's row back to the start (after = 0), so the owner retells its agents once more; AgentsRetell is from agents/0013, below the floor, and earlier code resumes the retell from that row the same way, where asking again is harmless",
     },
+    {
+      path: "apps/auth/migrations/agents-machine/0001-ask-machine.sql",
+      why: "live-ops, 2026-12-19: the same reset as agents/0016: AgentsRetell's row back to the start, so the owner retells its agents once more, which earlier code resumes and repeats harmlessly",
+    },
+    {
+      path: "apps/auth/migrations/runner/0004-revoked-by.sql",
+      why: "live-ops, 2026-12-19: it adds Runner.revokedBy and an index, and fills only that new column for runners already revoked; earlier code never reads revokedBy and reads every other column as before",
+    },
+    {
+      path: "apps/repo/migrations/protection/0003-numbers.sql",
+      why: "live-ops, 2026-12-19: it adds protection.number, a unique index on it and the protection_numbers table, and fills only the new column; earlier code reads and writes the rules' other columns as before, and its inserts leave number null, which the unique index allows",
+    },
+    {
+      path: "apps/repo/migrations/project-items/0005-linked-pulls.sql",
+      why: "live-ops, 2026-12-19: it queues project-items/facts messages and sets pending on the items they're for, as project-items 0001 defines; earlier code takes those messages and clears pending the same way",
+    },
   ] as readonly { path: string; why: string }[],
 };
