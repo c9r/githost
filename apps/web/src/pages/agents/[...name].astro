@@ -318,6 +318,8 @@ const now = Date.now();
 // owners', which only auth knows here.
 const mayCarry = me.kind === "user" && me.signedIn === true && a !== null && (a.agent.ownerType === "Organization" || a.agent.owner === me.name);
 const carriedBy = a?.agent.ownerType === "Organization" ? `Only an owner of ${a.agent.owner} can keep it going.` : "";
+// Who else reads what the viewer writes to it: everyone above it, named the way the page names them.
+const above = a === null ? undefined : a.chain.filter((l) => l !== me.name).map((l) => (l.includes("/") ? l.slice(l.indexOf("/") + 1) : l));
 const feedTail = `/-/read/activity/${login}`;
 // Where the live feed follows from: the newest page's tail, so nothing between render and poll is lost.
 const tail = feed?.tail ?? "";
@@ -421,7 +423,7 @@ const haltRunner = live === undefined ? null : (() => {
     </div>
   )}
   {spentOut && tab !== "sessions" && (
-    <div class="profile-flash">
+    <div class="profile-flash spent-at">
       <SpentPanel budget={budget} fund={canFund && limited ? `${sessionsPath(name, { fund: "1" })}#fund` : null} />
     </div>
   )}
@@ -476,13 +478,13 @@ const haltRunner = live === undefined ? null : (() => {
       {on !== null && (
         <OnCard status={on.latest} links={a.links} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} comments={a.saidTo ?? []} before={on.before} live={live}>
           {a.saidTo === null && <CouldntRead what={`what you said to ${short} in comments`} />}
-          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} waits={waits} inCard />}
+          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waits} inCard />}
         </OnCard>
       )}
       {/* Its stream is shown whole to the people it answers to, who read its sessions too: refused to
           them, it's a read that failed, never an agent with nothing to say. */}
       {on === null && sess !== null && <CouldntRead what={`what ${short} is on`} />}
-      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} waits={waits} />}
+      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waits} />}
       {asks.length > 0 && (
         <section aria-labelledby="asks-h" class="pf-sec">
           <div class="pf-head"><h2 id="asks-h">Said to you</h2><span class="pf-sub">in comments, newest first</span></div>
@@ -847,6 +849,8 @@ const haltRunner = live === undefined ? null : (() => {
     color: var(--fg-subtle);
   }
   :global(.profile-flash) { margin-bottom: var(--space-4); }
+  /* Its gap to the card under it is the page's gap between cards, not a flash's. */
+  :global(.profile-flash.spent-at) { margin-bottom: 0; }
   .halt-at { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }

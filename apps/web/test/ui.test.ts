@@ -567,6 +567,11 @@ void describe("server rendering", () => {
     // Words to it: a message by default, or a comment on atlas#3, where its status says the work is.
     assert.match(on, /role="tab"[^>]*aria-selected="true"[^>]*>Message</);
     assert.match(on, /role="tab"[^>]*>Comment on #3</);
+    // Who else reads a message: everyone above it, by name, the viewer left out.
+    assert.match(
+      on,
+      /Only you and builder-1 can read this\.|Only you, builder-1, [^<.]+ can read this\./,
+    );
     assert.match(on, /value="message"[^>]*>[\s\S]*?Send/);
     assert.match(on, /name="number" value="3"/);
     assert.match(on, /value="comment"[^>]*>[\s\S]*?Comment/);

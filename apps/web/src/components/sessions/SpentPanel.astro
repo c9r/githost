@@ -19,7 +19,7 @@ const { budget, fund } = Astro.props;
 <section class="panel spent" aria-labelledby="spent-h">
   <h2 id="spent-h">Out of budget</h2>
   <p>
-    It spent {usd(budget.spent)}{budget.allotted > 0 && ` and gave ${usd(budget.allotted)} to the agents it started`}{budget.budget !== null && `, out of ${usd(budget.budget)}`}.{" "}
+    It has spent {usd(budget.spent)}{budget.allotted > 0 && ` and given ${usd(budget.allotted)} to the agents it started`}.{" "}
     {budget.exhaustedAt !== null && <>It ran out <Time at={budget.exhaustedAt} />. </>}It can't go on until it's funded{fund === null && ", which whoever manages it can do"}. Its memory is kept, and messages wait for it.
   </p>
   {fund !== null && <div><Button size="sm" variant="primary" href={fund}>Fund…</Button></div>}

@@ -107,7 +107,7 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
       </p>
     </>
   ) : (
-    <p class="on-none">{short} {gone ? "never said what it was on" : "hasn't said what it's on yet"}.</p>
+    <p class="on-none">{short} {gone ? "hasn't said what it's on" : "hasn't said what it's on yet"}.</p>
   )}
   {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.</p>}
   {lines.length > 0 && (
