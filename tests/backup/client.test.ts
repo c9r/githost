@@ -262,7 +262,7 @@ void test("a backup stopped mid-export drops its export before it exits", async 
   }
 });
 
-void test("a pack that comes short fails its export at once, and the export is dropped", async () => {
+void test("a pack that keeps coming short fails its export, and the export is dropped", async () => {
   // A pack collected under its download (the snapshot's hold lapsed) ends the stream early; verify
   // would catch it only after the whole export. The manifest says each pack's length.
   const seen: string[] = [];
@@ -299,6 +299,94 @@ void test("a pack that comes short fails its export at once, and the export is d
       seen.includes("DELETE /api/repos/o%2Fn/export/x"),
       seen.join(", "),
     );
+    assert.equal(seen.filter((x) => x.includes("/object?")).length, 4);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a pack, a table's page and an object cut off partway are each read again, and the export is whole", async () => {
+  // What a deploy does to a run: the object sending a body restarts under it.
+  const body = Buffer.from("PACK and what follows it");
+  const pack = Buffer.concat([body, createHash("sha1").update(body).digest()]);
+  const page = JSON.stringify({ rows: [[1, "a"]], next: null });
+  const asked = new Map<string, number>();
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      const url = req.url ?? "";
+      const n = (asked.get(url) ?? 0) + 1;
+      asked.set(url, n);
+      const json = (v: unknown, status = 200) =>
+        res
+          .writeHead(status, { "content-type": "application/json" })
+          .end(typeof v === "string" ? v : JSON.stringify(v));
+      /** Its length stated, half of it sent, and the connection dropped: the first time it's asked for. */
+      const cut = (whole: Buffer) => {
+        res.writeHead(200, { "content-length": String(whole.length) });
+        if (n > 1) return res.end(whole);
+        return res.write(whole.subarray(0, whole.length >> 1), () =>
+          setTimeout(() => res.destroy(), 20),
+        );
+      };
+      if (req.method === "POST")
+        json(
+          {
+            id: "x",
+            packs: [{ key: "p.pack", bytes: pack.length }],
+            tables: [{ name: "issues", columns: ["id", "title"], rows: 1 }],
+            prefixes: [{}],
+          },
+          201,
+        );
+      else if (req.method === "DELETE") res.writeHead(204).end();
+      else if (url.includes("object?path=packs")) cut(pack);
+      else if (url.includes("object?path=")) cut(Buffer.from("a whole log"));
+      else if (url.includes("/tables/")) cut(Buffer.from(page));
+      else if (url.includes("/objects?"))
+        // An answer from in front of githost, once.
+        if (n === 1) res.writeHead(502).end("bad gateway");
+        else json({ objects: [{ path: "ci/log" }], cursor: null });
+      else
+        json({
+          collaborators: [],
+          rows: [],
+          keys: [],
+          teams: [],
+          next: null,
+          unnamed: [],
+          agents: [],
+        });
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-cut-"));
+  try {
+    const out = join(dir, "out");
+    const progressed = await exportRepo(
+      client(`http://127.0.0.1:${String(port)}`, "t"),
+      "o/n",
+      out,
+    );
+    assert.equal(
+      progressed.damaged,
+      undefined,
+      "the pack's own sum is the last try's",
+    );
+    assert.deepEqual(
+      progressed.objects.map((o) => o.size),
+      [pack.length, "a whole log".length],
+    );
+    assert.equal(progressed.tables["issues"]?.rows, 1);
+    assert.deepEqual(await verifyExport(out), []);
+    const tries = (part: string) =>
+      [...asked].filter(([u]) => u.includes(part)).map(([, n]) => n);
+    assert.deepEqual(tries("object?path=packs"), [2]);
+    assert.deepEqual(tries("/tables/"), [2]);
+    assert.deepEqual(tries("/objects?"), [2]);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
