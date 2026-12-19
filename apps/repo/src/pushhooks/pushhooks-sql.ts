@@ -20,6 +20,7 @@ import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
 import migration0006 from "../../migrations/pushhooks/0006-schedules.sql";
 import migration0007 from "../../migrations/pushhooks/0007-builtins-gone.sql";
 import migration0008 from "../../migrations/pushhooks/0008-mods-bot.sql";
+import migration0009 from "../../migrations/pushhooks/0009-wakes.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -44,9 +45,11 @@ const pushhooksMigrations: readonly Migration[] = [
     sql: migration0007,
   },
   { aspect: "pushhooks", version: 8, name: "mods-bot", sql: migration0008 },
+  { aspect: "pushhooks", version: 9, name: "wakes", sql: migration0009 },
 ];
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 /** A page of runs, at most (and one more says there are more). */
 const RUNS_PAGE_MAX = 100;
 
@@ -256,6 +259,34 @@ function startsSince(sql: SqlStorage, hook: string, since: number): number {
     .one().n;
 }
 
+/** How many times `hook` asked an agent to look now in the hour before `now`. */
+function wakesLately(sql: SqlStorage, hook: string, now: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM push_hook_wakes WHERE hook = ? AND at > ?",
+      hook,
+      now - HOUR_MS,
+    )
+    .one().n;
+}
+
+/** `hook` asks `agents` to look now, in the transaction that tells them. Drops what's past an hour. */
+function insertWakes(
+  sql: SqlStorage,
+  hook: string,
+  agents: readonly number[],
+  now: number,
+): void {
+  sql.exec("DELETE FROM push_hook_wakes WHERE at <= ?", now - HOUR_MS);
+  if (agents.length === 0) return;
+  sql.exec(
+    "INSERT INTO push_hook_wakes (hook, agent, at) SELECT ?, value, ? FROM json_each(?)",
+    hook,
+    now,
+    JSON.stringify(agents),
+  );
+}
+
 /** A start asked for, in the transaction that records its run. Drops what's past a day. */
 function insertStart(
   sql: SqlStorage,
@@ -456,6 +487,8 @@ function putSpent(
 export {
   answerStart,
   insertStart,
+  insertWakes,
+  wakesLately,
   setStartAgent,
   noteRun,
   headRun,

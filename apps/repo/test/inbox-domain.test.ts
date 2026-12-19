@@ -48,7 +48,7 @@ import {
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { acting, withCollab } from "./fixtures/collab-world.ts";
 import { addAccount } from "./directory.ts";
-import { answersFor, JOB_ID, reads } from "@githost/directory/read";
+import { answersFor, JOB_ID, MODS_ID, reads } from "@githost/directory/read";
 import { isWakeQueueMessage } from "@githost/lib/inbound";
 import { noGrant } from "../src/tenant/reach/reach-grant.ts";
 import * as HeldOps from "../src/inbox/held/held-ops.ts";
@@ -4861,6 +4861,36 @@ describe("who's asking", () => {
       expect(wakes()).toEqual([]);
       expect(await take(name)).toBe(null);
       expect(titles(await take(name, true))).toHaveLength(3);
+    });
+
+    it("keeps what only a repository's mods asked, until a budget covers it", async () => {
+      const bot: Inbox.ActorRef = {
+        accountId: MODS_ID,
+        kind: "Bot",
+        ownerId: null,
+      };
+      for (const covered of [false, true]) {
+        fake.wakes = [];
+        const name = await gone();
+        given(null);
+        fake.covered = covered;
+        await deliver(
+          name,
+          delivery(1, {
+            event: "h1",
+            actor: null,
+            reason: "hook",
+            reach: "now",
+          }),
+        );
+        await deliver(
+          name,
+          delivery(2, { event: "h2", actor: bot, reach: "now" }),
+        );
+        await settle(name);
+        expect(wakes()).toEqual(covered ? [[MODS_ID]] : []);
+        if (!covered) expect(titles(await take(name, true))).toHaveLength(2);
+      }
     });
 
     it("sends nothing on an open channel until its own person writes, then both lines", async () => {

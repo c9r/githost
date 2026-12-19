@@ -2133,6 +2133,8 @@ describe("record: writes", () => {
       const pass = async (
         hooks: readonly boolean[],
         withIssue = false,
+        /** Whom the hooks' comments ask to look now. */
+        now: readonly number[] = [],
       ): Promise<unknown> => {
         n += 1;
         const sha = String(n).repeat(40);
@@ -2140,7 +2142,14 @@ describe("record: writes", () => {
         const say = hooks.map((hook, i) => {
           const path = `issues/wrap/comments/${String(n)}-${String(i)}.md`;
           RecordSql.commentId(sql, path);
-          if (hook) RecordSql.setCommentReach(sql, path, IssuesReach.WAITS);
+          if (hook)
+            RecordSql.setCommentReach(
+              sql,
+              path,
+              JSON.stringify(
+                IssuesReach.waitingReach(new Map(now.map((a) => [a, "now"]))),
+              ),
+            );
           return {
             path,
             project: "",
@@ -2197,6 +2206,7 @@ describe("record: writes", () => {
         hook: await pass([true]),
         hookFirst: await pass([true, false]),
         hookLast: await pass([false, true]),
+        hookAsks: await pass([true], false, [9]),
       };
     });
     expect(told).toEqual({
@@ -2204,6 +2214,7 @@ describe("record: writes", () => {
       hook: [{ accountId: 9, reason: "comment", reach: "send" }],
       hookFirst: [{ accountId: 9, reason: "comment" }],
       hookLast: [{ accountId: 9, reason: "comment" }],
+      hookAsks: [{ accountId: 9, reason: "comment", reach: "now" }],
     });
   });
 });

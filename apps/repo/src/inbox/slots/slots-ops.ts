@@ -61,7 +61,7 @@ import {
   type SettleKind,
   wakes,
 } from "@githost/github-shapes/notifications";
-import { isAgentId } from "@githost/directory/read";
+import { isAgentId, MODS_ID } from "@githost/directory/read";
 import type { Role } from "../../repo/actions.ts";
 import * as Reach from "../../tenant/reach/reach.ts";
 import * as AsksSql from "../asks/asks-sql.ts";
@@ -303,8 +303,10 @@ const MAX_ASKS = 20;
 function askOf(context: Ctx.Context, d: Inbox.Delivery): number {
   const self = context.entity.accountId;
   const { actor } = d;
-  if (!isAgentId(self) || actor === null || actor.accountId === self)
-    return OWN;
+  if (!isAgentId(self)) return OWN;
+  // No one wrote a mod's notice, but it's no more the agent's own than a mod's comment is.
+  if (d.reason === "hook") return MODS_ID;
+  if (actor === null || actor.accountId === self) return OWN;
   const chain = ChainSql.select(context.sql);
   const id = actor.accountId;
   const own =

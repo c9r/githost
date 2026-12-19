@@ -1188,8 +1188,8 @@ interface CommentPost {
   readonly number: number;
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
-  /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
-  readonly waits?: boolean;
+  /** The only ones asked to look now, and everyone else hears it at their next pause: a mod's. */
+  readonly now?: readonly Repo.AccountId[];
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: Notify.TeamMentions | undefined;
 }
@@ -1208,7 +1208,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(post.mentions);
+    const reach = IssuesReach.judgeReach(post.now ?? post.mentions);
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -1249,9 +1249,9 @@ function commentOn(
         issue: post.number,
         isPull: row.isPull !== 0,
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
-        // One "send" for everyone when it waits, whomever it mentions.
-        ...(post.waits === true
-          ? { reach: "send" }
+        // A mod's says how everyone else does too.
+        ...(post.now !== undefined
+          ? { reach: IssuesReach.waitingReach(reach) }
           : told === undefined
             ? {}
             : { reach: told }),

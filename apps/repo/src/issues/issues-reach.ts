@@ -4,7 +4,7 @@
 //
 // - Only accounts the comment mentions count, the first MAX_REACH of them. A mention past them is
 //   ready for its agent all the same (github-shapes' tiers); only the mark leaves it out.
-// - A hook's comment waits (WAITS): it never wakes anyone.
+// - A mod's comment waits for everyone but the agents its hook may still wake (waitingReach).
 //
 // What's kept is the judged choices, by account id: on the comment's row (issue_comments.reach), or
 // an issue file's comment's id row (record_comment_ids.reach), and on the comment's event payload
@@ -60,12 +60,25 @@ function choicesOf(stored: string | null | undefined): Issues.ReachChoices {
   }
 }
 
-/** Stored for a comment every agent it tells hears at its next pause (a hook's), whoever they are. */
-const WAITS = JSON.stringify("send");
+/** Under this, how everyone a comment doesn't name a choice for hears it. */
+const EVERYONE = "*";
 
-/** Whether the stored choice is WAITS. */
+/**
+ * A mod's comment's choices, as an event's payload carries them and, as JSON, as they're stored: `c`,
+ * and everyone else hears it at their next pause.
+ */
+const waitingReach = (
+  c: Issues.ReachChoices,
+): { readonly [who: string]: Issues.ReachChoice } => ({
+  [EVERYONE]: "send",
+  ...payloadReach(c),
+});
+
+/** Whether everyone the stored choices don't name waits (waitingReach). */
 const waitsFor = (stored: string | null | undefined): boolean =>
-  stored === WAITS;
+  stored !== null &&
+  stored !== undefined &&
+  stored.startsWith(`{"${EVERYONE}":"send"`);
 
 /** What a comment's reads return: the agents asked to look now, in the order chosen. */
 function marksOf(stored: string | null | undefined): Issues.ReachMark[] {
@@ -76,7 +89,8 @@ function marksOf(stored: string | null | undefined): Issues.ReachMark[] {
 
 export {
   MAX_REACH,
-  WAITS,
+  EVERYONE,
+  waitingReach,
   waitsFor,
   judgeReach,
   storedReach,

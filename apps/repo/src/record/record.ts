@@ -623,7 +623,10 @@ interface NewIssue {
 interface NewComment {
   readonly issue: string;
   readonly body: string;
-  /** The accounts its text mentions, in order, as the caller resolved them. */
+  /**
+   * The accounts its text mentions, in order, as the caller resolved them; a mod's, only those its
+   * hook may still wake.
+   */
   readonly mentions: readonly Repo.AccountId[];
 }
 

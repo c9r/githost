@@ -257,6 +257,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "when each schedule hook runs next, and its last run: planned again from the registration on the target",
   push_hook_starts:
     "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
+  push_hook_wakes:
+    "the agents hooks asked to look now this past hour: a limit's count, started afresh on the target",
 
   // A copy of the owner's: the org's issue types, read again from the target's Tenant.
   issue_types_held:

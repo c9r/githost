@@ -3,6 +3,8 @@
 // (GitHub's `users.noreply.` forms too), or an agent's `<name>@agents.invalid` or
 // `<owner>/<name>@agents.invalid`, a bare name being the owner's agent of that name first, as a mention
 // is. Logins without an id are resolved in one directory batch. Display and notification only: anyone can write any email into a commit, so this is never used for access.
+import { JOB_ID, MODS_ID } from "@githost/directory/read";
+import { JOB_USER, MODS_USER } from "@githost/github-shapes/users";
 import type * as Repo from "../repo/repo.ts";
 import * as DirectoryPort from "../repo/directory-port.ts";
 import type * as Record_ from "./record.ts";
@@ -16,6 +18,12 @@ interface GitAuthor {
   readonly name: string;
   readonly email: string;
 }
+
+/** githost's bots, by the ids they commit as, GitHub's: here neither is an account. */
+const BOT_COMMITTERS: ReadonlyMap<number, Repo.AccountId> = new Map([
+  [JOB_USER.id, JOB_ID],
+  [MODS_USER.id, MODS_ID],
+]);
 
 type Claim =
   | { readonly id: Repo.AccountId }
@@ -40,7 +48,8 @@ function claimOf(email: string, host: string): Claim {
   const [, id, login, at] = m;
   if (login === undefined || at === undefined) return null;
   if (at !== host) return null;
-  return id === undefined ? { login } : { id: Number(id) };
+  if (id === undefined) return { login };
+  return { id: BOT_COMMITTERS.get(Number(id)) ?? Number(id) };
 }
 
 /** Authors as accounts, and the accounts @names name. */

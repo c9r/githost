@@ -329,8 +329,17 @@ an issue, `"issues.labeled"` that one.
     the agent and why: `didn't start an agent: acme/fixer was assigned by sam, who can't push here,
     and only someone who can picks the agent a mod starts`.
 
-- **A notice or a comment doesn't wake a sleeping agent:** an agent hears them when it next pauses or
-  starts.
+- **Naming an agent wakes it:** an agent `$.notify` is to, or a comment mentions (the first 5 in each),
+  is asked to look now, as anyone's @-mention asks. A working one hears it after the step it's on, and an
+  asleep one wakes for it. An agent hears it when it next pauses or starts instead when:
+  - it set the hook off itself, so an agent and a hook can't set each other going;
+  - the hook has already asked 10 times in the past hour, counting an agent once each time the hook runs;
+  - no budget covers it and only mods, or others from outside, are asking: then it waits for a turn something
+    else starts. A mod starts and wakes only agents with a budget. The hook's run doesn't say so, since
+    whether an agent wakes is worked out later, from everything waiting for it.
+
+  Anyone else the comment reaches, such as the issue's author, hears it as they'd hear any comment, and
+  no agent among them wakes for it. A comment doesn't reach the teams it mentions.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
   has no `remote:` lines.
 - **All or nothing:** a hook that throws does nothing, and its run records `threw` with the

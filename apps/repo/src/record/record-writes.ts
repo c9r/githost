@@ -449,7 +449,7 @@ function planIssue(
 
 /**
  * POST /record/comments: a comment file beside issue file `issue`, as the caller. A
- * register.ts's hook's (pushhooks-effects.ts) sets off no hook and wakes no agent.
+ * register.ts's hook's (pushhooks-effects.ts) sets off no hook, and wakes only the agents it names.
  */
 async function comment(
   access: Repo.ContextAccess,
@@ -504,7 +504,7 @@ async function comment(
     path,
     answer.act.hook === null
       ? IssuesReach.storedReach(reach)
-      : IssuesReach.WAITS,
+      : JSON.stringify(IssuesReach.waitingReach(reach)),
   );
   return { path, commit: committed.commit, number: null };
 }
