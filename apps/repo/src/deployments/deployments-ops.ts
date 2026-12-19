@@ -17,6 +17,7 @@ import * as ReleasesSql from "../releases/releases-sql.ts";
 import { authorOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import { isWebUrl } from "../repo/web-url.ts";
 import * as DeploymentsSql from "./deployments-sql.ts";
 import type * as Deployments from "./deployments.ts";
 import {
@@ -68,8 +69,7 @@ function checkLength(field: string, value: string, max: number): void {
 /** An address a page or a client may turn into a link: http or https, or "" for none. */
 function checkUrl(field: string, value: string): void {
   checkLength(field, value, MAX_URL);
-  if (value === "") return;
-  if (!/^https?:\/\//i.test(value) || !URL.canParse(value))
+  if (value !== "" && !isWebUrl(value))
     invalid(field + " must be an http or https URL");
 }
 

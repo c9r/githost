@@ -14,6 +14,8 @@ import * as SecretNames from "@githost/lib/secret-names";
 const MAX_SECRETS = 100;
 /** Most bytes of one value (GitHub's 48 KB). */
 const MAX_SECRET_BYTES = 48 * 1024;
+/** Secrets a page of an export or a restore: with the largest values, about 2.6 MB, under an export's 4 MB page. */
+const EXPORT_PAGE = 40;
 /** Most repositories one account-level secret is selected for. */
 const MAX_SELECTED = 1000;
 /** Most agents one person's secret is selected for: as many as repositories. */
@@ -98,7 +100,7 @@ type ValueIn =
 
 /**
  * PUT /codespaces/secrets/:name. `value` absent: only the rest changes (404 when the secret doesn't exist).
- * `place` absent: kept as it was; null: cleared. `selected` absent: kept; at an account level, giving it
+ * `place` absent: kept as it was, or a new one's default (lib's newSecretDefaults); null: cleared. `selected` absent: kept; at an account level, giving it
  * sets `visibility` to "selected" unless `visibility` says otherwise.
  */
 interface PutBody {
@@ -106,7 +108,7 @@ interface PutBody {
   readonly visibility?: Visibility;
   readonly selected?: readonly number[];
   readonly place?: KeyPlace.Place | null;
-  /** A person's own secret only (422 elsewhere): absent, kept; a new one's default is lib's (personDefaults). */
+  /** A person's own secret only (422 elsewhere): absent, kept; a new one's default is lib's (newSecretDefaults). */
   readonly agents?: Agents;
   /** A person's own secret only: exactly these agents selected; giving it sets `agents` to "selected" unless it says otherwise. */
   readonly selectedAgents?: readonly number[];
@@ -141,7 +143,13 @@ interface UseQuery extends StartQuery {
 
 /** Its box and where it may go, while it still applies and is still held back; else why not. */
 type UseAnswer =
-  | { readonly may: true; readonly box: string; readonly place: KeyPlace.Place }
+  | {
+      readonly may: true;
+      readonly box: string;
+      readonly place: KeyPlace.Place;
+      /** The level the box was sealed for, when a restore brought it from another (StartSecret's). */
+      readonly sealedAs?: string;
+    }
   | { readonly may: false; readonly message: string };
 
 /** One of a person's secrets as an agent uses it: its name, and where it's held back to. */
@@ -169,6 +177,38 @@ interface StartSecret {
   /** With a place: what its stand-in looks like. */
   readonly shape: StandInShape | null;
   readonly updatedAt: number;
+  /** The level its box was sealed for (scopeName), when a restore brought it from another; else this one. */
+  readonly sealedAs?: string;
+}
+
+/** A repository's secret as its export carries it, its box still sealed. `Who`: an account's id, or its login. */
+interface ExportedSecret<Who> {
+  readonly name: string;
+  readonly box: string;
+  readonly version: number;
+  readonly place: KeyPlace.Place | null;
+  readonly shape: StandInShape | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly updatedBy: Who;
+  /** The level its box was sealed for (scopeName), when a restore brought it from another; null: the exported one. */
+  readonly sealedAs: string | null;
+}
+
+/** GET /codespaces/export: a page, and where the next starts; null after the last. */
+interface ExportedSecrets<Who> {
+  readonly rows: readonly ExportedSecret<Who>[];
+  readonly next: string | null;
+}
+
+/** POST /codespaces/restore: secrets of the export of repository `source`, which the restore's manifest names. */
+interface RestoreSecretsBody {
+  readonly source: number;
+  readonly secrets: readonly ExportedSecret<number>[];
+}
+
+interface RestoredSecrets {
+  readonly restored: number;
 }
 
 interface StartAnswer {
@@ -176,6 +216,10 @@ interface StartAnswer {
 }
 
 export type {
+  ExportedSecret,
+  ExportedSecrets,
+  RestoreSecretsBody,
+  RestoredSecrets,
   AgentSecret,
   AgentSecrets,
   Agents,
@@ -197,6 +241,7 @@ export type {
   Visibility,
 };
 export {
+  EXPORT_PAGE,
   LOGIN_NAME,
   MAX_SECRETS,
   MAX_SECRET_BYTES,

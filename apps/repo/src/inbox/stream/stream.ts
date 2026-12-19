@@ -41,6 +41,16 @@ interface WatchDeleteEvent {
   readonly watch: Inbox.WatchCopyRef;
 }
 
+/** The principal watches this repository, or stopped (the Repo's subscriptions-ops.ts). */
+interface SubscriptionEvent {
+  readonly seq: number;
+  readonly at: number;
+  readonly type: "inbox/subscription-put" | "inbox/subscription-delete";
+  readonly repoId: number;
+  /** When the watch began; for a delete, the newest one it ends. */
+  readonly since: number;
+}
+
 /** One event of the stream, at its place. */
 /**
  * One decision held by this principal, or no longer (open false), from the repository's decisions
@@ -57,6 +67,7 @@ type StreamEvent =
   | DeliveryEvent
   | WatchPutEvent
   | WatchDeleteEvent
+  | SubscriptionEvent
   | DecisionEvent;
 
 /** The most events one batch carries (the sender's cap; more is refused 413). */

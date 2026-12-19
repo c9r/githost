@@ -122,6 +122,7 @@ export function statusParts(
   text: string,
   home: string | null = null,
   now: RefsNow = new Map(),
+  agentHref: (login: string) => string = (login) => accountPath(login, "agent"),
 ): StatusPart[] {
   const parts: StatusPart[] = [];
   let at = 0;
@@ -129,7 +130,9 @@ export function statusParts(
     const to = f.ref === null ? undefined : now.get(refKey(f.ref));
     const href =
       f.login !== undefined
-        ? accountPath(f.login, f.login.includes("/") ? "agent" : "user")
+        ? f.login.includes("/")
+          ? agentHref(f.login)
+          : accountPath(f.login, "user")
         : f.ref === null || to === null
           ? undefined
           : refHref({ ...f.ref, repo: to?.repo ?? f.ref.repo });
@@ -140,6 +143,17 @@ export function statusParts(
   }
   if (at < text.length) parts.push({ text: text.slice(at) });
   return parts;
+}
+
+/**
+ * A linked reference as a page that belongs to the repository `within` shows it: `#12` for its own
+ * `owner/name#12`, as GitHub does; every other in full.
+ */
+export function shortRef(text: string, within: string | undefined): string {
+  return within !== undefined &&
+    text.toLowerCase().startsWith(`${within.toLowerCase()}#`)
+    ? text.slice(within.length)
+    : text;
 }
 
 /**

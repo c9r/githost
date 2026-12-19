@@ -47,7 +47,7 @@ const under = below !== null ? below.id : org === null && viewer !== null && isA
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
 const page = await readMembers(services, owner, { under, after: at.after });
 const spent = (page?.agents ?? []).reduce((n, a) => n + (a.spent ?? 0), 0);
-// A stop nobody chose is apart from one someone made; one that hasn't heard you wants attention (tallyOf).
+// A stop nobody chose is apart from one someone made; one not getting messages wants attention (tallyOf).
 // Out of budget is stopped by itself too, as /agents counts it.
 const stopped = (page?.agents ?? []).filter((a) => tallyOf(a) === "stopped" || tallyOf(a) === "budget").length;
 const chosen = (page?.agents ?? []).filter((a) => tallyOf(a) === "chosen").length;

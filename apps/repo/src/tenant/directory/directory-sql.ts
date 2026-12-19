@@ -12,9 +12,11 @@ import migration0008 from "../../../migrations/directory/0008-retired.sql";
 import migration0009 from "../../../migrations/directory/0009-said.sql";
 import migration0010 from "../../../migrations/directory/0010-revoked.sql";
 import migration0011 from "../../../migrations/directory/0011-archived.sql";
+import migration0012 from "../../../migrations/directory/0012-checks.sql";
 import statusesMigration0001 from "../../../migrations/directory-statuses/0001-statuses.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Directory from "./directory.ts";
 
 const directoryMigrations: readonly Migration[] = [
@@ -29,6 +31,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 9, name: "said", sql: migration0009 },
   { aspect: "directory", version: 10, name: "revoked", sql: migration0010 },
   { aspect: "directory", version: 11, name: "archived", sql: migration0011 },
+  { aspect: "directory", version: 12, name: "checks", sql: migration0012 },
   {
     aspect: "directory-statuses",
     version: 1,
@@ -81,6 +84,8 @@ const REPO_COLUMNS =
   "r.created_at AS createdAt, r.description AS description, r.default_branch AS defaultBranch, " +
   "r.parent_id AS parentId, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
   "r.last_push_ref AS lastPushRef, r.last_push_id AS lastPushId, r.refs AS refs, r.open_pulls AS openPulls";
+/** REPO_COLUMNS and what only the read by name shows. */
+const NAMED_COLUMNS = REPO_COLUMNS + ", r.checks AS checks";
 /** The same columns, unqualified, for RETURNING. */
 const REPO_RETURNING =
   "repo_id AS repoId, name, owner_id AS ownerId, visibility, created_at AS createdAt";
@@ -129,6 +134,19 @@ function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
       f.repoId,
     )
     .toArray()[0];
+}
+
+/** Whether a listed repository's default branch passes, as its Repo sent it. */
+function setChecks(
+  sql: SqlStorage,
+  repoId: number,
+  checks: DefaultChecks.Val,
+): void {
+  sql.exec(
+    "UPDATE repos SET checks = ? WHERE repo_id = ?",
+    JSON.stringify(checks),
+    repoId,
+  );
 }
 
 function renameRepo(
@@ -256,6 +274,9 @@ type ListedRow = RepoFull & {
   readonly nameLc: string;
   readonly rank: number;
 };
+
+/** A row of the read by name: whether its default branch passes besides, as JSON (null: not known yet). */
+type NamedRow = ListedRow & { readonly checks: string | null };
 
 const SORT_COLUMNS: Readonly<Record<Directory.RepoSort, string>> = {
   name: "r.name_lc",
@@ -588,6 +609,7 @@ export type {
   RepoFull,
   AccountRow,
   ListedRow,
+  NamedRow,
   RepoKeyset,
   RepoPageQuery,
 };
@@ -604,8 +626,10 @@ export {
   selectChain,
   selectRetiredAt,
   selectRetired,
+  setChecks,
   setFacts,
   directoryMigrations as migrations,
+  NAMED_COLUMNS,
   REPO_COLUMNS,
   putRepo,
   renameRepo,

@@ -16,7 +16,7 @@ Author and committer are claims a commit makes about itself. Provenance is what 
 
 It shows on every commit, on a pull request, and down to a line in blame: a line's commit says who
 pushed it, for whom, with a link to the session. Every ref update is also in the repository's
-**Ref log**, with who made it and how (a push, a merge, a release).
+**Activity**, with who made it and how (a push, a merge, a release).
 
 ![A commit with its provenance](../shots/commit.webp)
 
@@ -51,7 +51,7 @@ and anyone who can push the branch can put them back.
 
 - **A deleted branch:** the repository's **Branches** page lists it under **Deleted branches**, with who
   deleted it. Choose **Restore…**.
-- **A branch somebody overwrote:** open the **Ref log** and find the update that replaced it. **Restore…**
+- **A branch somebody overwrote:** open the **Activity** and find the update that replaced it. **Restore…**
   puts the branch back where it was, or makes a new branch there and leaves this one alone.
 
 What a restore replaces is kept too, so a restore can be undone the same way.

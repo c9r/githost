@@ -144,6 +144,30 @@ describe("a view's groups", () => {
     expect(pagesOf(itemsIn(45, 40)).map((p) => p.length)).toEqual([20, 20, 5]);
   });
 
+  it("goes back a page at a time from the last, to the first, every group once", () => {
+    const check = (items: readonly Projects.ItemVal[]) => {
+      let g: Projects.Grid = grid(inputOf(items, null));
+      while (g.groupsAfter !== null) g = grid(inputOf(items, g.groupsAfter));
+      const seen = [g.groups.map((x) => x.name)];
+      while (g.groupsPrevious !== null) {
+        const before = g.groupsBefore;
+        const { after, count } = g.groupsPrevious;
+        g = grid(inputOf(items, after));
+        expect([
+          g.groupsBefore + count,
+          g.groupsBefore + g.groups.length,
+        ]).toEqual([before, before]);
+        seen.unshift(g.groups.map((x) => x.name));
+      }
+      expect(g.groupsBefore).toBe(0);
+      const all = seen.flat();
+      expect(all).toEqual([...new Set(all)].sort());
+      return seen.map((p) => p.length);
+    };
+    expect(check(itemsIn(230, 1))).toEqual([100, 100, 30]);
+    expect(check(itemsIn(45, 40)).reduce((a, b) => a + b, 0)).toBe(45);
+  });
+
   it("gives a roadmap the same pages", () => {
     const items = itemsIn(130, 1);
     const at = (after: string | null) => {

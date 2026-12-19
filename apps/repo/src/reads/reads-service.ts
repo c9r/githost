@@ -854,8 +854,8 @@ async function assignablePage(
 /**
  * The repositories each group's Tenant lists for the reader (null, a stranger), by name, on the reader's seal: each
  * Tenant's by-name read (≤ MAX_CHILD_SOURCES calls), or past that the groups split among at most
- * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing: its names read
- * as unreadable, never as readable.
+ * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing, and `failed` says
+ * so: its names read as unknown, never as readable.
  */
 async function readableParts(
   env: Env,
@@ -879,7 +879,10 @@ async function readableParts(
         ),
       ),
     );
-    return { repos: answers.flatMap((a) => a.repos) };
+    return {
+      repos: answers.flatMap((a) => a.repos),
+      failed: answers.some((a) => a.failed),
+    };
   }
   const token = await sealFor(env, reader, "resolve");
   const answers = await Promise.all(
@@ -894,11 +897,14 @@ async function readableParts(
         ).repos;
       } catch (error) {
         console.error("reads: t" + String(g.tenantId) + " failed", error);
-        return [];
+        return null;
       }
     }),
   );
-  return { repos: answers.flat() };
+  return {
+    repos: answers.flatMap((a) => a ?? []),
+    failed: answers.includes(null),
+  };
 }
 
 /**
@@ -917,7 +923,9 @@ async function readable(
   const ids = [...new Set(body.ids ?? [])];
   if (body.names.length + ids.length > MAX_READABLE)
     contract("At most " + String(MAX_READABLE) + " names and ids");
-  if (body.names.length === 0 && ids.length === 0) return { found: [] };
+  const asOf = Date.now();
+  if (body.names.length === 0 && ids.length === 0)
+    return { asOf, found: [], unread: { names: [], ids: [] } };
   const directory = reads(env.directory);
   const { byName, byId } = await DirectoryRead.reposByNamesAndIds(
     directory,
@@ -953,37 +961,42 @@ async function readable(
     names.add(r.name);
     groups.set(tenantId, names);
   }
-  const { repos } = await readableParts(env, ports, reader, {
+  const { repos, failed } = await readableParts(env, ports, reader, {
     groups: [...groups].map(([tenantId, names]) => ({
       tenantId,
       names: [...names],
     })),
   });
   const readableById = new Map(repos.map((r) => [r.repoId, r]));
-  const found: { asked: string; repo: Directory.RepoEntry }[] = [];
+  const found: { asked: string; repo: Directory.NamedEntry }[] = [];
+  // Everything not found once an owner failed, a missing name too: which of them exist isn't told.
+  const unread: { names: string[]; ids: number[] } = { names: [], ids: [] };
   body.names.forEach((n, i) => {
     const row = byName[i];
     const repo = row === undefined ? undefined : readableById.get(row.id);
-    if (repo !== undefined) found.push({ asked: n.owner + "/" + n.name, repo });
+    const asked = n.owner + "/" + n.name;
+    if (repo !== undefined) found.push({ asked, repo });
+    else if (failed) unread.names.push(asked);
   });
   for (const id of ids) {
     const repo = byId.has(id) ? readableById.get(id) : undefined;
     if (repo !== undefined)
       found.push({ asked: repo.ownerLogin + "/" + repo.name, repo });
+    else if (failed) unread.ids.push(id);
   }
-  return { found };
+  return { asOf, found, unread };
 }
 
 /**
  * `POST /reads/named`: the issues and pull requests the references point to, as they stand. Which
  * repositories the reader reads is the readable read's to say; each of the first MAX_NAMED_REPOS then
- * answers for its own on the reader's seal (1 call each). A repository that refuses the reader, one
+ * answers for its own on the reader's seal (1 call each). A stranger reads public ones. A repository that refuses the reader, one
  * they can't see and an issue that isn't there all leave the reference out, alike.
  */
 async function named(
   env: Env,
   ports: ReadsPorts,
-  reader: Reader,
+  reader: Reader | null,
   { refs }: Reads.NamedBody,
 ): Promise<Reads.NamedAnswer> {
   const keyOf = (r: { readonly owner: string; readonly name: string }) =>
@@ -1011,7 +1024,7 @@ async function named(
       });
     else ask.refs.push(i);
   });
-  const token = asks.size === 0 ? "" : await onSeal(env, reader, "named");
+  const token = asks.size === 0 ? "" : await sealFor(env, reader, "named");
   const issueOf = (i: number) => {
     const r = refs[i];
     return r === undefined
@@ -1569,7 +1582,7 @@ async function routeReadsService(
     return json(await readable(env, ports, reader, readableBodyOf(body)));
   }
   if (segment === "named" && method === "POST") {
-    const reader = readerOf(opened, FRONTS, "reads");
+    const reader = readerOrStranger(opened, FRONTS, "reads");
     const body: unknown = await request.json();
     return json(await named(env, ports, reader, namedBodyOf(body)));
   }

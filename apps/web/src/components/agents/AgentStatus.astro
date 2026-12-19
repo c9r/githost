@@ -28,14 +28,18 @@ interface Props {
   agent: Spoke;
   /** What the page's statuses point to, read once for the page (lib/status-links.ts). */
   links: RefsNow;
+  /** The repository the page belongs to, `owner/name`: its own references are `#12` alone. */
+  within?: string | undefined;
   /** Whose it is, where the list holds more than one owner's. */
   whose?: string | null;
   /** What another agent has said about its stop since; null when none has; left out when the list can't tell. */
   mention?: Mention | null | undefined;
+  /** Where an agent's name leads; its page, unless said. A stranger can't open that one. */
+  agentHref?: ((login: string) => string) | undefined;
   /** The viewer may start and fund it. */
   mayAct?: boolean;
 }
-const { agent: a, links, whose = null, mention, mayAct = false } = Astro.props;
+const { agent: a, links, within, whose = null, mention, agentHref = (login) => accountPath(login, "agent"), mayAct = false } = Astro.props;
 const owner = a.login.slice(0, a.login.indexOf("/"));
 const shown = agentShown(a.login, owner);
 const { said, trouble } = a;
@@ -49,11 +53,11 @@ const long = rest.length > 330 || rest.split("\n").length > 5;
 const act = trouble?.kind === "fault" ? actOf(trouble.cause, trouble.until) : "wait";
 const by = trouble?.kind === "chosen" ? trouble : null;
 ---
-<li class="said-row" id={`a-${shown}`}>
+<li class="said-row" id={`a-${shown}`} data-agent={a.login} data-at={said?.at}>
   <div class="sr-who">
     <IdentityMark name={a.login} kind="agent" size={32} />
     <div class="sr-id">
-      <a class="sr-name" href={accountPath(a.login, "agent")} title={a.login}>{shown}</a>
+      <a class="sr-name" href={agentHref(a.login)} title={a.login}>{shown}</a>
       {!a.withheld && <span class="sr-when"><Time at={said?.at ?? a.madeAt} format="words" /></span>}
       {(whose !== null || a.working || a.retired) && (
         <span class="sr-meta">
@@ -71,8 +75,8 @@ const by = trouble?.kind === "chosen" ? trouble : null;
       <p class="sr-none">{a.creator !== null && a.creator.includes("/") ? <>Started by <a href={accountPath(a.creator, "agent")}>{agentShown(a.creator, owner)}</a>. </> : null}It hasn't said anything yet.</p>
     ) : (
       <div class="sr-words">
-        {lead > 0 && <p class="sr-lead"><StatusText text={said.text} home={home} links={links} to={lead} /></p>}
-        {rest !== "" && <div class:list={["sr-rest", { "sr-fold": long }]}><StatusText text={said.text} home={home} links={links} from={from} /></div>}
+        {lead > 0 && <p class="sr-lead"><StatusText text={said.text} home={home} links={links} agentHref={agentHref} within={within} to={lead} /></p>}
+        {rest !== "" && <div class:list={["sr-rest", { "sr-fold": long }]}><StatusText text={said.text} home={home} links={links} agentHref={agentHref} within={within} from={from} /></div>}
         {long && <details class="sr-all"><summary><span class="sr-more">Show all</span><span class="sr-less">Show less</span><span class="sr-only"> of what {shown} said</span></summary></details>}
       </div>
     )}
@@ -95,7 +99,7 @@ const by = trouble?.kind === "chosen" ? trouble : null;
       </div>
     )}
   </div>
-  {said !== null && statusLinks(said, links).length > 0 && <div class="sr-links"><StatusLinks said={said} links={links} /></div>}
+  {said !== null && statusLinks(said, links).length > 0 && <div class="sr-links"><StatusLinks said={said} links={links} within={within} /></div>}
 </li>
 <style>
   .said-row { display: grid; grid-template-columns: 12.25rem minmax(0, 1fr) 19.25rem; gap: var(--space-5); padding: 1.125rem var(--sheet-inset); scroll-margin-top: var(--space-5); }

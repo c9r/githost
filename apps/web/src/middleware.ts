@@ -10,6 +10,7 @@ import {
   addressKey,
   chargeAddress,
   identify,
+  limitedLine,
   tokenOf,
   type Identity,
 } from "./lib/services/identity";
@@ -169,8 +170,16 @@ async function signImages(res: Response): Promise<Response> {
   return out;
 }
 
-/** Addresses this isolate has seen go over the AnonLimiter, and until when (identity.ts). */
+/**
+ * Addresses this isolate has seen go over the AnonLimiter with credentials that didn't verify, and until
+ * when (identity.ts): such an address is refused before auth is asked, even with a good cookie.
+ */
 const over = new Map<string, number>();
+/**
+ * Addresses whose strangers' page views went over, kept apart: signed-out browsing from an address
+ * (an office, a school, a phone network) mustn't refuse the people signed in behind it.
+ */
+const browsing = new Map<string, number>();
 
 /** Cloudflare's guess at the zone of the address a request came from (`request.cf.timezone`). */
 function guessedZone(request: Request): string | undefined {
@@ -399,6 +408,10 @@ const handle = async (
       id.kind === "anonymous" && id.dropCookie && !download,
     );
     if (id.kind === "limited") {
+      if (id.by === "address")
+        console.log(
+          limitedLine({ limiter: "AnonLimiter", route: ctx.routePattern, rid }),
+        );
       // The 429 page renders the header, which reads services: they exist, with no viewer.
       setServices();
       ctx.locals.retryAfter = id.retryAfter;
@@ -508,20 +521,29 @@ const handle = async (
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
   if (charged && !rendering) {
-    // A raw file is what a page embeds (a README's images): charged on its own, more generous
-    // limit (RawLimiter), under its own key, so a stranger's images don't spend their page views.
+    // A page view is charged to PageLimiter, apart from the address's API calls (AnonLimiter), so
+    // many readers behind one address (a phone network, an office) can read together. A raw file is
+    // what a page embeds (a README's images): charged on RawLimiter, under its own key, so a
+    // stranger's images don't spend their page views. Archives and release downloads are bytes a
+    // script fetches, not pages, so they stay on AnonLimiter.
     const raw = download && /\/raw$/.test(path);
     const limiters = await boundEnv();
+    const limiter = raw
+      ? "RawLimiter"
+      : download
+        ? "AnonLimiter"
+        : "PageLimiter";
     const ok = await chargeAddress(
       raw ? `raw:${addressKey(ip)}` : addressKey(ip),
+      { name: limiter, binding: limiters[limiter] },
       {
-        AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
         spend: (what) => budget.spend(what),
         now: Date.now(),
-        over,
+        over: browsing,
       },
     );
     if (!ok) {
+      console.log(limitedLine({ limiter, route: ctx.routePattern, rid }));
       ctx.locals.retryAfter = 60;
       ctx.locals.limitedBy = "address";
       ctx.locals.retryPath = path + ctx.url.search;
@@ -756,7 +778,14 @@ async function keepingWords(
   const kept: Kept = {
     action: from.pathname + from.search,
     fields: words.fields,
-    sendAs: lost === "another" || words.secret ? null : writer,
+    // A merge or a review is of the commit its page showed (`head`): refused, it's answered from the
+    // page as it is now, since the same form would only be refused again.
+    sendAs:
+      lost === "another" ||
+      words.secret ||
+      (lost.status === 422 && words.fields.some((f) => f.name === "head"))
+        ? null
+        : writer,
     secret: words.secret,
     signedOut,
     ...(lost === "another"

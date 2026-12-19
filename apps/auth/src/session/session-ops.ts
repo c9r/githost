@@ -54,6 +54,7 @@ import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
+import * as SecretNames from "@githost/lib/secret-names";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
@@ -202,8 +203,8 @@ function parseStartBody(body: unknown): Session.StartBody {
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
     ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
-    ...(typeof model === "string" ? { model } : {}),
-    ...(typeof effort === "string" ? { effort } : {}),
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
   };
 }
 
@@ -678,7 +679,8 @@ function recordNow(context: Account.Context): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream; or,
+ * home what the listing keeps of it, as it stands: its run, its spend, its chosen model and effort and
+ * any stop, on its stream; or,
  * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
@@ -699,6 +701,7 @@ function retell(access: Account.ContextAccess): void {
     relist(context);
     recordNow(context);
     BudgetToldOps.retell(context);
+    recordChoice(context, Date.now());
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -1220,8 +1223,9 @@ async function startKey(
     body.size ?? null,
     body.image ?? null,
     body.remoteControl ?? null,
-    body.model ?? null,
-    body.effort ?? null,
+    // Left out and null differ: null chooses nothing.
+    body.model === undefined ? "kept" : [body.model],
+    body.effort === undefined ? "kept" : [body.effort],
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -1548,7 +1552,8 @@ function prepareRetryMs(attempt: number): number {
 
 /**
  * The session/prepare message: read the role's guide still to read, as whoever asked may (2), and
- * record it; then queue a start's job on its runner (1). A recast's guide is said to the agent
+ * record it; then read a start's devcontainer.json from its goal's repository (withDevcontainer, 2) and
+ * queue its job on its runner (1). A recast's guide is said to the agent
  * (session/line) and wakes it if asleep (1), as setRole did when it read the guide itself. Tried
  * again with backoff; a refusal that will answer the same (no such role, a runner that refuses), or
  * PREPARE_MS gone by, fails the start (its session ends `failed: …`), or lets a recast go with the
@@ -1646,13 +1651,19 @@ async function tellPrepare(
       return;
     }
     await fillRunsOn(access, ref);
+    const job = await withDevcontainer(
+      context,
+      access.rid,
+      p,
+      JSON.parse(next.job) as PrepareJob,
+    );
+    // After both awaits: the session as it stands now.
     const ready = open();
     if (ready === undefined) {
       context.storage.transactionSync(() => SessionSql.deletePrepare(sql, ref));
       return;
     }
     const queue = await runnerQueueAccess(access, "session");
-    const job = JSON.parse(next.job) as PrepareJob;
     try {
       await RunnerQueueClient.enqueue(
         queue,
@@ -1750,7 +1761,35 @@ function runsOn(access: Account.ContextAccess): ModelChoice {
   return SessionSql.selectModelChoice(context.sql, accountId);
 }
 
-/** What's chosen for the agent once `body` is taken: written when it changes. In a transaction. */
+/**
+ * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose
+ * (account/model): the listing row's copy. Call it in the transaction of the change.
+ */
+function recordChoice(context: Account.Context, now: number): void {
+  const { accountId } = context.entity;
+  const { model, effort } = SessionSql.selectModelChoice(
+    context.sql,
+    accountId,
+  );
+  StreamOps.record(
+    context,
+    {
+      type: "account/model",
+      accountId,
+      model,
+      effort,
+      modelsAllowed: null,
+      effortMax: null,
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * What's chosen for the agent once `body` is taken: written, and told to its home, when it changes. In
+ * a transaction.
+ */
 function choose(
   context: Account.Context,
   body: Session.ModelBody,
@@ -1773,6 +1812,7 @@ function choose(
     before: { ...before },
     after: { ...after },
   });
+  recordChoice(context, now);
   return after;
 }
 
@@ -1793,6 +1833,83 @@ async function setModel(
   return AuditActs.byCaller(access, now, () =>
     choose(access.context, body, by.id, now),
   );
+}
+
+/** The job kinds that begin a session in a container, and so read its devcontainer.json again. */
+const READS_DEVCONTAINER: ReadonlySet<RunnerQueue.JobKind> = new Set([
+  "start",
+  "fresh",
+  "resume",
+]);
+
+/**
+ * A start's job with its goal repository's devcontainer.json (lib's devcontainer.ts), read now as the
+ * starter may read it (2: the repository's id, then its Repo's GET /record/devcontainer): githostd
+ * applies it in the container, and its hostRequirements raise the container's size, never lower it.
+ * Only for githost's own container, whose machine it configures, and only as a session begins: a wake
+ * keeps what its start read, as a codespace keeps its config until it's rebuilt. A goal repository the
+ * starter or the agent can't read (gone, or not theirs) starts without one, as its clone will fail and
+ * say so. For another owner's repository, or a fork, the Repo answers one that applies nothing.
+ */
+async function withDevcontainer(
+  context: Account.Context,
+  rid: string,
+  starter: {
+    readonly byId: number;
+    readonly byOwner: number | null;
+  },
+  job: PrepareJob,
+): Promise<PrepareJob> {
+  const { spec, container } = job;
+  const agent = context.entity;
+  const goal = spec.goal;
+  if (
+    container === undefined ||
+    !READS_DEVCONTAINER.has(spec.kind) ||
+    goal === undefined ||
+    !("repo" in goal) ||
+    agent.type !== "Bot"
+  )
+    return job;
+  const [owner = "", name = ""] = goal.repo.split("/");
+  const repo = await repoByName(reads(context.env.directory), owner, name);
+  if (repo === undefined) return job;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "session",
+    aud: ["repo"],
+    acting: { for: starter.byId },
+    rid,
+  });
+  let read: Awaited<ReturnType<typeof RecordClient.readDevcontainer>>;
+  try {
+    read = await RecordClient.readDevcontainer(
+      { RepoDomain: context.env.RepoDomain, token },
+      repo.id,
+      null,
+      starter.byOwner,
+      { accountId: agent.accountId, ownerId: agent.ownerId },
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) {
+      console.error("session/prepare: no devcontainer read", repo.id, error);
+      return job;
+    }
+    throw error;
+  }
+  if (read === null) return job;
+  return {
+    ...job,
+    spec: { ...spec, devcontainer: read.devcontainer },
+    container: {
+      ...container,
+      ...(read.size === undefined ? {} : { sizeAtLeast: read.size }),
+      // An image the start named wins over the file's, as a machine type named at create does.
+      ...(read.image === undefined || container.image !== undefined
+        ? {}
+        : { image: read.image }),
+    },
+  };
 }
 
 /** A start's job with what its program gives its agents (its kit), read with the guide. */
@@ -1943,9 +2060,9 @@ async function modStart(
   if (lander === null || lander === undefined)
     throw refusedByMod(
       m.lander.login +
-        ", who landed the mod, couldn't start " +
+        ", who put the mod in place, couldn't start " +
         entity.login +
-        " by hand, and a mod starts only an agent that whoever landed it could",
+        " by hand, and a mod starts only an agent that whoever put it in place could",
     );
   if (lander.rank === "agent")
     await AgentsOps.requireStartsAgents(access, lander, now);
@@ -2199,10 +2316,14 @@ async function pickRunner(
       message:
         picked.because === "off"
           ? "This githost doesn't run agents in its own containers. Start it on a computer instead"
-          : "There's no Claude key for this agent to run on in githost's containers. " +
-            (picked.ownerType === "Organization"
-              ? "An owner of " + picked.owner + " can add one in its settings"
-              : picked.owner + " can add one in their settings"),
+          : picked.because === "not-chosen"
+            ? SecretNames.notForAgent(picked.secret)
+            : "There's no Claude credential for this agent to run on in githost's containers: " +
+              (picked.ownerType === "Organization"
+                ? "an owner of " + picked.owner
+                : picked.owner) +
+              " can set ANTHROPIC_API_KEY as a Codespaces secret of " +
+              picked.owner,
     });
   if (!picked.picked && runner !== null)
     throw new HttpError({
@@ -2215,7 +2336,7 @@ async function pickRunner(
       status: 422,
       type: "no-runner",
       message:
-        "There's nowhere to run this agent. Its owner can add a Claude API key, and githost runs it in a container, or register a computer to run it on (githostd register)",
+        "There's nowhere to run this agent. Its owner can set ANTHROPIC_API_KEY as a Codespaces secret for it, and githost runs it in a container, or register a computer to run it on (githostd register)",
     });
   return { id: picked.id, container: picked.container };
 }
@@ -3240,18 +3361,20 @@ function undoStart(
 /**
  * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it: a
  * session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
- * read, as the transcript is, by the agent, its person owner and its chain with a full credential, and
- * by whoever wrote it. Anyone else who may see the session or the goal (an owner of its organization, a
- * deputy, a site administrator, a fine-grained token) gets it without them. Callers have settled that
+ * read, as the transcript is, by its person owner and its chain with a full credential, and by whoever
+ * wrote it. The agent reads it on any credential of its own, since it was said to the agent: githost's
+ * plugin hands it over as the session starts. Anyone else who may see the session or the goal (an owner
+ * of its organization, a deputy, a site administrator, someone's fine-grained token) gets it without them. Callers have settled that
  * whoever is in its chain is still a member (requireReader, requireMayRun).
  */
 function readsBrief(access: Account.ContextAccess, by: number): boolean {
+  // It was said to the agent: the agent reads it on any credential of its own.
+  if (AccountOps.isSelf(access)) return true;
   const principal = AccountOps.principalOf(access);
   return (
     principal !== undefined &&
     principal.token === null &&
-    (AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
+    (AccountOps.isPersonOwner(access) ||
       principal.id === by ||
       chainOf(access.context).includes(principal.id))
   );
@@ -4340,6 +4463,9 @@ async function sessionMoved(
         },
         now,
       );
+    // What it ran on, even on a move that changed nothing else: told each time it changes.
+    if (body.ran !== undefined && body.ran !== null)
+      SessionSql.setRan(context.sql, ref, body.ran);
     // A new link, even on a move that changed nothing else: a moment for its timeline, without the
     // link, which only the login's person reads (withLink). A respawn's same link changes nothing.
     const linked =

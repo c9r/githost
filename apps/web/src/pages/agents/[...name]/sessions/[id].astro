@@ -7,6 +7,7 @@
 // live session is the agent's note box (program#379): what's written there reaches this session.
 // Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
 // first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. Words to it are 3 calls, then a redirect.
+import { modelLabel } from "@githost/lib/agent-model";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
@@ -19,7 +20,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
 import { agentPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, profilePath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
-import { endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
+import { closedThere, endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, usd, shownState } from "../../../../lib/sessions";
 import { sessionActs } from "../../../../lib/acts";
 import WriteBox from "../../../../components/agents/WriteBox.astro";
 import { writeToAgent, type WriteTo } from "../../../../lib/account/write-to";
@@ -110,7 +111,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         {canAct && (
           <div class="ss-actions">
             {state === "exhausted" && <Button variant="primary" size="sm" href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
-            {s.state === "asleep" && state !== "exhausted" && (
+            {s.state === "asleep" && state !== "exhausted" && !closedThere(s) && (
               <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" size="sm" name="action" value="wake">Wake</Button></form>
             )}
             {s.state !== "stopping" && <Button size="sm" href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
@@ -134,20 +135,27 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
           <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} /></span></>
         )}
         {limited && budget.budget !== null ? (
-          <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
+          <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a>{budget.allotted > 0 && ` · ${usd(budget.allotted)} given to the agents it started`}<span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
         ) : s.usage !== null && (
           <><span class="ss-sep" aria-hidden="true">·</span><span>{usageWords(s.usage.models)}</span></>
         )}
       </p>
       {(asleep || latest !== undefined) && (
         <p class="ss-latest ink-links">
-          {asleep && <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>}
+          {asleep && (s.asleepWhy === null && closedThere(s)
+            ? <span>Asleep: Claude Code isn't open on its machine, and githost can't start it there. What's sent to it waits until someone opens it.</span>
+            : s.asleepWhy === null
+            ? <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>
+            : <span>Asleep: {s.asleepWhy.why}. {s.asleepWhy.until !== null
+              ? <>It starts again by itself <Time at={s.asleepWhy.until} />.</>
+              : s.asleepWhy.next === "fund" ? "It starts again once it's funded."
+              : "A comment, a message or an assignment starts it again."}</span>)}
           {latest !== undefined && <span>{asleep ? "Last" : "Latest"}, it {latest.verb} <a href={latest.href}>{latest.what}</a> <Time at={latest.at} />{latest.said !== undefined && <>: <q>{latest.said}</q></>}</span>}
         </p>
       )}
     </header>
     {state === "unheard" && (
-      <Flash variant="danger" title="Unreachable.">
+      <Flash variant="danger" title="Not getting messages.">
         It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
       </Flash>
     )}
@@ -178,6 +186,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         {endedDetail(s) !== null && <><dt>Its computer said</dt><dd>{endedDetail(s)}</dd></>}
         {!isLive && <><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></>}
         {s.usage !== null && <><dt>Reported use</dt><dd><span title={s.usage.models.map((m) => `${m.model}: ${usageWords([m])}`).join("\n")}>{usageWords(s.usage.models)}</span></dd></>}
+        {s.model !== null && s.effort !== null && <><dt>Model</dt><dd>{modelLabel(s.model)}, {s.effort} effort</dd></>}
         {s.role !== null && <><dt>Role</dt><dd>{s.role.role}, from <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}</a></dd></>}
         {s.remoteControl && <><dt>Remote Control</dt><dd>{s.remoteControlUrl !== null && isLive ? <a href={s.remoteControlUrl} target="_blank" rel="noopener noreferrer">Talk to it in the Claude app</a> : <span>{isLive ? "On, in its person's Claude app" : "It ran under Remote Control"}</span>}</dd></>}
         <dt>Computer</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd>

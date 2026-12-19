@@ -46,6 +46,7 @@ import Comment from "../../components/collab/Comment.astro";
 import Composer from "../../components/collab/Composer.astro";
 import EventRow from "../../components/collab/EventRow.astro";
 import IssueLabel from "../../components/collab/IssueLabel.astro";
+import Blocked from "../../components/collab/Blocked.astro";
 import IssueState from "../../components/collab/IssueState.astro";
 import MergeBox from "../../components/collab/MergeBox.astro";
 import PeopleSheet from "../../components/collab/PeopleSheet.astro";
@@ -219,7 +220,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       </Specimen>
       <Specimen title="IssueState" note="a pull request's or issue's state, from its fields: open, draft, merged, closed, not planned">
         <div class="row baseline"><IssueState state="open" pull={{ merged: false }} /><IssueState state="open" pull={{ merged: false, draft: true }} /><IssueState state="closed" pull={{ merged: true }} /><IssueState state="closed" pull={{ merged: false }} /></div>
-        <div class="row baseline"><IssueState state="open" /><IssueState state="closed" reason="completed" /><IssueState state="closed" reason="not_planned" /><IssueState state="open" size="sm" /></div>
+        <div class="row baseline"><IssueState state="open" /><IssueState state="closed" reason="completed" /><IssueState state="closed" reason="not_planned" /><IssueState state="open" size="sm" /><Blocked /></div>
       </Specimen>
       <Specimen title="Label" note="a fact, neutral unless it carries a role; size sm">
         <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v}>{v}</Label>)}</div>
@@ -385,7 +386,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       </Specimen>
       <Specimen title="Page header" note="the page's one h1 (shown as a figure here), its status, actions and one line of context">
         <div class="page-header" role="figure" aria-label="Page header example">
-          <div class="page-header-title"><p class="h1-like">Ref log</p><Label>Private</Label></div>
+          <div class="page-header-title"><p class="h1-like">Activity</p><Label>Private</Label></div>
           <div class="page-header-actions"><Button variant="primary">New repository</Button></div>
           <p class="page-header-desc">Every ref update in <Ref name="atlas" />, newest first.</p>
         </div>

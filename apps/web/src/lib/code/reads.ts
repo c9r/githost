@@ -543,6 +543,7 @@ export function codeReads(d: CodeReadDeps) {
       return {
         default: out.default,
         total: out.total,
+        listed: out.listed,
         page: out.page,
         perPage: out.perPage,
         branches: out.branches.map((x) => ({
@@ -572,6 +573,7 @@ export function codeReads(d: CodeReadDeps) {
       );
       return {
         total: out.total,
+        listed: out.listed,
         page: out.page,
         perPage: out.perPage,
         tags: out.branches.map((x) => {

@@ -666,7 +666,7 @@ export function renderReceive(
           c.enqueue(
             sideband(
               encoder.encode(
-                `githost: the push's answer was cut short (${oneLine(why)}); fetch to see whether it landed, then push again\n`,
+                `githost: the push's answer was cut short (${oneLine(why)}); fetch to see whether it arrived, then push again\n`,
               ),
               call.max,
               3,

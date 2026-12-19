@@ -36,8 +36,17 @@ function boxContextOf(key: string): string | undefined {
 }
 
 type Use =
-  | { readonly may: true; readonly box: string; readonly place: KeyPlace.Place }
+  | {
+      readonly may: true;
+      readonly box: string;
+      readonly place: KeyPlace.Place;
+      /** The repository level the box was sealed for, when a restore brought it from there. */
+      readonly sealedAs: string | undefined;
+    }
   | { readonly may: false; readonly message: string };
+
+/** How much of a refused call's path its refusal repeats. */
+const MAX_PATH_SAID = 200;
 
 interface Cached {
   readonly until: number;
@@ -59,7 +68,13 @@ function useOf(v: unknown): Use {
   const place = KeyPlace.readPlace(v.place);
   if (typeof place === "string")
     throw new Error("/api/runner/secrets/use: " + place);
-  return { may: true, box: v.box, place };
+  const { sealedAs } = v;
+  if (
+    sealedAs !== undefined &&
+    (typeof sealedAs !== "string" || !/^r[1-9]\d{0,15}$/.test(sealedAs))
+  )
+    throw new Error("/api/runner/secrets/use: an answer of no known form");
+  return { may: true, box: v.box, place, sealedAs };
 }
 
 const SAYS: Readonly<Record<KeyPlace.Refusal, string>> = {
@@ -68,6 +83,19 @@ const SAYS: Readonly<Record<KeyPlace.Refusal, string>> = {
   method: "doesn't go with this method here",
   path: "doesn't go with this call here",
 };
+
+/** Why not, the call it was, and who can change that: an agent has only these words to go by. */
+function refusalOf(
+  question: KeyEgress.Question,
+  why: KeyPlace.Refusal,
+): string {
+  const path = question.path.replace(/[?#].*$/s, "").slice(0, MAX_PATH_SAID);
+  return (
+    `${question.key.slice(question.key.indexOf(":") + 1)} ${SAYS[why]}: ` +
+    `${question.method} ${question.host}${path}. ` +
+    "Whoever sets this secret can let it go there with its `held_back`."
+  );
+}
 
 /** Kept for CACHE_MS, the oldest dropped past MAX_CACHED. */
 function keep(id: string, use: Use, now: number): void {
@@ -104,15 +132,18 @@ async function askSecretUse(
   if (!verdict.may)
     return {
       may: false,
-      message:
-        question.key.slice(question.key.indexOf(":") + 1) +
-        " " +
-        SAYS[verdict.why],
+      message: refusalOf(question, verdict.why),
     };
   return {
     may: true,
     box: use.box,
     where: { hosts: use.place.hosts, headers: use.place.headers },
+    ...(use.sealedAs === undefined
+      ? {}
+      : {
+          sealedAs:
+            use.sealedAs + question.key.slice(question.key.indexOf(":")),
+        }),
   };
 }
 

@@ -344,11 +344,13 @@ function messageOf(
  */
 async function mergePull(
   access: Repo.ContextAccess,
-  as: MergeAs,
+  may: MergeAs,
   number: number,
   req: Merge.Request,
 ): Promise<Merge.Done | Merge.Refused> {
   const { context } = access;
+  // Asked not to skip the rule, they're held to it as anyone is, up to the landing itself.
+  const as: MergeAs = req.bypass === false ? { ...may, bypass: false } : may;
   let pre = prepare(access, as, number, req);
   if ("ok" in pre) return pre;
   // A fork's head lends its packs once for every call this merge makes (forks/lend, 1).
