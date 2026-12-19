@@ -37,6 +37,8 @@ export interface HeldGoal {
   /** Who set it, by login. */
   readonly setBy: string;
   readonly setAt: number;
+  /** Which setting of it this is: an answer names it, and is refused once it's set anew. Null where not yet known. */
+  readonly version: number | null;
   /** When the agent said it's done; null where it hasn't. */
   readonly claimedAt: number | null;
   /** The last answer anyone gave it. */
