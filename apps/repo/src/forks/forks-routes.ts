@@ -54,6 +54,18 @@ const FORKS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "forks",
+    method: "GET",
+    path: "/forks/upstream",
+    accepts: [anonymous, principal, COLLAB],
+    subrequests: 4,
+    // can()'s roles and grants, the network row, the branch's ref, and the grant's live packs
+    // (kept few by repacking): nothing written.
+    rows: { read: 30, written: 0 },
+    summary:
+      "In a fork (?branch= → {parentId, branch, counts: {ahead, behind} | null}): how the branch stands against its parent's. can(contents:read) ≤2, the parent's loan of its keys and tip 1 (only while the caller reads the parent), the engine's compare 1 (none when the tips are the same). `counts` null where the caller can't read the parent or is signed out, or either has no such branch; 422 not a fork.",
+  },
+  {
+    aspect: "forks",
     method: "POST",
     path: "/forks/merge-upstream",
     accepts: [principal, COLLAB],
@@ -77,7 +89,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a base, from a head repository that was deleted ({head, packs, lent, by} → {marked, more}; `by`, who deleted it, is named on each pull's head_ref_deleted): the head then borrows its packs for this repository in the ledger, so its pulls keep their heads past its purge. A public head's (`lent`) are listed here for good; a private one's never are: once its last pull is marked, forks/adopt stores, a pull a step, only what each head reaches beyond this repository, then releases them; its pulls are marked head-gone (pulls.head_deleted), ≤ 100 a call; `more` asks the head to call again.",
+      "In a base, from a head repository that was deleted, or restored ({head, live, seq, packs, by} → {marked, more}; `by`, who did it, is named on each pull's head_ref_deleted or head_ref_restored; `seq` is its own event that did it, and one older than the last heard changes nothing). Its pulls are marked head-gone (pulls.head_deleted) or cleared (pulls.head_restored), ≤ 100 a call; `more` asks the head to call again. Once a deleted one's last pull is marked, forks/adopt borrows `packs` in the ledger, stores, a pull a step, only what each head reaches beyond this repository and within a copy's limits, then releases them: none is listed here. A restored one's pulls ask for a copy of what isn't stored.",
   },
   {
     aspect: "forks",

@@ -697,6 +697,66 @@ describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:log
     expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
   });
 
+  it("gives an agent's grant back with the first agent of its own tree as its giver, and no other", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const put = (who: string, body: object) =>
+      call(w, "PUT", PIN + "/grants/" + encodeURIComponent(who), {
+        auth,
+        body,
+      });
+    // Its own tree: the agent itself, the first of a tree no agent made.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/w",
+        })
+      ).status,
+    ).toBe(200);
+    expect(w.sent.at(-1)).toMatchObject({
+      to: "tenant",
+      path: "/reach/restore/501/" + String(2 ** 40 + 1),
+      body: { role: "write", refs: null, paths: null, giverRoot: 2 ** 40 + 1 },
+    });
+    const sent = w.sent.filter((s) => s.to === "tenant").length;
+    // Another tree's agent would make it count as that one: refused, and nothing written.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/r",
+        })
+      ).status,
+    ).toBe(422);
+    // No such agent, and a person's grant, which no agent's tree gives.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/nope",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await put("mona", { role: "write", giverRoot: "acceptance-agents/w" }))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: null,
+          giverRoot: "acceptance-agents/w",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await put("acceptance-agents/w", { role: "write", giverRoot: "w" }))
+        .status,
+    ).toBe(400);
+    expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
+  });
+
   it("refuses a field it would ignore, and grants nothing", async () => {
     const w = fakeWorld();
     const r = await call(w, "PUT", PIN + "/grants/mona", {
@@ -1215,6 +1275,8 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           paths: ["docs/"],
           expires_at: "2099-01-01T00:00:00.000Z",
           make_repositories: false,
+          models: null,
+          max_effort: null,
         },
         chosen: null,
       },

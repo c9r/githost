@@ -279,6 +279,30 @@ function wordsOf(
   return words + (/[.!?]$/.test(words) ? "" : ".") + " " + beliefs.join(" ");
 }
 
+/**
+ * `GET /statuses/newest` looks through an agent's newest NEWEST_LOOKED statuses for the repositories
+ * they named, and gives the first NEWEST_REPOS of them, each with the newest status that named it: a
+ * front asks each, as its caller, for that status there.
+ */
+const NEWEST_LOOKED = 10;
+const NEWEST_REPOS = 4;
+
+/** A repository a status named, and the newest status that named it. */
+interface StatusNamedIn {
+  readonly repoId: number;
+  readonly statusId: number;
+}
+
+/**
+ * `GET /statuses/newest`, to a front only: for a caller who reads the agent's statuses, its newest
+ * (null where it said nothing or removed it); for anyone else, the repositories its newest statuses
+ * named, newest first, each with the status that last named it, ids only, never words, for the front
+ * to ask as the caller.
+ */
+type StatusNewest =
+  | { readonly reads: true; readonly status: StatusVal | null }
+  | { readonly reads: false; readonly named: readonly StatusNamedIn[] };
+
 /** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
@@ -308,6 +332,8 @@ export type {
   StatusBeside as Beside,
   StatusSinceEvent as SinceEvent,
   StatusSince as Since,
+  StatusNewest as Newest,
+  StatusNamedIn as NamedIn,
 };
 export {
   MAX_AROUND,
@@ -316,6 +342,8 @@ export {
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,
+  NEWEST_LOOKED,
+  NEWEST_REPOS,
   formatIssue,
   mentionsIn,
   namedIn,

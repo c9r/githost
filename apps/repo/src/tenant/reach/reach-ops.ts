@@ -324,8 +324,13 @@ function putGrant(
     stopped,
   });
   const began = wasCutOff && !isNow;
+  // An older version than the one held, replayed or late, changes nothing here either.
+  const stale = old !== undefined && version < old.version;
   const ended =
-    next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
+    !stale &&
+    next.grant !== null &&
+    next.grant !== "unreadable" &&
+    isNoGrant(next.grant);
   // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
   if (ended)
     AuditActs.following(context, now, "agent-ended", () =>
@@ -1405,6 +1410,7 @@ function grants(
       role: r.role,
       refs: ReachSql.patterns(r.refs),
       paths: ReachSql.patterns(r.paths),
+      giverRoot: r.giverRoot,
     })),
     next: rows.length === limit && last !== undefined ? last.accountId : null,
   };
@@ -1463,11 +1469,12 @@ async function restoreAccess(
   repoId: number,
   accountId: number,
   grant: GrantPut,
+  giverRoot: number | null,
 ): Promise<void> {
   const { context } = access;
   requireRepo(context, repoId);
   const home = await agentHomeToLearn(context, accountId);
-  writeAccess(access, repoId, accountId, grant, home, "restored");
+  writeAccess(access, repoId, accountId, grant, home, "restored", giverRoot);
 }
 
 /**
@@ -1482,6 +1489,8 @@ function writeAccess(
   change: GrantChange,
   home: number | null,
   why?: Audit.Why,
+  /** Who gave it, where it isn't the caller: a restore's, as the backup had it (null: a person). */
+  root?: number | null,
 ): GrantPut {
   const { context } = access;
   const { sql } = context;
@@ -1503,7 +1512,13 @@ function writeAccess(
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
         ViewsOps.uninvited(context, accountId, invite, now);
-      ReachSql.putAccess(sql, repoId, accountId, grant, giverRoot(access));
+      ReachSql.putAccess(
+        sql,
+        repoId,
+        accountId,
+        grant,
+        root !== undefined ? root : giverRoot(access),
+      );
       ReachAskersOps.changed(context);
       ViewsOps.standingChanged(context, accountId, now);
       ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
@@ -1783,27 +1798,6 @@ async function people(
   const out: Person[] = [];
   for (const k of page) {
     const sources: Source[] = [];
-    // An organization's agent here holds its grant's role, and nothing else gives it one.
-    const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
-    if (granted !== undefined) {
-      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
-        const maker = MadeOps.of(context, k.accountId)?.chain[0];
-        if (administers && maker !== undefined)
-          shutOut.push({ accountId: k.accountId, maker });
-        continue;
-      }
-      const role = ReachSql.roleAt(granted);
-      if (role === null) continue;
-      out.push({
-        accountId: k.accountId,
-        role,
-        sources: [{ kind: "grant", role }],
-        refs: null,
-        paths: null,
-        limitedBy: null,
-      });
-      continue;
-    }
     if (isOwner.has(k.accountId))
       sources.push({ kind: "owner", role: "admin" });
     if (orgOwned && !trimmed) {
@@ -1821,6 +1815,38 @@ async function people(
     }
     const grant = ReachSql.selectAccess(sql, q.repoId, k.accountId);
     if (grant !== undefined) sources.push({ kind: "direct", role: grant.role });
+    // An organization's agent here holds its grant's role, and nothing else gives it one: no team,
+    // no base role. A role added to it directly follows, so its row can say what the grant limited,
+    // and a team of its above that role is named apart, so the row can say it doesn't reach it.
+    const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
+    if (granted !== undefined) {
+      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
+        const maker = MadeOps.of(context, k.accountId)?.chain[0];
+        if (administers && maker !== undefined)
+          shutOut.push({ accountId: k.accountId, maker });
+        continue;
+      }
+      const role = ReachSql.roleAt(granted);
+      if (role === null) continue;
+      const teams = sources.filter((x) => x.kind === "team");
+      teams.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
+      const above = teams[0];
+      out.push({
+        ...(above?.team !== undefined && ReachSql.rankOf(above.role) > granted
+          ? { teamAbove: { team: above.team, role: above.role } }
+          : {}),
+        accountId: k.accountId,
+        role,
+        sources: [
+          { kind: "grant", role },
+          ...sources.filter((x) => x.kind === "direct"),
+        ],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      });
+      continue;
+    }
     const made = MadeOps.of(context, k.accountId);
     const maker = made?.chain[0];
     if (made !== undefined && maker !== undefined) {

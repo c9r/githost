@@ -214,6 +214,7 @@ and end with a version and an account number) where they shouldn't be, and ends 
   `security_and_analysis` (below). Then a push holding a token goes through, and the token is still
   revoked. Whether you allowed a token or push protection is off, a push holding one lands only once its
   revocation is on its way, and a push holding more than 32 of them is always refused.
+
 - **In anything else written to a repository:** a commit made through the API (`commit_files`, the
   contents API, an applied suggestion), a merge or squash githost writes (its message), a fork's sync,
   and an object made through the git database API. The write is refused the same way, says where the
@@ -269,6 +270,10 @@ The page sets how a change gets in (a push too, or only a pull request, with non
 and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
+
+Anyone who can read the repository can read its rules in words at `/<owner>/<repo>/rules`. A ruleset's
+`_links.html` in the API opens its own page there. Neither says who may merge past a rule: that's for
+administrators, in Settings.
 
 ## Related
 

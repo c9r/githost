@@ -45,6 +45,7 @@ interface Fakes {
   readonly batches: number[];
   readonly disks: Inbound.RunnerDiskMessage[];
   readonly removed: Inbound.RunnerRemovedMessage[];
+  readonly machines: Inbound.RunnerMachineMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -71,6 +72,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     batches: [],
     disks: [],
     removed: [],
+    machines: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -143,6 +145,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendMachine(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.machines.push(message);
       },
       async sendRemoved(message) {
         if (f.failSends) throw new Error("queue unavailable");
@@ -1487,7 +1493,11 @@ describe("sessions", () => {
     await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
     await drain();
     const told = f.sent.length;
-    const body = (diskFree: number, bytes: number): RunnerQueue.Report => ({
+    const body = (
+      diskFree: number,
+      bytes: number,
+      conditions: readonly string[] = [],
+    ): RunnerQueue.Report => ({
       sessions: [
         {
           session: "s-1",
@@ -1499,6 +1509,7 @@ describe("sessions", () => {
       folders: [{ agent: "mona-agent", bytes }],
       disk_free: diskFree,
       budgets: true,
+      conditions,
     });
     /** The rows a report writes in the object, alarm and outbox included. */
     const written = (report: RunnerQueue.Report): Promise<number> =>
@@ -1523,8 +1534,12 @@ describe("sessions", () => {
           context.storage.transactionSync(() =>
             SessionsOps.reconcile(counted, report, Date.now()),
           );
-          // What it heard, it holds: the next request reads it.
-          instance.context = { ...context, heard: counted.heard };
+          // What it heard, and the row as it now stands, it holds: the next request reads them.
+          instance.context = {
+            ...context,
+            heard: counted.heard,
+            entity: counted.entity,
+          };
           return cursors.reduce((n, c) => n + c.rowsWritten, 0);
         },
       );
@@ -1545,6 +1560,19 @@ describe("sessions", () => {
     expect(f.sent.length).toBe(told);
     // A disk that dropped by more than its step is written: it's what's read once the runner is gone.
     expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
+    // What stands on the computer is written when it changes, and only then, and the view says it.
+    const mode =
+      "sessions here run in acceptEdits, not the auto this computer was set to";
+    expect(await written(body(40e9, 11e6, [mode]))).toBeGreaterThan(0);
+    expect(await written(body(40e9, 11e6, [mode]))).toBe(0);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      runner: { conditions: [mode] },
+    });
+    // And when it no longer stands, it's gone.
+    expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      runner: { conditions: [] },
+    });
     // And an object started since writes its first report again.
     await runInDurableObject(
       env.RunnerQueueDomain.getByName(RN1),
@@ -1627,6 +1655,23 @@ describe("who may call", () => {
     expect(taken.status).toBe(403);
     const view = await call(RN1, "GET", "/", runnerSeal);
     expect(view.status).toBe(200);
+  });
+
+  it("lets the runner revoke its own queue on its seal, and no other runner's seal", async () => {
+    await buildWorld();
+    for (const other of [
+      { kind: "runner", runner: "rn9", owner: "person" },
+      { kind: "runner", runner: "rn1", owner: "stranger" },
+    ] as const)
+      expect((await call(RN1, "POST", "/revoke", other)).status).toBe(401);
+    expect((await call(RN1, "POST", "/jobs/take", runnerSeal)).status).toBe(
+      200,
+    );
+    await ok(RN1, "POST", "/revoke", runnerSeal);
+    const taken = await call(RN1, "POST", "/jobs/take", runnerSeal);
+    expect(taken.status).toBe(403);
+    const again = await call(RN1, "POST", "/revoke", runnerSeal);
+    expect(again.status).toBe(403);
   });
 
   it("lets the owner and an owner of the owning org in, and never an agent", async () => {
@@ -3456,6 +3501,111 @@ describe("a container runner", () => {
     });
     return job;
   }
+
+  it("tells its machine's state on each transition, and nothing while it's the same", async () => {
+    const f = await fresh(CN);
+    const said = (): (string | number | null)[][] =>
+      f.machines.map((m) => [m.state, m.idleMinutes]);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(said()).toEqual([["Starting", null]]);
+    await answered();
+    const report = (machine?: unknown) =>
+      ok(CN, "POST", "/report", seal, {
+        sessions: [{ session: "c-1", agent: "mona/a", state: "running" }],
+        folders: [],
+        ...(machine === undefined ? {} : { machine }),
+      });
+    // A githostd that doesn't say is up: it reports.
+    await report();
+    await report();
+    expect(said()).toEqual([
+      ["Starting", null],
+      ["Available", null],
+    ]);
+    const up = { state: "Available", since: 1, idle_timeout_minutes: 10 };
+    await report(up);
+    // Its own clock moving isn't a transition.
+    await report({ ...up, since: 2 });
+    await report({ ...up, state: "ShuttingDown" });
+    await ok(CN, "POST", "/ended", seal, {});
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(said().slice(2)).toEqual([
+      ["Available", 10],
+      ["ShuttingDown", 10],
+      ["Shutdown", 10],
+    ]);
+    expect(f.machines.at(-1)).toMatchObject({
+      kind: "runner/machine",
+      agentId: 901,
+      runner: "c0ffee",
+    });
+    const wrong = await call(CN, "POST", "/report", seal, {
+      sessions: [],
+      folders: [],
+      machine: { state: "Shutdown" },
+    });
+    expect(wrong.status).toBe(400);
+  });
+
+  it("takes no report once its container is gone, until it's asked up again", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const report = (state: string) =>
+      ok(CN, "POST", "/report", seal, {
+        sessions: [],
+        folders: [],
+        machine: { state, since: 1, idle_timeout_minutes: 10 },
+      });
+    await report("Available");
+    // The engine's word that it's gone, then githostd's own last report arriving late, and a retry.
+    await ok(CN, "POST", "/ended", seal, {});
+    await report("ShuttingDown");
+    await report("Available");
+    expect(f.machines.map((m) => m.state).slice(-2)).toEqual([
+      "Available",
+      "Shutdown",
+    ]);
+    // A new githostd asking for work, its boot's answer lost: up again, and its reports count.
+    await ok(CN, "POST", "/jobs/take", seal);
+    await report("Available");
+    expect(f.machines.map((m) => m.state).slice(-3)).toEqual([
+      "Shutdown",
+      "Starting",
+      "Available",
+    ]);
+  });
+
+  it("says its machine failed when nobody asked it to end", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [] });
+    await ok(CN, "POST", "/ended", seal, { cut: "it ran out of memory" });
+    expect(f.machines.map((m) => m.state).slice(-2)).toEqual([
+      "Available",
+      "Failed",
+    ]);
+  });
+
+  it("tells a transition again when its send failed, dated when it happened", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const before = f.machines.length;
+    f.failSends = true;
+    const at = Date.now();
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [] });
+    f.failSends = false;
+    expect(f.machines.length).toBe(before);
+    await later(60_000);
+    const [told, ...more] = f.machines.slice(before);
+    expect(more).toEqual([]);
+    expect(told?.state).toBe("Available");
+    expect(told?.at).toBeGreaterThanOrEqual(at);
+    expect(told?.at).toBeLessThan(at + 30_000);
+  });
 
   it("tells its agent once as its disk drops past each mark, and again only once there's room", async () => {
     const f = await fresh(CN);

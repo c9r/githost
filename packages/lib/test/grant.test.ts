@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { excessOf, excessOfToken, type Limits } from "../src/grant.ts";
+import {
+  choiceBeyond,
+  excessOf,
+  excessOfToken,
+  meetEffort,
+  meetModels,
+  type Limits,
+} from "../src/grant.ts";
 
 const held: Limits = {
   scopes: { contents: "write", issues: "read" },
@@ -125,5 +132,95 @@ void describe("what a person's token may give", () => {
       "agents: write (yours: none)",
     ]);
     assert.deepEqual(excessOfToken({ ...held, agentsOrg: 5 }, leads), []);
+  });
+});
+
+void describe("the models and effort a grant lets its holder start agents on", () => {
+  const limited: Limits = {
+    ...held,
+    models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+    effort: "high",
+  };
+  void it("is any when left out, as a grant from before them is", () => {
+    assert.deepEqual(excessOf(held, limited), []);
+    assert.deepEqual(
+      excessOf(limited, {
+        ...limited,
+        models: ["claude-sonnet-5-5"],
+        effort: "low",
+      }),
+      [],
+    );
+  });
+
+  void it("names a model beyond it, any where it has a list, and a higher effort", () => {
+    assert.deepEqual(
+      excessOf(limited, {
+        ...limited,
+        models: ["claude-fable-5-2"],
+        effort: "max",
+      }),
+      [
+        "models: claude-fable-5-2 (yours: Opus 5.5 (claude-opus-5-5), Sonnet 5.5 (claude-sonnet-5-5))",
+        "max_effort: max (yours: high)",
+      ],
+    );
+    assert.deepEqual(excessOf(limited, held), [
+      "models: any (yours: Opus 5.5 (claude-opus-5-5), Sonnet 5.5 (claude-sonnet-5-5))",
+      "max_effort: any (yours: high)",
+    ]);
+    // A level no harness here names can't be placed under the most: refused, never let through.
+    assert.deepEqual(excessOf(limited, { ...limited, effort: "hihg" }), [
+      "max_effort: hihg (yours: high)",
+    ]);
+  });
+
+  void it("narrows: what both allow, null taking the other side's", () => {
+    assert.deepEqual(meetModels(null, ["a"]), ["a"]);
+    assert.deepEqual(meetModels(undefined, undefined), null);
+    assert.deepEqual(meetModels(["a", "b"], ["b", "c"]), ["b"]);
+    assert.deepEqual(meetModels(["a"], ["c"]), []);
+    assert.equal(meetEffort(null, "low"), "low");
+    assert.equal(meetEffort("max", "medium"), "medium");
+    assert.equal(meetEffort(undefined, null), null);
+  });
+});
+
+void describe("choiceBeyond", () => {
+  const limits = { models: ["claude-sonnet-5-5"], effort: "high" };
+  void it("names what a start goes past, and lets nothing named through", () => {
+    assert.deepEqual(
+      choiceBeyond(limits, { model: "claude-sonnet-5-5", effort: "high" }),
+      [],
+    );
+    assert.deepEqual(choiceBeyond(limits, { model: null, effort: null }), []);
+    assert.deepEqual(choiceBeyond(limits, { model: "sonnet", effort: "max" }), [
+      "model: sonnet (yours: Sonnet 5.5 (claude-sonnet-5-5))",
+      "effort: max (yours: up to high)",
+    ]);
+    assert.deepEqual(choiceBeyond(limits, { model: null, effort: "hihg" }), [
+      "effort: hihg (yours: up to high)",
+    ]);
+    assert.deepEqual(
+      choiceBeyond({ models: [], effort: null }, { model: "x", effort: "max" }),
+      ["model: x (yours: none)"],
+    );
+  });
+  void it("is any where the limit is left out", () => {
+    assert.deepEqual(choiceBeyond({}, { model: "x", effort: "hihg" }), []);
+  });
+});
+
+void describe("meetEffort with a level that isn't one", () => {
+  void it("narrows to it, never past it, whichever side it's on", () => {
+    assert.equal(meetEffort("hihg", "max"), "hihg");
+    assert.equal(meetEffort("max", "hihg"), "hihg");
+    assert.equal(meetEffort("low", "high"), "low");
+    assert.equal(meetEffort(null, "hihg"), "hihg");
+    // And nothing is within it.
+    assert.deepEqual(
+      choiceBeyond({ effort: "hihg" }, { model: null, effort: "low" }),
+      ["effort: low (yours: up to hihg)"],
+    );
   });
 });
