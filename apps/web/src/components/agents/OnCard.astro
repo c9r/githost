@@ -81,7 +81,7 @@ const last = !shown.live && status !== null;
 ---
 <section class="on" aria-labelledby="on-h" data-on data-tick={live !== undefined ? `/-/read/session?${new URLSearchParams({ agent: login, session: live.id })}` : undefined}>
   <header class="on-head">
-    <h2 id="on-h">{last ? "Last said" : "On"}</h2>
+    <h2 id="on-h">{last ? "Last status" : "Status"}</h2>
     {showState && <p class="on-state">
       {shown.session !== null ? <a class="on-state-link" href={sessionPath(login, shown.session)}><StateLabel kind="session" state={shown.state} label={shown.label} size="sm" /></a> : <StateLabel kind="session" state={shown.state} label={shown.label} size="sm" />}
       {shown.at !== null && <span class="on-since">{shown.live ? "since " : ""}{shown.by !== null && <>by {shown.by === viewer ? "you" : shown.by} </>}<Time at={shown.at} /></span>}
