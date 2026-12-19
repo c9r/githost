@@ -354,6 +354,12 @@ const USER_AGENTS_CALLS: readonly (readonly [
   ["GET", "/api/v3/user/home/stops", "/api/v3/user/home/stops", undefined],
   ["GET", "/api/v3/user/home/spend", "/api/v3/user/home/spend", undefined],
   [
+    "GET",
+    "/api/v3/user/home/statuses",
+    "/api/v3/user/home/statuses",
+    undefined,
+  ],
+  [
     "DELETE",
     "/api/v3/user/agents/:login",
     "/api/v3/user/agents/scout",
@@ -4433,6 +4439,7 @@ describe("each route's subrequest bound", () => {
         ),
       "GET /api/v3/user/home/stops": 3 + HomeRest.BOUNDS.homeStops,
       "GET /api/v3/user/home/spend": 3 + HomeRest.BOUNDS.homeSpend,
+      "GET /api/v3/user/home/statuses": 3 + HomeRest.BOUNDS.homeStatuses,
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":

@@ -3,14 +3,17 @@
 // own. Each owner's Tenant keeps its totals as things change, so a read is one call per owner, at most
 // MAX_OWNERS of them. An owner that fails, or is past the last, is named in `left_out`, and the totals
 // say they're without it. If none answers, the read fails: it never answers zero.
-import { accountsByIds, isAgentId } from "@githost/directory/read";
+import { accountsByIds, isAgentId, namedByIds } from "@githost/directory/read";
 import * as Ending from "@githost/auth/ending";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import { viewSources } from "@githost/repo/tenant";
+import { creatorIn, listedShape } from "./agents.ts";
+import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { signedIn } from "./names.ts";
+import { cursorOf, keyOf, limitOf, type PageQuery } from "./page.ts";
 
 /** The owners one read answers for: the person and the organizations they own, in that order. */
 export const MAX_OWNERS = 4;
@@ -20,6 +23,7 @@ export const BOUNDS = {
   // The person's organizations (1), each owner's Tenant (MAX_OWNERS), the owners' names (1).
   homeStops: 2 + MAX_OWNERS,
   homeSpend: 2 + MAX_OWNERS,
+  homeStatuses: 2 + MAX_OWNERS,
 } as const;
 
 /** Leads one answer names over every owner, most spent today first. */
@@ -55,6 +59,49 @@ export async function ownersOf(
   const ids = [viewer.accountId, ...owned];
   return { ids: ids.slice(0, MAX_OWNERS), past: ids.slice(MAX_OWNERS) };
 }
+
+/** One owner's answer. */
+interface Read<T> {
+  readonly owner: number;
+  readonly a: T;
+}
+
+/** Each owner's answer, and the owners that failed. 503 when none answers. */
+function answered<T>(
+  what: string,
+  ids: readonly number[],
+  answers: readonly PromiseSettledResult<T>[],
+): { readonly read: Read<T>[]; readonly unread: number[] } {
+  const read: Read<T>[] = [];
+  const unread: number[] = [];
+  answers.forEach((r, i) => {
+    const owner = ids[i];
+    if (owner === undefined) return;
+    if (r.status === "fulfilled") read.push({ owner, a: r.value });
+    else {
+      console.error(what + ": owner", owner, r.reason);
+      unread.push(owner);
+    }
+  });
+  if (read.length === 0)
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message:
+        "None of the owners you answer for could be read; try again shortly",
+    });
+  return { read, unread };
+}
+
+/** The owners an answer is without, by name. */
+const leftOutOf = (
+  login: (id: number) => string,
+  past: readonly number[],
+  unread: readonly number[],
+): LeftOut[] => [
+  ...past.map((id): LeftOut => ({ owner: login(id), reason: "past-the-last" })),
+  ...unread.map((id): LeftOut => ({ owner: login(id), reason: "unread" })),
+];
 
 /** What a stop's `about` names, as a page reads it. */
 function aboutShape(
@@ -103,30 +150,7 @@ export async function homeStops(deps: Deps) {
     ),
   ]);
   const login = (id: number): string => names.get(id)?.login ?? String(id);
-  const leftOut: LeftOut[] = past.map((id) => ({
-    owner: login(id),
-    reason: "past-the-last",
-  }));
-  const read: {
-    readonly owner: number;
-    readonly a: Tenant.Listing.Incidents;
-  }[] = [];
-  answers.forEach((r, i) => {
-    const owner = ids[i];
-    if (owner === undefined) return;
-    if (r.status === "fulfilled") read.push({ owner, a: r.value });
-    else {
-      console.error("home/stops: owner", owner, r.reason);
-      leftOut.push({ owner: login(owner), reason: "unread" });
-    }
-  });
-  if (read.length === 0)
-    throw new HttpError({
-      status: 503,
-      type: "unavailable",
-      message:
-        "None of the owners you answer for could be read; try again shortly",
-    });
+  const { read, unread } = answered("home/stops", ids, answers);
   const incidents = read
     .flatMap(({ owner, a }) => a.incidents.map((i) => ({ owner, i })))
     .sort((x, y) =>
@@ -166,7 +190,7 @@ export async function homeStops(deps: Deps) {
           about: i.about,
         }).toString(),
     })),
-    left_out: leftOut,
+    left_out: leftOutOf(login, past, unread),
   };
 }
 
@@ -247,30 +271,7 @@ export async function homeSpend(deps: Deps, timeZone: string | null) {
     ),
   ]);
   const login = (id: number): string => names.get(id)?.login ?? String(id);
-  const leftOut: LeftOut[] = past.map((id) => ({
-    owner: login(id),
-    reason: "past-the-last",
-  }));
-  const read: {
-    readonly owner: number;
-    readonly a: Tenant.Listing.Spending;
-  }[] = [];
-  answers.forEach((r, i) => {
-    const owner = ids[i];
-    if (owner === undefined) return;
-    if (r.status === "fulfilled") read.push({ owner, a: r.value });
-    else {
-      console.error("home/spend: owner", owner, r.reason);
-      leftOut.push({ owner: login(owner), reason: "unread" });
-    }
-  });
-  if (read.length === 0)
-    throw new HttpError({
-      status: 503,
-      type: "unavailable",
-      message:
-        "None of the owners you answer for could be read; try again shortly",
-    });
+  const { read, unread } = answered("home/spend", ids, answers);
   const dates = bounds
     .slice(0, -1)
     .map((b) =>
@@ -324,6 +325,81 @@ export async function homeSpend(deps: Deps, timeZone: string | null) {
       days: daysOf(l.days),
       left_usd: l.left === null ? null : usd(l.left),
     })),
-    left_out: leftOut,
+    left_out: leftOutOf(login, past, unread),
+  };
+}
+
+/**
+ * `GET /user/home/statuses?per_page=&cursor=`: the live agents the person answers for, over every
+ * owner, by when each last spoke, newest first; one that never has counts from when it was made.
+ * Every owner's list is in the same order, so one cursor resumes them all: a page is the newest of the
+ * owners' own pages. Each agent is as GET /user/agents?sort=status answers it, without what it
+ * reaches. An owner unread on one page is asked again on the next, from where that page ended. Calls:
+ * the person's organizations (1), each owner's GET /agents/listing (≤ MAX_OWNERS, at once), then the
+ * names of the owners and of who made the agents shown (1).
+ */
+export async function homeStatuses(deps: Deps, q: PageQuery) {
+  const limit = limitOf(q);
+  const after = keyOf(q, "agents") ?? null;
+  if (after !== null && !/^\d+\.\d+$/.test(after))
+    throw invalid("cursor isn't one this list gave");
+  const { ids, past } = await ownersOf(deps);
+  const answers = await Promise.allSettled(
+    ids.map((id) =>
+      Tenant.listing(
+        deps.tenant,
+        { tenantId: id },
+        {
+          sort: "status",
+          incident: null,
+          below: null,
+          ready: false,
+          creator: null,
+          after,
+          limit,
+        },
+      ),
+    ),
+  );
+  const { read, unread } = answered("home/statuses", ids, answers);
+  const merged = read
+    .flatMap(({ owner, a }) => a.agents.map((agent) => ({ owner, agent })))
+    .sort((x, y) =>
+      y.agent.saidAt === x.agent.saidAt
+        ? y.agent.accountId - x.agent.accountId
+        : y.agent.saidAt - x.agent.saidAt,
+    );
+  const shown = merged.slice(0, limit);
+  const last = shown.at(-1)?.agent;
+  const more = merged.length > limit || read.some(({ a }) => a.next !== null);
+  const names = await namedByIds(deps.directory, [
+    ...ids,
+    ...past,
+    ...shown.flatMap(({ agent }) =>
+      agent.creatorId === null ? [] : [agent.creatorId],
+    ),
+  ]);
+  const login = (id: number): string =>
+    names.accounts.get(id)?.login ?? String(id);
+  return {
+    as_of: iso(Date.now()),
+    agents: shown.map(({ owner, agent }) =>
+      listedShape(
+        deps.origin,
+        {
+          login: login(owner),
+          // The person comes first in `ids`; every other owner is an organization.
+          type: owner === ids[0] ? "User" : "Organization",
+        },
+        agent,
+        undefined,
+        creatorIn(names, agent.creatorId),
+      ),
+    ),
+    next:
+      more && last !== undefined
+        ? cursorOf("agents", String(last.saidAt) + "." + String(last.accountId))
+        : null,
+    left_out: leftOutOf(login, past, unread),
   };
 }

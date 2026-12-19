@@ -69,10 +69,21 @@ async function getHomeSpend(call: RestCall): Promise<Response> {
   );
 }
 
+/** @route GET /api/v3/user/home/statuses */
+async function getHomeStatuses(call: RestCall): Promise<Response> {
+  return json(
+    await Home.homeStatuses(
+      await depsOf(call, READ_METER),
+      pageQueryOf(call.url),
+    ),
+  );
+}
+
 export {
   deleteAgent,
   getAgents,
   getHomeSpend,
+  getHomeStatuses,
   getHomeStops,
   patchAgent,
   postRestore,

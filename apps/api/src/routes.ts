@@ -581,6 +581,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/home/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "The live agents the person answers for, over every owner, by when each last spoke, newest first (?per_page=≤100&cursor=): `agents`, each as /user/agents?sort=status answers it without what it reaches, `next` (a cursor, or null), and `left_out` as /user/home/stops: the person's organizations (1), each owner's Tenant GET /agents/listing (≤4, at once), then the names of the owners and creators (1): rest homeStatuses (≤6). An agent is 403; none read is 503.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/user/home/stops",
     accepts: [raw],
     subrequests: CALLER_CALLS + 6,
