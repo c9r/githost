@@ -285,6 +285,58 @@ export default async function issue(t: GhCtx) {
       eq(await meta(n), [[], [], null], "removed");
     },
   );
+  await check(
+    "gh issue create --blocked-by, edit --add-blocking and --remove-blocked-by: view shows both sides, and closing the blocker unblocks",
+    async () => {
+      const create = async (title: string, ...flags: string[]) => {
+        const r = await gina.gh(
+          ["issue", "create", "-R", full, "-t", title, "-b", "x", ...flags],
+        );
+        const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
+        expect(m !== null, `no issue URL in: ${r.stdout}`);
+        return m[1] ?? "";
+      };
+      const summary = async (n: string): Promise<unknown> =>
+        JSON.parse(
+          (
+            await gina.gh([
+              "api",
+              `repos/${full}/issues/${n}`,
+              "--jq",
+              ".issue_dependencies_summary | [.blocked_by, .total_blocked_by, .blocking, .total_blocking]",
+            ])
+          ).stdout,
+        );
+      const first = await create("Lay the floor");
+      const then = await create("Move in", "--blocked-by", first);
+      const view = await gina.gh(["issue", "view", then, "-R", full]);
+      expect(
+        new RegExp(`blocked-by:\\t.*#${first}`).test(view.stdout),
+        `no blocker in: ${view.stdout}`,
+      );
+      eq(await summary(then), [1, 1, 0, 0], "the blocked issue's summary");
+      const last = await create("Throw a party");
+      await gina.gh(["issue", "edit", then, "-R", full, "--add-blocking", last]);
+      eq(await summary(last), [1, 1, 0, 0], "the second one blocked");
+      await gina.gh(["issue", "close", first, "-R", full]);
+      eq(await summary(then), [0, 1, 1, 1], "unblocked, its blocker closed");
+      await gina.gh(
+        ["issue", "edit", then, "-R", full, "--remove-blocked-by", first],
+      );
+      eq(await summary(then), [0, 0, 1, 1], "the link taken off");
+      const events = await gina.gh([
+        "api",
+        `repos/${full}/issues/${then}/events`,
+        "--jq",
+        "[.[].event | select(startswith(\"block\"))]",
+      ]);
+      eq(
+        JSON.parse(events.stdout),
+        ["blocked_by_added", "blocking_added", "blocked_by_removed"],
+        "its timeline",
+      );
+    },
+  );
   await check("gh issue comment --edit-last, then --delete-last", async () => {
     await gina.gh([
       "issue",

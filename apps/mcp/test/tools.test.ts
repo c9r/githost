@@ -1498,6 +1498,19 @@ function repoAnswer(s: Sent): Answer {
       : { status: 201, body: { ...ISSUE, number: 4 } satisfies Issues.Val };
   if (/^\/issues\/\d+\/sub_issues?$/.test(s.path))
     return { status: s.method === "POST" ? 201 : 200, body: ISSUE };
+  if (/^\/issues\/\d+\/dependencies\/blocked_by$/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        ...ISSUE,
+        dependencies: {
+          blockedBy: 1,
+          blocking: 0,
+          totalBlockedBy: 2,
+          totalBlocking: 0,
+        },
+      } satisfies Issues.Val,
+    };
   if (s.path === "/watches/fix/once")
     return at(s.body, "thing") === "issue/7"
       ? {
@@ -3139,6 +3152,44 @@ describe("the issue tools", () => {
       ["DELETE", "/issues/3/sub_issue"],
     ]);
     expect(at(sent[0]?.body, "replace_parent")).toBe(true);
+  });
+
+  it("update_issue changes what blocks an issue in one call, and open_issue opens one blocked", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by: [5, 6, 5],
+      remove_blocked_by: [4],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent", "blocked")).toBe(true);
+    expect(at(r.body, "result", "structuredContent", "blocked_by")).toEqual({
+      open: 1,
+      total: 2,
+    });
+    const bad = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by: [0],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    const opened = await callTool(w, w.accounts.person.token, "open_issue", {
+      repo: "mona/kiosk",
+      title: "Flaky",
+      blocked_by: [5],
+    });
+    expect(
+      at(opened.body, "result", "structuredContent", "blocked_by"),
+    ).toEqual([5]);
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["PUT", "/issues/9/dependencies/blocked_by"],
+      ["POST", "/issues"],
+      ["PUT", "/issues/8/dependencies/blocked_by"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
+    ]);
+    expect(sent[0]?.body).toEqual({ add: [5, 6], remove: [4] });
   });
 
   it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {

@@ -47,6 +47,7 @@ import type { Account } from "@githost/github-shapes/users";
 import * as CiOps from "../src/ci/ci-ops.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesDeps from "../src/issues/issues-deps.ts";
 import * as IssuesSubs from "../src/issues/issues-subs.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -1395,6 +1396,41 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(assigned?.body, "assignee.login")).toBe("wren");
     // Named in the one read, the assignee included.
     expect(edited?.asked).toEqual(["names 11,33,44"]);
+  });
+
+  it("issue_dependencies on both ends, each with both issues and the other's repository", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const by = IssuesOps.openIssue(
+        access,
+        acting(ADMIN),
+        { create: { title: "First" }, mentions: [] },
+        3000,
+      ).number;
+      for (const change of [
+        { add: [by], remove: [] },
+        { add: [], remove: [by] },
+      ])
+        IssuesDeps.changeBlockedBy(access, acting(ADMIN), 1, change, 3100);
+    });
+    expect(named(ds)).toEqual([
+      ["issues", "opened"],
+      ["issue_dependencies", "blocked_by_added"],
+      ["issue_dependencies", "blocking_added"],
+      ["issue_dependencies", "blocked_by_removed"],
+      ["issue_dependencies", "blocking_removed"],
+    ]);
+    const [, onBlocked, onBlocking] = ds;
+    for (const d of [onBlocked, onBlocking]) {
+      expect(at(d?.body, "blocked_issue_id")).toBe(1);
+      expect(at(d?.body, "blocking_issue.title")).toBe("First");
+    }
+    expect(at(onBlocked?.body, "blocking_issue_repo.default_branch")).toBe(
+      "main",
+    );
+    expect(at(onBlocking?.body, "blocked_issue_repo.default_branch")).toBe(
+      "main",
+    );
   });
 
   it("sub_issues on both ends, and issues typed and untyped with the type", async () => {
