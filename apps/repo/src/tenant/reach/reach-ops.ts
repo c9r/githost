@@ -231,7 +231,7 @@ async function role(
   const { epoch } = context.entity;
   // Before the await below, with the rows just read: a change during it is one to tell.
   // No role is noted too: the repository may hold that while it's public.
-  ReachAskersOps.asked(context, q.repoId, Date.now());
+  ReachAskersOps.asked(context, q.asker ?? q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null
@@ -1992,8 +1992,12 @@ function assignable(
   for (let scanned = 0; ; scanned += 100) {
     if (scanned >= MAX_ASSIGNABLE_SCANNED) return stopped();
     const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    // A retired agent takes no work (roles), so it takes no place among the ids kept either: a
+    // team that has retired hundreds would otherwise be offered few of those at work.
+    const retired = DirectorySql.selectRetired(context.sql, page);
     for (const id of page) {
       cursor = id;
+      if (retired.has(id)) continue;
       const rank = MadeOps.rankOn(context, repoId, id, {
         public: false,
         direct: true,

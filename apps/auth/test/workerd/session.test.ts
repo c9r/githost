@@ -4151,7 +4151,7 @@ describe("the owner's list", () => {
       AgentsRetellOps.resume(c);
       AgentsRetellOps.resume(c);
       const once = queued();
-      await AgentsRetellOps.retell(c);
+      await AgentsRetellOps.retell(c, { type: "agents/retell" });
       const left = AgentsSql.selectRetell(c.sql);
       return { once, left };
     });
@@ -4173,6 +4173,103 @@ describe("the owner's list", () => {
       null,
     );
     expect(stranger.status).toBe(403);
+  });
+
+  it("has an agent retired long ago say so when it's asked, with the day it was", async () => {
+    await world();
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    // Retired while its home still ignored that: the home never took it off its list.
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Account SET retiredAt = 1234");
+      c.entity = { ...c.entity, retiredAt: 1234 };
+    });
+    const sent = async (): Promise<unknown[]> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+        (s) => {
+          const events = field(s.body, "events");
+          const list: unknown[] = Array.isArray(events) ? events : [];
+          return list;
+        },
+      );
+    const before = (await sent()).length;
+    await inAccount(ACCOUNTS.person, async (c) => {
+      c.sql.exec(
+        "UPDATE OwnedAgent SET retiredAt = 1234 WHERE accountId = ?",
+        AGENT,
+      );
+      c.sql.exec("INSERT INTO AgentsRetell (id, after) VALUES (1, 0)");
+      await AgentsRetellOps.retell(c, { type: "agents/retell" });
+    });
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    expect((await sent()).slice(before)).toMatchObject([
+      { type: "account/retired", accountId: AGENT, at: 1234 },
+    ]);
+  });
+
+  it("asks hundreds of agents a page a message, and one that can't answer holds up none after it", async () => {
+    await world();
+    const total = 300;
+    const seen = await inAccount(ACCOUNTS.person, async (c) => {
+      const first = AGENT + 10_000;
+      c.sql.exec(
+        "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?) " +
+          "INSERT INTO OwnedAgent (accountId, name, nameLc, displayName, creatorId, createdAt, made, retiredAt) " +
+          "SELECT ? + i, 'old' || i, 'old' || i, '', ?, 1, 1, 2 FROM n",
+        total,
+        first,
+        ACCOUNTS.person,
+      );
+      c.sql.exec("INSERT INTO AgentsRetell (id, after) VALUES (1, 0)");
+      const asked: number[] = [];
+      const down = first + 3;
+      const namespace = new Proxy(c.env.AccountDomain, {
+        get(target, key) {
+          if (key !== "getByName")
+            return Reflect.get(target, key, target) as unknown;
+          return (name: string) => ({
+            fetch: (): Promise<Response> => {
+              const id = Number(name.replace(/^\D+/, ""));
+              asked.push(id);
+              return Promise.resolve(
+                new Response(null, { status: id === down ? 503 : 204 }),
+              );
+            },
+          });
+        },
+      });
+      const env = { ...c.env, AccountDomain: namespace };
+      const context = { ...c, env };
+      const calls: number[] = [];
+      let messages = 0;
+      while (AgentsSql.selectRetell(c.sql) !== undefined) {
+        const before = asked.length;
+        await AgentsRetellOps.retell(context, { type: "agents/retell" });
+        calls.push(asked.length - before);
+        messages += 1;
+      }
+      const page = c.sql.exec(
+        "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 ORDER BY accountId LIMIT ?",
+        first + 100,
+        AgentsRetellOps.RETELL_PAGE,
+      );
+      page.toArray();
+      const again = c.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'agents/retell' AND payload LIKE '%agentId%'",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as unknown);
+      return { asked, calls, messages, read: page.rowsRead, again, down };
+    });
+    // The fixture's own agents are asked with them.
+    expect(new Set(seen.asked).size).toBe(seen.asked.length);
+    expect(seen.asked.length).toBeGreaterThanOrEqual(total);
+    expect(Math.max(...seen.calls)).toBe(AgentsRetellOps.RETELL_PAGE);
+    expect(seen.messages).toBeLessThanOrEqual(
+      Math.ceil(seen.asked.length / AgentsRetellOps.RETELL_PAGE) + 1,
+    );
+    expect(seen.read).toBeLessThanOrEqual(AgentsRetellOps.RETELL_PAGE + 1);
+    expect(seen.again).toEqual([{ type: "agents/retell", agentId: seen.down }]);
   });
 
   it("hears the agent's compact state and where it runs, a stale generation changing nothing", async () => {
