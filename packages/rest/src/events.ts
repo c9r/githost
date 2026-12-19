@@ -386,6 +386,7 @@ function ours(
         paths_total: num(p["pathsTotal"]),
         pull: num(p["pull"]),
         other_pull: num(p["otherPull"]),
+        more: num(p["more"]),
       },
     };
   // A session attached to commits by API (docs/api/provenance.md): which, never its words.

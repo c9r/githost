@@ -4172,6 +4172,39 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/users/:agent/statuses/newest",
+    name: "the newest an agent said that someone who doesn't read its statuses may read, from the repositories its home names",
+    // One under, as the other statuses' reads.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      // Signed in, as a person its home says doesn't read its statuses: every call the bound counts.
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/users/mona/scout/statuses/newest",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual({
+        id: 4,
+        at: "2026-12-03T00:00:00.000Z",
+        agent: "mona/scout",
+        text: "On the carriers",
+        issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+      });
+      expect(
+        w.sent.filter(
+          (s) => s.to === "repo" && /^\/statuses\/\d+\/4$/.test(s.path),
+        ),
+      ).toHaveLength(4);
+      return w;
+    },
+  },
   ...(
     [
       ["/api/v3/users/:agent/statuses", "/api/v3/users/mona/scout/statuses"],

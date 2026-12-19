@@ -7,7 +7,7 @@
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--check-repo OWNER/NAME] [--deploys-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
-//          [--ref BRANCH|SHA] [--only WORKER]
+//          [--ref BRANCH|SHA] [--only WORKER] [--branch NAME]
 //   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh] [--account ID]
 //
@@ -55,7 +55,8 @@
 // flags, by its own script (scripts/selfhost/ref.ts), once it's known to hold the rollback floor
 // (config/rollback-floor.ts). --only deploys one Worker (`repo` or `gh-repo`) and leaves the others as
 // they are: with --keep-live only, and its every check, rollback and wait scoped to that Worker.
-// Every deploy refuses a commit below the floor, and below what any live Worker's commit has applied.
+// Every deploy refuses a commit below the floor, and below what any live Worker's commit has applied,
+// and one off origin's main (--branch: another branch) that carries a migration main doesn't have as it is.
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -177,6 +178,7 @@ import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import {
   childArgs,
   cantGoBack,
+  branchProblem,
   floorProblem,
   gitIn,
   liveFloorProblems,
@@ -245,6 +247,7 @@ const { values: flags } = parseArgs({
     resume: { type: "boolean", default: false },
     ref: { type: "string" },
     only: { type: "string" },
+    branch: { type: "string", default: "main" },
   },
 });
 
@@ -669,6 +672,8 @@ step("The rollback floor");
   const here = git(["rev-parse", "HEAD"]).out;
   const below = floorProblem(git, here, ROLLBACK_FLOOR);
   if (below !== undefined) fail(below);
+  const off = branchProblem(git, here, flags.branch);
+  if (off !== undefined) fail(`nothing was uploaded: ${off}`);
   const tags: LiveTag[] = [];
   for (const w of WORKERS) {
     const name = workerName(w.role);
