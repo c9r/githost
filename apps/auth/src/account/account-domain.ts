@@ -76,6 +76,7 @@ import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -131,6 +132,7 @@ class AccountDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Account", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -169,17 +171,6 @@ class AccountDomain extends DurableObject<Env> {
     }
   }
 
-  /** This object's name, `a<accountId>`: the one it was reached by. */
-  self(): string {
-    const name = this.ctx.id.name;
-    if (name === undefined)
-      throw new HttpError({
-        status: 500,
-        message: "An Account is reached by name",
-      });
-    return name;
-  }
-
   /**
    * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
    * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
@@ -199,7 +190,7 @@ class AccountDomain extends DurableObject<Env> {
       env: this.env,
       storage: this.ctx.storage,
       sql: this.ctx.storage.sql,
-      selfName: this.self(),
+      selfName: Account.objectName(entity),
       entity,
       activeStream: undefined,
       rate: RateLimitMemory.empty(),
@@ -677,7 +668,7 @@ class AccountDomain extends DurableObject<Env> {
   async construct(request: Request, rid: string): Promise<Response> {
     if (this.initContext() !== undefined) throw exists();
     const body = AccountOps.parseCreateBody(await AccountOps.readJson(request));
-    if (Account.objectName(body) !== this.self())
+    if (!isNamed(this.env.AccountDomain, this.ctx.id, Account.objectName(body)))
       throw new HttpError({
         status: 400,
         type: "wrong-account",

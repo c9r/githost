@@ -176,7 +176,7 @@ interface AccountContext {
   readonly env: Env;
   readonly storage: DurableObjectStorage;
   readonly sql: SqlStorage;
-  /** This object's name, `a<accountId>`. */
+  /** This object's name, `a<accountId>`, from its row: the runtime may start it without one. */
   readonly selfName: string;
   /** The account row: every write that changes it reassigns it. */
   entity: AccountVal;
