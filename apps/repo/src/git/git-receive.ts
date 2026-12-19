@@ -330,9 +330,11 @@ function tokensWords(
       "",
     ]),
     ...(more ? ["      And more beyond these: none of it was kept.", ""] : []),
-    sent
-      ? "      If it's live, it's being revoked."
-      : "      It couldn't be sent to be revoked just now: push again so it is.",
+    ...(sent
+      ? Leaked.WHAT_ENDS.map((w) => "      " + w)
+      : [
+          "      It couldn't be sent to be revoked just now: push again so it is.",
+        ]),
   ];
 }
 

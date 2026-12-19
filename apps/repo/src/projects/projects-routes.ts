@@ -291,7 +291,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
     // §4's figure: the items counted on the Project's row, so a draft costs the same at any size.
-    rows: { read: 30, written: 15 },
+    rows: { read: 40, written: 15 },
   },
   {
     aspect: "projects",

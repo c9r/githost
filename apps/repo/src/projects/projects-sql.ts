@@ -19,6 +19,7 @@ import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
 import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
 import migration0015 from "../../migrations/projects/0015-open-items.sql";
 import migration0016 from "../../migrations/projects/0016-archived-order.sql";
+import migration0017 from "../../migrations/projects/0017-open-values.sql";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
@@ -68,6 +69,12 @@ const projectsMigrations: readonly Migration[] = [
     version: 16,
     name: "archived-order",
     sql: migration0016,
+  },
+  {
+    aspect: "projects",
+    version: 17,
+    name: "open-values",
+    sql: migration0017,
   },
 ];
 
@@ -743,11 +750,70 @@ function setOptions(
   fieldChanged(sql, fieldId);
 }
 
+/**
+ * When one of `had`, a field's options or iterations before a write, is gone after it: the values
+ * naming it go a page an alarm (fillOpenValues), and no read gives them meanwhile (valueGone).
+ */
+function valuesStale(
+  sql: SqlStorage,
+  fieldId: number,
+  had: ReadonlySet<string>,
+): void {
+  if (had.size === 0) return;
+  const has = choicesOf(sql, fieldId);
+  if ([...had].every((id) => has.has(id))) return;
+  sql.exec(
+    "UPDATE open_fields SET stale_after = 0 WHERE field_id = ?",
+    fieldId,
+  );
+  liveDropped(sql);
+}
+
+const PENDING = "state != 'filled' OR stale_after IS NOT NULL";
+
+/**
+ * Whether a stored value is on its way out: its field is deleted, or the option or iteration it names
+ * is. Undefined when none is, nearly always: one look at open_fields' pending index.
+ */
+function valueGone(
+  sql: SqlStorage,
+): ((v: { field_id: number; text: string | null }) => boolean) | undefined {
+  const stale = sql
+    .exec<{ field_id: number; state: string; stale_after: number | null }>(
+      "SELECT field_id, state, stale_after FROM open_fields WHERE " + PENDING,
+    )
+    .toArray()
+    .filter((f) => f.stale_after !== null);
+  if (stale.length === 0) return undefined;
+  const has = new Map(
+    stale.map((f) => [
+      f.field_id,
+      f.state === "clearing" ? new Set<string>() : choicesOf(sql, f.field_id),
+    ]),
+  );
+  return (v) => has.get(v.field_id)?.has(v.text ?? "") === false;
+}
+
+/** The ids of a field's options or iterations, every one it holds. */
+const choicesOf = (sql: SqlStorage, fieldId: number): Set<string> =>
+  new Set(
+    sql
+      .exec<{ id: string }>(
+        "SELECT option_id AS id FROM field_options WHERE field_id = ? " +
+          "UNION ALL SELECT iteration_id FROM field_iterations WHERE field_id = ?",
+        fieldId,
+        fieldId,
+      )
+      .toArray()
+      .map((r) => r.id),
+  );
+
 function writeOptions(
   sql: SqlStorage,
   fieldId: number,
   options: readonly Projects.FieldOption[],
 ): void {
+  const had = choicesOf(sql, fieldId);
   sql.exec("DELETE FROM field_options WHERE field_id = ?", fieldId);
   options.forEach((o, i) =>
     sql.exec(
@@ -760,12 +826,7 @@ function writeOptions(
       i + 1,
     ),
   );
-  const cleared = sql.exec(
-    "DELETE FROM item_values WHERE field_id = ? AND kind = 'option' AND text NOT IN (SELECT option_id FROM field_options WHERE field_id = ?)",
-    fieldId,
-    fieldId,
-  ).rowsWritten;
-  if (cleared > 0) liveDropped(sql);
+  valuesStale(sql, fieldId, had);
 }
 
 /**
@@ -795,6 +856,7 @@ function writeIterations(
   );
   // What a client was shown of the field today (its kept window): only those, and the ones the patch
   // names, are replaced; every older one stays.
+  const had = choicesOf(sql, fieldId);
   const seen = [
     ...new Set([
       ...keptIterationsOf(sql, fieldId, today()).map((i) => i.id),
@@ -816,12 +878,7 @@ function writeIterations(
       it.startDate,
       it.duration,
     );
-  const cleared = sql.exec(
-    "DELETE FROM item_values WHERE field_id = ? AND kind = 'iteration' AND text NOT IN (SELECT iteration_id FROM field_iterations WHERE field_id = ?)",
-    fieldId,
-    fieldId,
-  ).rowsWritten;
-  if (cleared > 0) liveDropped(sql);
+  valuesStale(sql, fieldId, had);
 }
 
 function touchField(sql: SqlStorage, fieldId: number, at: number): void {
@@ -834,18 +891,23 @@ function fieldUse(sql: SqlStorage, fieldId: number): Projects.FieldUse {
   // Counted here rather than with GROUP BY, whose sort would read the rows a second time.
   let used = 0;
   const usedBy: Record<string, number> = {};
+  const gone = valueGone(sql);
   for (const r of sql.exec<{ value: string | null }>(
     "SELECT CASE WHEN kind IN ('option', 'iteration') THEN text END AS value FROM item_values WHERE field_id = ? LIMIT ?",
     fieldId,
     Projects.FIELD_USE_COUNTED,
   )) {
+    if (gone?.({ field_id: fieldId, text: r.value }) === true) continue;
     used += 1;
     if (r.value !== null) usedBy[r.value] = (usedBy[r.value] ?? 0) + 1;
   }
   return { used, usedBy };
 }
 
-/** A field and its values go; the fields after it move up. */
+/**
+ * A field goes, and the fields after it move up. Its values go a page an alarm (fillOpenValues), and
+ * no read gives them meanwhile (valueGone).
+ */
 function deleteField(sql: SqlStorage, fieldId: number): void {
   fieldsChanged(sql);
   const [row] = sql
@@ -861,7 +923,6 @@ function deleteField(sql: SqlStorage, fieldId: number): void {
   );
   sql.exec("DELETE FROM field_options WHERE field_id = ?", fieldId);
   sql.exec("DELETE FROM field_iterations WHERE field_id = ?", fieldId);
-  sql.exec("DELETE FROM item_values WHERE field_id = ?", fieldId);
 }
 
 // ---- items ----
@@ -910,12 +971,14 @@ function itemsOf(
   rows: readonly ItemRow[],
 ): Projects.ItemVal[] {
   if (rows.length === 0) return [];
+  const gone = valueGone(sql);
   const values = sql
     .exec<ValueRow>(
       "SELECT item_id, field_id, kind, text, number FROM item_values WHERE item_id IN (SELECT value FROM json_each(?))",
       JSON.stringify(rows.map((r) => r.item_id)),
     )
-    .toArray();
+    .toArray()
+    .filter((v) => gone?.(v) !== true);
   return rows.map((r) => ({
     ...itemOfRow(r),
     values: values.filter((v) => v.item_id === r.item_id).map(valueOf),
@@ -981,6 +1044,7 @@ const inOrder = (a: Projects.ItemVal, b: Projects.ItemVal): number =>
  */
 function readLiveItems(sql: SqlStorage): Projects.ItemVal[] {
   const items: Projects.ItemVal[] = [];
+  const gone = valueGone(sql);
   let at: { row: ItemRow; values: Projects.ItemValue[] } | undefined;
   const done = (): void => {
     if (at !== undefined)
@@ -1003,7 +1067,11 @@ function readLiveItems(sql: SqlStorage): Projects.ItemVal[] {
       done();
       at = { row: r, values: [] };
     }
-    if (r.field_id !== null && r.kind !== null)
+    if (
+      r.field_id !== null &&
+      r.kind !== null &&
+      gone?.({ field_id: r.field_id, text: r.text }) !== true
+    )
       at.values.push(
         valueOf({
           item_id: r.item_id,
@@ -1338,6 +1406,18 @@ function recountItems(sql: SqlStorage): void {
   );
 }
 
+/**
+ * Values that name a field, option or iteration that isn't here deleted, every value read: for a
+ * restore, whose export may have been taken while they were going a page at a time.
+ */
+function dropGoneValues(sql: SqlStorage): void {
+  sql.exec(
+    "DELETE FROM item_values WHERE field_id NOT IN (SELECT field_id FROM fields) " +
+      "OR (kind = 'option' AND (field_id, text) NOT IN (SELECT field_id, option_id FROM field_options)) " +
+      "OR (kind = 'iteration' AND (field_id, text) NOT IN (SELECT field_id, iteration_id FROM field_iterations))",
+  );
+}
+
 /** Its items, archived or not: kept on its row (migration 0011's triggers), one row read. */
 function countItems(sql: SqlStorage): number {
   return (
@@ -1538,10 +1618,206 @@ function touchItem(sql: SqlStorage, itemId: number, at: number): void {
   );
 }
 
+/** The least room between two items that a move halves. */
+const MIN_GAP = 1e-9;
+/** The items a respread takes first; each wider window is twice the last. */
+const RESPREAD_ITEMS = 128;
+/** The room each item must get in the first window; it rises to 1 as the window reaches them all. */
+const RESPREAD_ROOM = 2 ** -20;
+
+/**
+ * Makes room around position `at`, where `moving` is about to go: the items nearest it are spread
+ * evenly over the span they hold, in the same order. The window doubles until each item in it gets
+ * enough room, and wider windows must give more, so a spot that keeps filling is spread wider and
+ * less often (list labeling). The last window is every item, numbered from 1.
+ */
+function respread(sql: SqlStorage, moving: number, at: number): void {
+  type Place = { item_id: number; position: number };
+  const levels = Math.max(
+    1,
+    Math.ceil(Math.log2(Math.max(1, countItems(sql)) / RESPREAD_ITEMS)),
+  );
+  for (let level = 0; ; level++) {
+    const side = (RESPREAD_ITEMS * 2 ** level) / 2;
+    // One past the window on each side: the neighbor that bounds its span, if there is one.
+    const below = sql
+      .exec<Place>(
+        "SELECT item_id, position FROM items WHERE position <= ? AND item_id != ? ORDER BY position DESC, item_id DESC LIMIT ?",
+        at,
+        moving,
+        side + 1,
+      )
+      .toArray();
+    const above = sql
+      .exec<Place>(
+        "SELECT item_id, position FROM items WHERE position > ? AND item_id != ? ORDER BY position, item_id LIMIT ?",
+        at,
+        moving,
+        side + 1,
+      )
+      .toArray();
+    const from = below.length > side ? below.pop()?.position : undefined;
+    const to = above.length > side ? above.pop()?.position : undefined;
+    const window = [...below.reverse(), ...above];
+    const whole = from === undefined && to === undefined;
+    // With an open end there's always room: a whole step for each item.
+    const room =
+      from !== undefined && to !== undefined
+        ? (to - from) / (window.length + 1)
+        : 1;
+    if (!whole && room < RESPREAD_ROOM ** Math.max(0, 1 - level / levels))
+      continue;
+    const start =
+      from ?? (to === undefined ? 0 : to - room * (window.length + 1));
+    window.forEach((w, i) => {
+      const position = start + room * (i + 1);
+      if (position === w.position) return;
+      sql.exec(
+        "UPDATE items SET position = ? WHERE item_id = ?",
+        position,
+        w.item_id,
+      );
+      liveChanged(sql, w.item_id, (was) =>
+        was === undefined ? was : { ...was, position },
+      );
+    });
+    return;
+  }
+}
+
+/** The most items a fill, or rows a clear, takes at a time. */
+const OPEN_VALUES_PAGE = 500;
+
+/** Whether anything is left to fill or clear: at most one row read. */
+const openValuesPending = (sql: SqlStorage): boolean =>
+  sql.exec("SELECT 1 FROM open_fields WHERE " + PENDING + " LIMIT 1").toArray()
+    .length > 0;
+
+/** A page of a deleted field's open_values deleted; whether it was a full one. */
+function clearRows(sql: SqlStorage, fieldId: number): boolean {
+  const rows = sql
+    .exec<{ value: string; position: number; item_id: number }>(
+      "SELECT value, position, item_id FROM open_values WHERE field_id = ? LIMIT ?",
+      fieldId,
+      OPEN_VALUES_PAGE,
+    )
+    .toArray();
+  for (const r of rows)
+    sql.exec(
+      "DELETE FROM open_values WHERE field_id = ? AND value = ? AND position = ? AND item_id = ?",
+      fieldId,
+      r.value,
+      r.position,
+      r.item_id,
+    );
+  return rows.length === OPEN_VALUES_PAGE;
+}
+
+/**
+ * A page of a field's item_values past rowid `after`, those not naming one of `has` deleted; whether
+ * it was a full one, and then `stale_after` is its end. A value set meanwhile names one of `has`.
+ */
+function clearValues(
+  sql: SqlStorage,
+  fieldId: number,
+  after: number,
+  has: ReadonlySet<string>,
+): boolean {
+  const rows = sql
+    .exec<{ id: number; text: string | null }>(
+      "SELECT rowid AS id, text FROM item_values WHERE field_id = ? AND rowid > ? ORDER BY rowid LIMIT ?",
+      fieldId,
+      after,
+      OPEN_VALUES_PAGE,
+    )
+    .toArray();
+  for (const r of rows)
+    if (!has.has(r.text ?? ""))
+      sql.exec("DELETE FROM item_values WHERE rowid = ?", r.id);
+  const last = rows.at(-1)?.id;
+  if (rows.length < OPEN_VALUES_PAGE || last === undefined) return false;
+  sql.exec(
+    "UPDATE open_fields SET stale_after = ? WHERE field_id = ?",
+    last,
+    fieldId,
+  );
+  return true;
+}
+
+/**
+ * One page of what one field has left: its open_values filled in from the items, the values naming a
+ * removed option or iteration deleted, or, for a deleted field, all it had. A write between pages
+ * keeps the rows already there (migration 0017's triggers), and the fill adds only those missing,
+ * from the values as they now stand.
+ */
+function fillOpenValues(sql: SqlStorage): void {
+  const [f] = sql
+    .exec<{
+      field_id: number;
+      state: "filling" | "filled" | "clearing";
+      after: number;
+      stale_after: number | null;
+    }>(
+      "SELECT field_id, state, after, stale_after FROM open_fields WHERE " +
+        PENDING +
+        " ORDER BY field_id LIMIT 1",
+    )
+    .toArray();
+  if (f === undefined) return;
+  if (f.state === "clearing") {
+    // Its rows here first: a value deleted after them has none to move.
+    if (clearRows(sql, f.field_id)) return;
+    if (clearValues(sql, f.field_id, f.stale_after ?? 0, new Set())) return;
+    sql.exec("DELETE FROM open_value_counts WHERE field_id = ?", f.field_id);
+    sql.exec("DELETE FROM open_fields WHERE field_id = ?", f.field_id);
+    return;
+  }
+  if (f.stale_after !== null) {
+    const has = choicesOf(sql, f.field_id);
+    if (!clearValues(sql, f.field_id, f.stale_after, has)) {
+      sql.exec(
+        "UPDATE open_fields SET stale_after = NULL WHERE field_id = ?",
+        f.field_id,
+      );
+      // The removed choices' counts, at 0 now.
+      sql.exec(
+        "DELETE FROM open_value_counts WHERE field_id = ? AND n = 0",
+        f.field_id,
+      );
+    }
+    return;
+  }
+  const ids = sql
+    .exec<{ item_id: number }>(
+      "SELECT item_id FROM items WHERE item_id > ? ORDER BY item_id LIMIT ?",
+      f.after,
+      OPEN_VALUES_PAGE,
+    )
+    .toArray();
+  const last = ids.at(-1)?.item_id;
+  if (last !== undefined)
+    sql.exec(
+      "INSERT OR IGNORE INTO open_values (field_id, value, position, item_id) " +
+        "SELECT ?, coalesce(v.text, ''), i.position, i.item_id FROM items i " +
+        "LEFT JOIN item_values v ON v.item_id = i.item_id AND v.field_id = ? " +
+        "WHERE i.item_id > ? AND i.item_id <= ? AND i.archived_at IS NULL",
+      f.field_id,
+      f.field_id,
+      f.after,
+      last,
+    );
+  sql.exec(
+    "UPDATE open_fields SET state = ?, after = ? WHERE field_id = ?",
+    ids.length < OPEN_VALUES_PAGE ? "filled" : "filling",
+    last ?? f.after,
+    f.field_id,
+  );
+}
+
 /**
  * The item moves to just after `afterId`, or to the top for undefined: halfway between its new
- * neighbors. When the gap is gone (after some fifty halvings in one place), every position is
- * renumbered first: one statement over the object's own rows.
+ * neighbors. When the gap is gone (after some thirty halvings in one place), the items around it are
+ * spread out first (respread).
  */
 function moveItem(
   sql: SqlStorage,
@@ -1569,22 +1845,18 @@ function moveItem(
     const hi =
       sql
         .exec<{ position: number }>(
-          "SELECT position FROM items WHERE item_id != ? AND (position > ? OR (position = ? AND item_id > ?)) ORDER BY position, item_id LIMIT 1",
-          itemId,
-          lo,
+          "SELECT position FROM items WHERE (position, item_id) > (?, ?) AND item_id != ? ORDER BY position, item_id LIMIT 1",
           lo,
           afterId,
+          itemId,
         )
         .toArray()[0]?.position ?? lo + 2;
     return { lo, hi };
   };
   let { lo, hi } = neighbors();
-  if (!(hi - lo > 1e-9)) {
-    sql.exec(
-      "UPDATE items SET position = (SELECT n FROM (SELECT item_id AS id, row_number() OVER (ORDER BY position, item_id) AS n FROM items) WHERE id = items.item_id)",
-    );
+  if (!(hi - lo > MIN_GAP)) {
+    respread(sql, itemId, lo);
     ({ lo, hi } = neighbors());
-    liveDropped(sql);
   }
   const position = (lo + hi) / 2;
   sql.exec("UPDATE items SET position = ? WHERE item_id = ?", position, itemId);
@@ -2230,6 +2502,9 @@ export {
   countFields,
   countItems,
   countOpenItems,
+  dropGoneValues,
+  fillOpenValues,
+  openValuesPending,
   recountItems,
   deleteField,
   deleteItem,

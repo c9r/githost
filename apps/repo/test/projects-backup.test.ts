@@ -21,6 +21,7 @@ import type { Page } from "../src/export/export.ts";
 import { PROJECT_TABLES } from "../src/export/owner-tables.ts";
 import { ELSEWHERE } from "../src/projects/projects-restore.ts";
 import type * as Projects from "../src/projects/projects.ts";
+import * as ProjectsSql from "../src/projects/projects-sql.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -510,6 +511,28 @@ describe("a Project's backup", () => {
             .one(),
       );
       expect(counts).toEqual({ all: 4, open: 3, n: 4, m: 3 });
+      // Its columns aren't in the export: they're made again from its items and values.
+      const columns = await runInDurableObject(
+        projectDomain(back.id),
+        (_o, state: DurableObjectState) => {
+          const { sql } = state.storage;
+          while (ProjectsSql.openValuesPending(sql))
+            ProjectsSql.fillOpenValues(sql);
+          const rows = (q: string) => sql.exec(q).toArray();
+          return {
+            kept: rows(
+              "SELECT field_id, value, position, item_id FROM open_values ORDER BY 1, 2, 3, 4",
+            ),
+            derived: rows(
+              "SELECT f.field_id, coalesce(v.text, '') AS value, i.position, i.item_id FROM fields f JOIN items i " +
+                "LEFT JOIN item_values v ON v.item_id = i.item_id AND v.field_id = f.field_id " +
+                "WHERE f.data_type IN ('SINGLE_SELECT', 'ITERATION') AND i.archived_at IS NULL ORDER BY 1, 2, 3, 4",
+            ),
+          };
+        },
+      );
+      expect(columns.kept.length).toBeGreaterThan(0);
+      expect(columns.kept).toEqual(columns.derived);
       expect((await projectById(reads(env.directory), back.id))?.items).toBe(3);
     },
   );

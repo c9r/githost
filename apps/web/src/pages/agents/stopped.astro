@@ -13,6 +13,7 @@ import PageHeader from "../../components/PageHeader.astro";
 import Pagination from "../../components/Pagination.astro";
 import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { AgentsOwner } from "../../lib/account/agents";
 import { myOrgs } from "../../lib/account/orgs";
@@ -55,10 +56,15 @@ if (Astro.request.method === "POST") {
 // The tree's cursor is a path of names; a list's trail separates keys with commas.
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
 const page = await stoppedPage(services, owner, at.after);
+// As /agents: a person whose agents all belong to an organization they own meets those, not an empty
+// "Yours", which its tab still opens (?mine=1). An agent's own list stays its own.
+const none = page !== null && page.scanned === 0 && page.next === null && at.after === null;
+const owned = asked === null && Astro.url.searchParams.get("mine") !== "1" && none ? orgs.find((o) => o.role === "owner") : undefined;
+if (owned !== undefined && services.viewerId !== null && !isAgentId(services.viewerId)) return Astro.redirect(`/agents/stopped?${new URLSearchParams({ org: owned.org })}`, 303);
 const links = keyLinks(Astro.url, at, page?.next ?? null);
 const note = flash(Astro.url);
 const allHref = org !== null ? `/agents?org=${encodeURIComponent(org.org)}` : "/agents";
-const stoppedHref = (o: string | null) => (o !== null ? `/agents/stopped?org=${encodeURIComponent(o)}` : "/agents/stopped");
+const stoppedHref = (o: string | null) => (o !== null ? `/agents/stopped?org=${encodeURIComponent(o)}` : "/agents/stopped?mine=1");
 const whose = org !== null ? `${org.org}'s agents` : "your agents";
 /** The first line of the runner's words, and whether there's more. */
 const firstLine = (t: string) => { const i = t.indexOf("\n"); return i < 0 ? { line: t, more: false } : { line: t.slice(0, i), more: true }; };
@@ -79,6 +85,10 @@ const firstLine = (t: string) => { const i = t.indexOf("\n"); return i < 0 ? { l
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     {page === null ? (
       <p class="st-note">Only those who answer for {owner.login}'s agents see which of them are running.</p>
+    ) : none ? (
+      <Blankslate icon="cpu" title="No agents yet" level={2}>
+        {org !== null ? `${org.org} has no agents.` : "You have no agents of your own."} One that stops, fails or runs out of budget is listed here.
+      </Blankslate>
     ) : page.rows.length === 0 && at.after === null && page.next === null ? (
       <Blankslate icon="check-circle" title="Every agent is running" level={2}>
         None of {whose} has stopped, failed or run out of budget. <a href={allHref}>All agents</a> lists them all.
