@@ -1,7 +1,7 @@
 ---
 /**
  * One runner in settings: whether it's online and when it last reported, its capacity (changeable),
- * free disk, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
+ * free disk, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
  * Danger zone. As GitHub's runner page, with sessions where GitHub has its active job.
  *
  * @example <RunnerView r={runner} here="/settings/runners/3f9c…" list="/settings/runners" confirm={null} />
@@ -13,18 +13,21 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { sessionPath } from "../../lib/format";
-import { bytesWords, online, type Runner } from "../../lib/sessions";
+import type { RunnerPage } from "../../lib/account/runners";
+import { bytesWords, online } from "../../lib/sessions";
 
 interface Props {
-  r: Runner;
+  r: RunnerPage;
   here: string;
   list: string;
+  /** `remove`, or `allowed-<id>` to take someone off the list. */
   confirm: string | null;
 }
 const { r, here, confirm } = Astro.props;
 const on = online(r, Date.now());
 const JOB: Record<string, string> = { start: "Start", wake: "Wake", fresh: "Renew", stop: "Stop", retire: "Retire" };
 const JOB_STATE: Record<string, string> = { queued: "waiting", leased: "taken", done: "done", failed: "failed" };
+const registrant = r.createdBy ?? "Whoever registered it";
 const live = r.sessions.filter((s) => s.state !== "ended");
 ---
 <div class="stack-lg">
@@ -50,6 +53,49 @@ const live = r.sessions.filter((s) => s.state !== "ended");
         <p class="hint rv-cap-hint" id="rv-capacity-hint">A hard limit: a start or wake past it waits until a session ends or sleeps.</p>
       </div>
     </form>
+  </section>
+
+  <section id="allowed" class="set-sec" aria-labelledby="rv-allow-h">
+    <h2 id="rv-allow-h">Who can start agents on it</h2>
+    <p class="set-sub">{r.mayAllow ? "You can, and so can" : `${registrant} can, and so can`} anyone added here.{!r.mayAllow && ` Only ${r.createdBy ?? "whoever registered it"} can add someone: it’s their computer.`} An agent already running on this computer can start helpers beside itself.</p>
+    <div class="set-sheet">
+      {r.allowed.length === 0 ? (
+        <p class="set-empty">Nobody else has been added.</p>
+      ) : (
+        <ul class="set-rows" aria-labelledby="rv-allow-h">
+          {r.allowed.map((a) => {
+            const who = a.login ?? "An account that’s gone";
+            const asking = confirm === `allowed-${a.id}`;
+            return (
+              <li>
+                <div class="rv-row rv-allowed">
+                  {a.login !== null ? <Who name={a.login} kind={a.agent ? "agent" : "user"} link /> : <span>{who}</span>}
+                  <span class="rv-small">added <Time at={a.addedAt} /></span>
+                  {!asking && <span class="rv-off"><Button size="sm" href={`${here}?confirm=allowed-${a.id}#take-off`} aria-label={`Remove ${who}`}>Remove…</Button></span>}
+                </div>
+                {asking && (
+                  <Confirm id="take-off" title={`Remove ${who}?`} action={here} value="disallow" confirm="Yes, remove" cancel={`${here}#allowed`}>
+                    <Fragment slot="fields"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="allowed" value={String(a.id)} />{a.login !== null && <input type="hidden" name="login" value={a.login} />}</Fragment>
+                    {who} can’t start anything more on this computer. What they already started here keeps running: stop those sessions to end them.
+                  </Confirm>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {r.mayAllow && (
+        <form method="post" action={here} class="set-add">
+          <input type="hidden" name="id" value={r.id} />
+          <div class="field rv-allow-who">
+            <label for="rv-allow">Person or agent</label>
+            <input id="rv-allow" name="login" type="text" class="mono" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="rv-allow-hint" />
+          </div>
+          <Button type="submit" name="action" value="allow">Add</Button>
+          <p class="hint" id="rv-allow-hint">A person’s login, or an agent’s as <code>owner/name</code>. Agents here can use this computer’s files and logins. An agent does what the agents above it ask, so adding one means trusting all of them.</p>
+        </form>
+      )}
+    </div>
   </section>
 
   <section class="set-sec" aria-labelledby="rv-sess-h">
@@ -139,6 +185,9 @@ const live = r.sessions.filter((s) => s.state !== "ended");
   /* A row of words on one baseline (not .set-row, which stacks its parts on a phone). */
   .rv-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--card-pad); }
   .rv-cap :global(.btn) { justify-self: start; }
+  .rv-allowed { align-items: center; }
+  .rv-off { margin-left: auto; }
+  .rv-allow-who { flex: 0 1 22rem; }
   .rv-small { font-size: var(--text-meta); }
   .rv-open, .rv-when { margin-left: auto; }
   .rv-reported { min-width: 9rem; text-align: right; }

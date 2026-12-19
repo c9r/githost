@@ -32,7 +32,8 @@ request or a decision: ready as it is, changes to make, or someone else's judgme
 **Auto-merge.** A request that githost merge a pull request as soon as nothing blocks it, made as
 the one who asked. [Pull requests](pull-requests.md#merge)
 
-**Base role.** The role an organization gives every member on every repository it owns.
+**Base permissions.** The role an organization gives every member on every repository it owns,
+set under its **Settings › Member privileges**, as on GitHub.
 [Access](access.md#organizations-and-teams)
 
 **Board.** A view of a project's issues, in columns by their `state`: one for each project, and one for the whole repository. It isn't a place of its own; moving a card changes the issue file.
@@ -73,9 +74,9 @@ repositories you can read into one stream you pull.
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
-
-**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent's
-grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. A grant
+a person chose for an agent holds for every agent below it, unless a person gives one of them more.
+[Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
 lately, and the open questions and pull requests. [Quickstart for users](../start/user.md)

@@ -1,0 +1,58 @@
+---
+/**
+ * Making a copy of a Project (GitHub's "Make a copy"): the copy's name ("[COPY] <title>" to start),
+ * who owns it, and whether its drafts come too. What's copied is said beside it: views, custom
+ * fields, workflows, the description and README; never its issues and pull requests, or who has
+ * access. The form posts here (lib/projects/project-copy.ts) and lands on the copy.
+ *
+ * @example <ProjectCopy page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import PageHeader from "../PageHeader.astro";
+import type { SettingsPage } from "../../lib/projects/project-settings";
+import { flash } from "../../lib/page";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: SettingsPage;
+  url: URL;
+}
+const { page, url } = Astro.props;
+const { view, base } = page;
+const { project } = view;
+const owner = project.ownerLogin;
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const note = flash(url);
+const title = url.searchParams.get("title") ?? `[COPY] ${project.title}`;
+const to = url.searchParams.get("owner") ?? owner;
+const here = `${base}/copy`;
+---
+<Layout title={`Make a copy · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Make a copy" }]}>
+  <div class="pjc">
+    <PageHeader title="Make a copy" description={`A new Project with ${project.title}'s views, custom fields, workflows, description and README. Its issues and pull requests stay where they are, and nobody's access is copied.`} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} class="pjc-flash">{note.text}</Flash>}
+    <form method="post" action={here} class="set-sheet">
+      <div class="set-body stack">
+        <div class="field">
+          <label for="pjc-title">Project name</label>
+          <input id="pjc-title" name="title" type="text" required maxlength="256" value={title} autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="pjc-owner">Owner</label>
+          <input id="pjc-owner" name="owner" type="text" required value={to} autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="pjc-owner-hint" />
+          <span class="hint" id="pjc-owner-hint">You, or an organization you can make Projects in.</span>
+        </div>
+        <label class="choice"><input type="checkbox" name="drafts" /> Copy its draft issues too (the first 100)</label>
+      </div>
+      <div class="set-foot"><Button href={base}>Cancel</Button><Button type="submit" variant="primary">Make a copy</Button></div>
+    </form>
+  </div>
+</Layout>
+<style>
+  .pjc { max-width: 48rem; }
+  .pjc-flash { margin-bottom: var(--space-4); }
+  .pjc .choice { font-size: var(--text-sm); }
+  .pjc .set-foot { display: flex; justify-content: flex-end; gap: var(--space-2); }
+</style>

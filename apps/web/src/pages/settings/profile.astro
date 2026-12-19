@@ -11,12 +11,14 @@ import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { isWhole, ownerLogin, saveProfile, viewerAccount } from "../../lib/account/read";
 import { orgPath, profilePath, settingsPath } from "../../lib/format";
-import { flash } from "../../lib/page";
+import { flash, unsent } from "../../lib/page";
 
 const { services } = Astro.locals;
 const here = settingsPath("profile");
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
+  const gone = unsent(form, { name: "name", bio: "bio" });
+  if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
   try {
     await saveProfile(services, { name: String(form.get("name") ?? "").trim(), bio: String(form.get("bio") ?? "").trim() });
     return Astro.redirect(`${here}?${new URLSearchParams({ done: "Your profile is updated." })}`, 303);
@@ -56,7 +58,7 @@ const note = flash(Astro.url);
         <div class="set-foot">
           <p class="set-foot-note">Git, the API and activity feeds show you by your login.</p>
           <Button href={profilePath(login)} icon="person">Your public profile</Button>
-          <Button href={settingsPath("tokens")} icon="key">Tokens</Button>
+          {Astro.locals.me?.kind === "user" && <Button href={settingsPath("tokens")} icon="key">Tokens</Button>}
         </div>
       </div>
     </section>

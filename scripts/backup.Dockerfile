@@ -12,9 +12,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/githost
 COPY scripts/backup.ts scripts/backup-upload.ts scripts/backup-scheduled.ts scripts/env.ts ./scripts/
-# The report's shape, shared with the engine: imported for its types only, so Node strips it, but
-# copied all the same so the image's tag changes with it (scripts/selfhost/images.ts hashes what's copied).
-COPY packages/lib/src/backup-run.ts ./packages/lib/src/
+# Shared with the engine: the report's shape, imported for its types only, so Node strips it, but
+# copied all the same so the image's tag changes with it (scripts/selfhost/images.ts hashes what's
+# copied); and RFC 9530's Content-Digest, which the uploads state and read.
+COPY packages/lib/src/backup-run.ts packages/lib/src/content-digest.ts ./packages/lib/src/
 # The scratch folder: a whole copy of the instance while a run lasts, removed at its end.
 RUN mkdir -p /backup && chown node:node /backup
 USER node

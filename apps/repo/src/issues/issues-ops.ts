@@ -21,6 +21,7 @@ import {
   sweepVersions,
 } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -68,14 +69,6 @@ function atLeast(acting: Issues.Acting, role: Role): boolean {
 
 function isAuthor(acting: Issues.Acting, author: Repo.AccountId): boolean {
   return acting.actor.accountId === author;
-}
-
-/**
- * Whether a text's reach "now" stands from `acting`: someone who could push here, the write role
- * and contents:write on whatever token or grant they came with (main's rule).
- */
-function mayReachNow(acting: Issues.Acting): boolean {
-  return atLeast(acting, "write") && Acts.mayWrite(acting.act, "contents");
 }
 
 function checkTitle(title: string): string {
@@ -521,8 +514,16 @@ function setState(
     updatedAt: now,
   });
   // A pull request closed or merged is no longer active work: its rows leave the overlap index.
-  if (closing && row.isPull !== 0)
+  // Its overlaps row goes, and the pull requests its check named are checked again.
+  if (closing && row.isPull !== 0) {
     OverlapOps.pullClosed(access, row.number, now);
+    OverlapsOps.pullClosed(
+      access,
+      row.number,
+      change.mergedAs !== undefined,
+      now,
+    );
+  }
   happened(
     access,
     acting,
@@ -1179,7 +1180,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(post.mentions, mayReachNow(acting));
+    const reach = IssuesReach.judgeReach(post.mentions);
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -1200,7 +1201,11 @@ function commentOn(
       body,
       now,
     );
-    IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: post.number,
+      commentsDelta: 1,
+      updatedAt: now,
+    });
     const told = IssuesReach.payloadReach(reach);
     emit(
       access,
@@ -1336,7 +1341,11 @@ function deleteComment(
       now,
       acting.actor.accountId,
     );
-    IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: row.number,
+      commentsDelta: -1,
+      updatedAt: now,
+    });
     emit(
       access,
       acting,
@@ -1910,7 +1919,11 @@ function restoreVersion(
       if (row.deletedAt !== null)
         IssuesSql.markCommentDeleted(sql, id, null, null);
       IssuesSql.updateCommentBody(sql, id, body, now);
-      IssuesSql.update(sql, { number: row.number, updatedAt: now });
+      IssuesSql.update(sql, {
+        number: row.number,
+        ...(row.deletedAt !== null ? { commentsDelta: 1 } : {}),
+        updatedAt: now,
+      });
       emit(
         access,
         acting,
@@ -2303,7 +2316,6 @@ export {
   setAssignees,
   placeOnBoard,
   checkOpen,
-  mayReachNow,
   openIssue,
   editIssue,
   promoteItem,

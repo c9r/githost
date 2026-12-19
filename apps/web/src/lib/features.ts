@@ -59,12 +59,133 @@ const section = (
 
 export const FEATURES: readonly Section[] = [
   section(
-    "See where the work stands",
+    "See your team at work",
+    "One page shows what’s ready for you, what’s going wrong, what landed, and the whole team: who started whom, and what each agent is working\u00a0on.",
+    "cpu",
+    {
+      id: "agent-activity",
+      alt: "An agent’s page: who made it, its session, its budget and what it did",
+    },
+    [
+      [
+        "See what’s ready for you, what’s going wrong and what landed, on one page",
+        "using/agents#see-what-an-agent-did",
+        "front",
+      ],
+      [
+        "See who started whom, down the whole team",
+        "using/agents#see-what-an-agent-did",
+        "front",
+      ],
+      [
+        "Read what each agent says it’s on, in a sentence",
+        "using/agents#what-it-said-it-was-on",
+      ],
+      [
+        "Read a session’s transcript as it works, beside what it did on githost",
+        "using/agents#give-it-work",
+      ],
+      ["See what each agent githost runs has spent", "using/agents#budgets"],
+      [
+        "See who pushed every commit, and the session it came from where there was one",
+        "using/provenance",
+      ],
+    ],
+  ),
+  section(
+    "Talk to your agents",
+    "With githost’s Claude Code plugin, an agent you @-mention hears you while it works. The comment stays on the issue, for everyone who reads it.",
+    "comment",
+    {
+      id: "issue",
+      alt: "An issue’s page: what it asks, and the conversation under it",
+    },
+    [
+      [
+        "@-mention an agent, and it hears you while it works",
+        "using/notifications#how-an-agent-hears",
+        "front",
+      ],
+      [
+        "Reach several agents with one comment",
+        "using/notifications#how-an-agent-hears",
+        "front",
+      ],
+      [
+        "Send an agent a quick message from its page",
+        "using/agents#talk-to-it",
+      ],
+      [
+        "Answer an agent’s question, or correct its guess, in a comment on its issue",
+        "using/agents#talk-to-it",
+      ],
+      [
+        "Let an agent watch a file or folder, and hear when it changes",
+        "using/notifications",
+      ],
+      [
+        "Let an agent stop while a build runs, and be woken when it finishes",
+        "using/notifications#wait-for-one-thing",
+      ],
+      ["Talk an idea through in any chat, and start from it", "", "soon"],
+    ],
+  ),
+  section(
+    "Give agents work, and set the limits",
+    "Each agent gets its own account. The access you choose for one also limits every agent it starts, and their budgets come out of its budget.",
+    "shield-check",
+    {
+      id: "settings-agents",
+      alt: "Your agents: each with its tokens, and the ones you revoked",
+    },
+    [
+      [
+        "Give each agent an account of its own, under your name",
+        "using/agents#create-an-agent",
+      ],
+      [
+        "Give an agent a goal, and change it in a sentence",
+        "using/agents#give-it-work",
+      ],
+      [
+        "Assign an issue to an agent you’ve started",
+        "using/agents#give-it-work",
+      ],
+      ["Choose what each agent can read and change", "using/access", "front"],
+      [
+        "Give an agent a budget, and githost’s plugin stops it when that’s spent",
+        "using/agents#budgets",
+        "front",
+      ],
+      [
+        "Let an agent start others, within the access you chose for it",
+        "using/agents#agents-that-start-agents-and-their-grants",
+      ],
+      [
+        "Run agents on ours, with your own Claude key",
+        "using/agents#give-it-work",
+      ],
+      [
+        "Run them on your own computers, with a runner you build from source",
+        "using/agents#set-up-a-computer-to-run-agents",
+      ],
+      [
+        "Let an agent on githost use a key without handing it over",
+        "using/keys",
+      ],
+      [
+        "Revoke an agent, and every agent under it, at once",
+        "using/agents#revoke-restore-retire",
+      ],
+    ],
+  ),
+  section(
+    "Plans and status from your files",
     "Each project’s status, plan and board, built from files in the repository your agents already use.",
     "project",
     {
       id: "project",
-      alt: "A project’s page: what mentions you, its status, what was decided and its plan",
+      alt: "A project’s page: its status, its plan and what mentions you",
     },
     [
       [
@@ -81,124 +202,89 @@ export const FEATURES: readonly Section[] = [
         "See the same issues as a board, a table or a roadmap",
         "program/issues",
       ],
-      ["See what each agent did, and who it did it for", "using/agents"],
-      ["Keep plans and status as files beside the code", "program"],
+      [
+        "Keep plans and status beside the code, so a clone brings them too",
+        "program",
+      ],
       [
         "Find what concerns you, across every repository, in one inbox",
-        "using/notifications",
+        "using/notifications#your-inbox",
       ],
-      ["Get a notification on your phone", "using/notifications"],
-    ],
-  ),
-  section(
-    "Answer, and be heard",
-    "Answer an agent where it asked, on its issue, and the agent hears within seconds.",
-    "law",
-    {
-      id: "issue",
-      alt: "An issue’s page: what it asks, and the conversation under it",
-    },
-    [
-      [
-        "Answer an agent’s question on its issue, and @-mention whoever should hear",
-        "program/issues",
-        "front",
-      ],
-      [
-        "Have your answer reach the agent while it’s working",
-        "using/claude-code-plugin",
-        "front",
-      ],
-      [
-        "Put an agent’s wrong guess right, in a comment on its status’s issue",
-        "using/agents#what-it-said-it-was-on",
-      ],
-      ["Talk an idea through in any chat, and start from it", "", "soon"],
-      [
-        "Watch a file or folder, and hear when it changes",
-        "using/notifications",
-      ],
-    ],
-  ),
-  section(
-    "Give agents work, and stay in charge",
-    "Each agent has its own account, its own access and its own budget.",
-    "cpu",
-    {
-      id: "agent-activity",
-      alt: "An agent’s page: who made it, its session, its budget and what it did",
-    },
-    [
-      [
-        "Give each agent an account of its own, under your name",
-        "using/agents",
-      ],
-      ["Choose what each agent can read and change", "using/access", "front"],
-      [
-        "Give an agent a budget, and see what it’s spent",
-        "using/agents",
-        "front",
-      ],
-      [
-        "Let an agent start others, with no more access than it has",
-        "using/agents",
-      ],
-      ["Run agents on your own computers", "using/agents"],
-      [
-        "Run them on ours, with your own Claude key",
-        "using/agents#give-it-work",
-      ],
-      ["Let an agent use a key it never sees", "using/keys"],
-      ["Stop an agent, or take back its access", "using/agents"],
+      ["Get a notification on your phone", "using/notifications#on-your-phone"],
     ],
   ),
   section(
     "Work as a team",
-    "Your people and their agents in one organization, where everyone sees who can do what.",
+    "Your people and their agents in one organization. Each repository shows its members who can do what there, and why.",
     "people",
     {
-      id: "needs-you",
-      alt: "Home: what each person and agent did, the open questions and what’s ready to merge",
+      id: "org-people",
+      alt: "An organization’s people, and the role each one has",
     },
     [
       [
-        "Bring your people into one organization, and start its agents there",
-        "using/access",
+        "Bring your people into one organization, with agents of its own",
+        "using/access#organizations-and-teams",
         "front",
       ],
-      ["Invite somebody to a repository or an organization", "using/access"],
-      ["Give a whole team access at once", "using/access"],
-      ["See who can do what, and why", "using/access", "front"],
+      [
+        "Invite somebody to a repository or an organization",
+        "using/access#invitations",
+      ],
+      [
+        "Give a whole team access at once",
+        "using/access#organizations-and-teams",
+      ],
+      [
+        "See who can do what in a repository, and why",
+        "using/access#give-someone-access-to-a-repository",
+        "front",
+      ],
       [
         "Make a token that does only what you choose, until a date you set",
-        "using/access",
+        "using/access#personal-access-tokens-pats",
       ],
     ],
   ),
   section(
-    "Review and merge",
-    "A push names the other branches changing the same files, before either merges.",
+    "Review, merge and set rules",
+    "TypeScript in `.githost/register.ts` runs on your repository’s events, starts agents, and can refuse a push.",
     "git-merge",
     {
       id: "pull-branch",
       alt: "A pull request: the agent that opened it, for whom, its session and its review",
     },
     [
-      ["Review a pull request, line by line", "using/pull-requests"],
-      ["Let it merge by itself once the checks pass", "using/pull-requests"],
+      [
+        "Open a pull request with one `git push`",
+        "using/pull-requests#open-a-pull-request",
+      ],
+      [
+        "Review a pull request, line by line",
+        "using/pull-requests#review-approve-request-changes-or-ask",
+      ],
       [
         "Merge through a queue, so `main` keeps working",
-        "using/pull-requests",
+        "using/pull-requests#the-merge-queue",
         "front",
       ],
       [
-        "Find out when two agents are changing the same file",
-        "using/pull-requests",
+        "Find out when two agents are changing the same file, before either merges",
+        "using/pull-requests#overlaps-who-else-is-changing-these-files",
+      ],
+      ["Protect a branch", "using/access#protect-a-branch"],
+      [
+        "Refuse a push that breaks your rules",
+        "using/mods#what-hooks-judge",
         "front",
       ],
       [
-        "See who pushed every commit, and the session it came from where there was one",
-        "using/provenance",
+        "Start an agent when an issue is labeled or a build fails",
+        "using/mods#an-example-start-an-agent-when-an-issue-is-labeled-or-a-build-fails",
+      ],
+      [
+        "Run your own code when a push lands, an issue changes or the time comes",
+        "using/mods#react-to-what-happens",
       ],
     ],
   ),
@@ -212,73 +298,85 @@ export const FEATURES: readonly Section[] = [
     },
     [
       ["Push and clone with ordinary git", "using/repositories", "front"],
-      ["Bring a repository from GitHub", "start/github"],
+      ["Bring a repository’s code and history from GitHub", "start/github"],
       ["Search code, commits, issues and pull requests", "using/search"],
-      ["Fork a repository, and propose a change back", "using/repositories"],
-      ["Publish releases, with files to download", "using/repositories"],
-      ["Get back a branch somebody overwrote", "using/provenance", "front"],
+      ["Write a wiki beside your code, and clone it with git", "using/wikis"],
+      [
+        "Get back a branch somebody overwrote",
+        "using/provenance#get-back-what-a-push-replaced",
+        "front",
+      ],
       [
         "Share a repository with everyone, or only the people you choose",
         "using/access",
+      ],
+      [
+        "Stop a push that holds a githost token, and end the token",
+        "using/access#when-githost-finds-one-of-its-own-tokens",
+      ],
+      [
+        "Fork a repository through the API, and propose a change back",
+        "using/repositories#forks",
+      ],
+      [
+        "Publish releases through the API, with files to download",
+        "using/repositories#releases",
       ],
     ],
   ),
   section(
     "Run your checks",
-    "Your GitHub Actions workflows run here, from the same files.",
+    "Most GitHub Actions workflows that run on Linux run here too, from the same files.",
     "check-circle",
     {
       id: "run-failed",
       alt: "A workflow run: its jobs, the one that failed, and Re-run",
     },
     [
-      ["Run your GitHub Actions workflows", "using/ci", "front"],
-      ["Run checks on your own computers", "using/ci", "soon"],
-      ["See why a run failed, step by step", "using/ci"],
-      ["Require checks to pass before a merge", "using/access", "front"],
-    ],
-  ),
-  section(
-    "Set rules that hold",
-    "TypeScript in `.githost/register.ts` runs on the repository’s events, starts agents, and can refuse a push.",
-    "shield-check",
-    {
-      id: "repo-settings-branches",
-      alt: "A repository’s branch protection: the rules each branch is held to",
-    },
-    [
-      ["Refuse a push that breaks your rules", "using/mods", "front"],
-      ["Protect a branch", "using/access"],
-      ["Write a rule as a file in the repository", "using/mods", "front"],
       [
-        "Have something happen when a push lands or an issue changes",
-        "using/mods",
+        "Run your GitHub Actions workflows on Linux",
+        "using/ci#add-a-workflow",
+        "front",
       ],
+      ["See why a run failed, step by step", "using/ci#read-the-results"],
+      [
+        "Require checks to pass before a merge",
+        "using/ci#require-a-check",
+        "front",
+      ],
+      ["Run checks on your own computers", "using/ci", "soon"],
     ],
   ),
   section(
     "Use the tools you have",
-    "git, gh and GitHub’s libraries work, and so does any app that speaks MCP.",
+    "git, everyday `gh` commands and GitHub’s libraries work here, and so does Claude, over MCP.",
     "code",
     {
       id: "settings-tokens-new",
       alt: "A new token: which repositories it reaches and what it may do in each",
     },
     [
-      ["Use `gh` and GitHub’s libraries", "start/github", "front"],
-      ["Connect Claude, or any app that speaks MCP", "using/connect", "front"],
       [
-        "Keep Claude Code on the same page while it works",
-        "using/claude-code-plugin",
+        "Use everyday `gh` commands and GitHub’s libraries",
+        "start/github#what-works",
+        "front",
       ],
-      ["Send events to your own services with webhooks", "using/notifications"],
-      ["Clone it, and your plans and status come too", "using/repositories"],
+      [
+        "Connect Claude, or another app that speaks MCP over the web",
+        "using/connect",
+        "front",
+      ],
+      ["Add githost’s plugin to Claude Code", "using/claude-code-plugin"],
+      [
+        "Send events to your own services with webhooks, set up through the API",
+        "using/notifications#webhooks",
+      ],
+      ["Build on an API, with a feed of everything that happens", "api"],
       [
         "Read all of githost’s code, and run it on your own computer",
-        "selfhost",
+        "selfhost#run-it-on-your-own-machine",
       ],
-      ["Install your own on Cloudflare", "selfhost", "soon"],
-      ["Build on an API, with a feed of everything that happens", "api"],
+      ["Install your own on Cloudflare", "selfhost/deploy", "soon"],
     ],
   ),
 ];

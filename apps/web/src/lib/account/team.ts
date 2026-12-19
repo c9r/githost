@@ -11,33 +11,30 @@
 // row per agent and an owner's feed of their agents' events; when those routes land, `readTeam`
 // switches to them and the page keeps its shape (TeamView is the seam).
 //
-// Bounds, in subrequests: the tree (1, again from the top for a refused cursor), the owner's newest
-// statuses (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
+// Bounds, in subrequests: the team (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
 // open (1) and recently closed (1) pull requests they read, and the
 // repositories these name (1), and the viewer's unread notifications with their directory names (2),
-// for what a mention said: at most 11, however many agents.
+// for what a mention said: at most 10, however many agents.
 
 import * as AgentsClient from "@githost/auth/agents-client";
-import type * as Agents from "@githost/auth/agents";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
+import type { Listing } from "@githost/repo/tenant";
 import type { Services } from "../services/request";
-import { onTenant } from "../standing/agents";
+import { onTenant } from "./on-tenant";
 import { threads, THREADS_LISTED, type Thread } from "../inbox/read";
 import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
 import { issuePath, pullPath } from "../format";
 import { goalsRead } from "./tree";
-import { compactOf, type ShownCompact } from "./people-index";
+import { causeWords } from "./cause-words";
+import type { ShownCompact } from "./people-index";
 import { UNHEARD } from "./agent-state";
 
 /** Agents the page reads of the tree: auth's most. */
 export const TEAM_READ = 100;
 /** The pull requests each of the page's lists reads. */
 const PULLS_READ = 50;
-/** How deep the tree reads. */
-const TEAM_DEPTH = 8;
-
 /** An agent's newest words, and the issue they name. */
 export interface Said {
   readonly text: string;
@@ -50,13 +47,15 @@ export interface Said {
 }
 
 /** How an agent stands, in one word, and whether that's something to look at. */
-export interface Standing {
+export interface Condition {
   /** The session state StateLabel shows, or "stopped" for an agent that can't act. */
   readonly state: ShownCompact["state"] | "stopped";
   /** The word, where it isn't StateLabel's own. */
   readonly label: string | null;
-  /** Why, in a sentence, where it's gone wrong; null otherwise. */
+  /** Why, in a sentence, where it's gone wrong or someone stopped it; null otherwise. */
   readonly why: string | null;
+  /** Someone stopped it: a state they chose, with who and why, and nothing gone wrong. */
+  readonly chosen: boolean;
   readonly since: number | null;
   /** Its newest session, live or not; null for none. */
   readonly session: string | null;
@@ -68,8 +67,10 @@ export interface TeamAgent {
   readonly depth: number;
   /** How many agents it started. */
   readonly started: number;
-  readonly standing: Standing;
+  readonly condition: Condition;
   readonly said: Said | null;
+  /** The viewer may not read its statuses, so `said` null says nothing. */
+  readonly withheld: boolean;
   /** Notional dollars spent, all told; null before it has a budget or spends. */
   readonly spent: number | null;
   /** Its budget in dollars; null for none. */
@@ -97,6 +98,31 @@ export function nestTeam(agents: readonly TeamAgent[]): TeamNode[] {
   return roots;
 }
 
+/**
+ * The team as /agents' column shows it: the agents with something going on (`keep`), under the
+ * agents that started them, so a team of a hundred where nobody's working reads in a few lines. The
+ * rest are counted, and Who started whom has them all.
+ */
+export function busyTeam(
+  agents: readonly TeamAgent[],
+  keep: (a: TeamAgent) => boolean,
+): { nodes: TeamNode[]; shown: number; quiet: number } {
+  // In tree order, an agent's ancestors come before it: keep each kept agent's chain.
+  const chain: TeamAgent[] = [];
+  const kept = new Set<number>();
+  for (const a of agents) {
+    while (chain.length > 0 && chain.at(-1)!.depth >= a.depth) chain.pop();
+    chain.push(a);
+    if (keep(a)) for (const up of chain) kept.add(up.id);
+  }
+  const shown = agents.filter((a) => kept.has(a.id));
+  return {
+    nodes: nestTeam(shown),
+    shown: shown.length,
+    quiet: agents.length - shown.length,
+  };
+}
+
 /** A pull request or issue, as the page names it. */
 export interface Item {
   readonly repo: string;
@@ -107,6 +133,8 @@ export interface Item {
   readonly additions: number | null;
   readonly deletions: number | null;
   readonly files: number | null;
+  /** A pull request's base branch, for "rebase onto"; null for an issue. */
+  readonly base: string | null;
 }
 
 /** Something ready for the viewer from an agent. */
@@ -158,35 +186,45 @@ export interface TeamView {
   readonly landed: readonly Landing[];
   /** More pull requests were open or closed than the page read: a list may not hold every one. */
   readonly partial: boolean;
+  /** A read of pull requests failed: what's ready, going wrong and landed may be missing some (#135). */
+  readonly failed: boolean;
 }
 
 const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 
-/** An agent's state, with what's wrong where something is. */
 /**
- * Which count an agent falls in, for the lede and the tree's header: one of each, and only a real
- * stop counts as stopped. One that hasn't heard you is running and wants attention; one out of
- * budget wants funding. Neither is stopped.
+ * Which count an agent falls in, for the lede and the tree's header: one of each. "stopped" is a stop
+ * nobody chose; one someone stopped is "chosen". One that hasn't heard you is running and wants
+ * attention; one out of budget wants funding. Neither is stopped.
  */
-export type Tally = "working" | "asleep" | "unheard" | "budget" | "stopped" | "idle";
+export type Tally =
+  | "working"
+  | "asleep"
+  | "unheard"
+  | "budget"
+  | "stopped"
+  | "chosen"
+  | "idle";
 export function tallyOf(a: TeamAgent): Tally {
-  const s = a.standing;
+  const s = a.condition;
   if (s.state === "running" || s.state === "starting") return "working";
   if (s.state === "asleep") return "asleep";
   if (s.state === "unheard") return "unheard";
   if (s.state === "exhausted") return "budget";
+  if (s.chosen) return "chosen";
   if (s.state === "stopped" || s.why !== null) return "stopped";
   return "idle";
 }
 
-export function standingOf(a: Agents.Listed): Standing {
-  const c = compactOf(a);
-  const session = a.session.session;
+/** An agent's state, with why where something's wrong or someone stopped it. */
+export function conditionOf(a: Listing.Listed): Condition {
+  const { since, session } = a.run;
   if (a.creatorLeft)
     return {
       state: "stopped",
       label: "Stopped",
       why: "the person it worked for left the organization",
+      chosen: false,
       since: null,
       session,
     };
@@ -199,60 +237,42 @@ export function standingOf(a: Agents.Listed): Standing {
         a.stop.why.trim() === ""
           ? `${a.stop.by} stopped it`
           : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      chosen: true,
       since: a.stop.at,
       session,
     };
-  if (c.state === "exhausted")
+  const exhaustedAt = a.spend?.exhaustedAt ?? null;
+  if (exhaustedAt !== null)
     return {
-      state: c.state,
+      state: "exhausted",
       label: null,
       why: "its budget is spent",
-      since: a.budget?.exhaustedAt ?? c.since,
+      chosen: false,
+      since: exhaustedAt,
       session,
     };
-  if (c.state === "unheard")
+  if (a.incident !== null)
     return {
-      state: c.state,
-      label: null,
-      // The shared word (agent-state.ts), as the agent page and the tree say it.
-      why: UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1),
-      since: c.since,
+      state: "stopped",
+      label: "Stopped",
+      why: causeWords(a.incident.cause),
+      chosen: false,
+      since: a.incident.since,
       session,
     };
-  return { state: c.state, label: null, why: null, since: c.since, session };
-}
-
-/** What its newest session moment says went wrong, where it did: a stop by someone, a failed turn, a lost computer. */
-function momentWrong(
-  now: Tenant.Status.AgentNow | null,
-): { text: string; kind: Wrong["kind"]; at: number } | null {
-  if (now === null) return null;
-  if (now.moment === "failed")
-    return {
-      kind: "failed",
-      at: now.at,
-      text:
-        now.why === "wake-refused"
-          ? "couldn't be woken"
-          : now.why === "start"
-            ? "couldn't start"
-            : "stopped: a turn failed",
-    };
-  if (now.moment === "ended") {
-    if (now.why === "runner-lost")
-      return {
-        kind: "stopped",
-        at: now.at,
-        text: "stopped: its computer stopped answering",
-      };
-    if (now.why === "budget")
-      return {
-        kind: "budget",
-        at: now.at,
-        text: "stopped: its budget is spent",
-      };
-  }
-  return null;
+  return {
+    // An ended session is no live one.
+    state: a.run.state === "ended" ? "none" : a.run.state,
+    label: null,
+    // The shared word (agent-state.ts), as the agent page says it.
+    why:
+      a.run.state === "unheard"
+        ? UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1)
+        : null,
+    chosen: false,
+    since,
+    session,
+  };
 }
 
 /** Where the tree reads from: below one agent, after a cursor (null: from the top). */
@@ -265,32 +285,6 @@ export interface TreeAt {
 export interface Members {
   readonly agents: readonly TeamAgent[];
   readonly next: string | null;
-}
-
-/** A page of the tree: null where auth refuses the viewer. A cursor auth refuses (400) reads from the top. */
-async function treeOf(
-  s: Services,
-  owner: AgentsOwner,
-  at: TreeAt,
-): Promise<Agents.TreePage | null> {
-  const ask = (after: string | null) =>
-    s.withSeal(async (on) => {
-      s.budget.spend("auth agents tree");
-      return AgentsClient.agentTree(
-        {
-          AccountDomain: (await s.env()).AccountDomain,
-          token: on ?? undefined,
-        },
-        { accountId: owner.id },
-        { under: at.under, depth: TEAM_DEPTH, after, limit: TEAM_READ },
-      );
-    });
-  return ask(at.after).catch((e: unknown) => {
-    if (!(e instanceof HttpError)) throw e;
-    if (at.after !== null && e.status === 400) return ask(null);
-    if (e.status === 403 || e.status === 404) return null;
-    throw e;
-  });
 }
 
 /**
@@ -322,55 +316,54 @@ export async function hasAgents(
 }
 
 /**
- * A page of `owner`'s team, each agent with its state, its newest words and its spend: the tree (1, or
- * 2 for a refused cursor), the owner's newest statuses (1), and which of the repositories their
- * issues are in the viewer reads (1, when any names one). Words come from the 100 agents that
- * spoke last: one quieter than that reads as having said nothing lately.
+ * A page of `owner`'s team in tree order, each agent with its state, its newest words and its spend:
+ * the Tenant's listing (1) and which of the repositories their issues are in the viewer reads (1, when
+ * any names one). Null where the listing isn't the viewer's to read.
  */
 export async function readMembers(
   s: Services,
   owner: AgentsOwner,
   at: TreeAt,
 ): Promise<Members | null> {
-  const [tree, latest] = await Promise.all([
-    treeOf(s, owner, at),
-    onTenant(s, "tenant statuses latest", (a) =>
-      Tenant.latestStatuses(
-        a,
-        { tenantId: owner.id },
-        { creatorId: null, repoId: null, after: null, limit: TEAM_READ },
-      ),
+  const page = await onTenant(s, "tenant agents listing", (a) =>
+    Tenant.listing(
+      a,
+      { tenantId: owner.id },
+      {
+        sort: "tree",
+        incident: null,
+        below: at.under,
+        ready: false,
+        creator: null,
+        // A place in the tree is a path of hex digits (creator-path.ts): anything else reads from the top.
+        after:
+          at.after !== null && /^[0-9a-f]+$/.test(at.after) ? at.after : null,
+        limit: TEAM_READ,
+      },
     ),
-  ]);
-  if (tree === null) return null;
-  const words = new Map<number, Tenant.Status.Latest>();
-  for (const x of latest?.agents ?? []) words.set(x.agentId, x);
+  );
+  if (page === null) return null;
   // The issue a status names shows only where the viewer reads its repository: one read, or none.
   const reads = await goalsRead(
     s,
-    tree.agents.flatMap((a) => {
-      const i = words.get(a.key.accountId)?.status?.issue ?? null;
-      return i === null ? [] : [{ goal: `${i.repo}#1` }];
-    }),
+    page.agents.flatMap((a) =>
+      a.status === null || a.status.issue === null
+        ? []
+        : [{ goal: `${a.status.issue.repo}#1` }],
+    ),
   );
-  const agents = tree.agents
-    .filter((a) => !a.key.revoked)
+  const agents = page.agents
+    .filter((a) => a.revokedAt === null)
     .map((a): TeamAgent => {
-      const st = words.get(a.key.accountId)?.status ?? null;
-      const standing = standingOf(a);
-      const m =
-        standing.why === null && standing.state === "none"
-          ? momentWrong(st?.agentNow ?? null)
-          : null;
+      const st = a.status;
       return {
-        id: a.key.accountId,
-        login: a.key.login,
+        id: a.accountId,
+        login: `${owner.login}/${a.login}`,
         depth: a.depth,
-        started: a.children,
-        standing:
-          m === null ? standing : { ...standing, why: m.text, since: m.at },
+        started: a.created,
+        condition: conditionOf(a),
         said:
-          st === null || st.removed !== null || st.text === ""
+          st === null || st.text === ""
             ? null
             : {
                 text: st.text,
@@ -382,15 +375,16 @@ export async function readMembers(
                       ? { repo: st.issue.repo, number: st.issue.number }
                       : { repo: st.issue.repo, path: st.issue.path },
               },
-        spent: a.budget === null ? null : micro(a.budget.spent),
+        withheld: a.statusWithheld,
+        spent: a.spend === null ? null : micro(a.spend.spent),
         budget:
-          a.budget === null || a.budget.budget === null
+          a.spend === null || a.spend.budget === null
             ? null
-            : micro(a.budget.budget),
-        revoked: a.key.revoked,
+            : micro(a.spend.budget),
+        revoked: false,
       };
     });
-  return { agents, next: tree.next };
+  return { agents, next: page.next };
 }
 
 const pulls = (
@@ -409,7 +403,15 @@ const pulls = (
     ...(narrow === undefined ? {} : { narrow }),
     cursor: null,
     limit: PULLS_READ,
-  });
+  }).then(
+    (r) => ({ reviews: r.reviews, cursor: r.cursor, failed: false }),
+    // A read that fails says so on the page (#135), rather than failing the team with it.
+    (): { reviews: Listed[]; cursor: null; failed: true } => ({
+      reviews: [],
+      cursor: null,
+      failed: true,
+    }),
+  );
 
 /** A mention's passage: the repository (`owner/name`, lowercased), its number, and what it said. */
 interface MentionSaid {
@@ -437,17 +439,34 @@ async function mentionsSaid(s: Services): Promise<readonly MentionSaid[]> {
     return [];
   }
   return items.flatMap((t) => {
-    if (t.repository === null || (t.reason !== "mention" && t.reason !== "team_mention")) return [];
-    const number = Number(/\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1]);
+    if (
+      t.repository === null ||
+      (t.reason !== "mention" && t.reason !== "team_mention")
+    )
+      return [];
+    const number = Number(
+      /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1],
+    );
     const said = (t.said ?? []).filter((w) => w.mentions_you).at(-1);
     return Number.isSafeInteger(number) && said !== undefined
-      ? [{ repo: t.repository.full_name.toLowerCase(), number, quote: said.quote }]
+      ? [
+          {
+            repo: t.repository.full_name.toLowerCase(),
+            number,
+            quote: said.quote,
+          },
+        ]
       : [];
   });
 }
 
-const passageFor = (said: readonly MentionSaid[], item: Item): string | undefined =>
-  said.find((m) => m.number === item.number && m.repo === item.repo.toLowerCase())?.quote;
+const passageFor = (
+  said: readonly MentionSaid[],
+  item: Item,
+): string | undefined =>
+  said.find(
+    (m) => m.number === item.number && m.repo === item.repo.toLowerCase(),
+  )?.quote;
 
 /**
  * The team `owner`'s agents make (below `under`, an agent viewer's own, where it's one), and what is ready for the viewer from them, since `since` (ms) for
@@ -460,7 +479,7 @@ export async function readTeam(
   since: number,
 ): Promise<TeamView> {
   const viewer = s.viewerId;
-  const none = { reviews: [], cursor: null } as const;
+  const none = { reviews: [], cursor: null, failed: false } as const;
   const [members, requested, mentioned, open, closed, unread] =
     await Promise.all([
       readMembers(s, owner, { under, after: null }),
@@ -479,6 +498,7 @@ export async function readTeam(
       wrong: [],
       landed: [],
       partial: false,
+      failed: false,
     };
   const agents = members.agents;
   const byId = new Map(agents.map((a) => [a.id, a]));
@@ -489,7 +509,10 @@ export async function readTeam(
     ...open.reviews,
     ...closed.reviews,
   ];
-  const repoOf = await repoNames(s, entries.map((e) => e.repoId));
+  const repoOf = await repoNames(
+    s,
+    entries.map((e) => e.repoId),
+  );
   const itemOf = (
     repoId: number,
     number: number,
@@ -508,6 +531,7 @@ export async function readTeam(
       additions: p?.additions ?? null,
       deletions: p?.deletions ?? null,
       files: p?.changedFiles ?? null,
+      base: p?.baseRef ?? null,
     };
   };
 
@@ -547,7 +571,7 @@ export async function readTeam(
       viewer === null
     )
       continue;
-    // Ready for the viewer (Standing's rule, isReady): they may write there, it isn't a draft, it
+    // Ready for the viewer (at-work.ts's rule, isReady): they may write there, it isn't a draft, it
     // merges cleanly with its required checks passing, its author isn't the one to move, and they
     // haven't given a verdict on what it is now.
     const p = e.pull;
@@ -591,24 +615,26 @@ export async function readTeam(
       since: e.updatedAt,
     });
   }
-  needs.sort((a, b) => a.since - b.since);
+  // Newest first: what just became ready is what a person hasn't seen.
+  needs.sort((a, b) => b.since - a.since);
 
-  // 2. Going wrong: the agent itself first, then its pull requests.
+  // 2. Going wrong: the agent itself first, then its pull requests. A stop someone chose isn't one:
+  // the team column says who stopped it and why.
   const wrong: Wrong[] = [];
   for (const a of agents) {
-    if (a.standing.why !== null) {
+    if (a.condition.why !== null && !a.condition.chosen) {
       wrong.push({
         kind:
-          a.standing.state === "exhausted"
+          a.condition.state === "exhausted"
             ? "budget"
-            : a.standing.state === "unheard"
+            : a.condition.state === "unheard"
               ? "unheard"
               : "stopped",
         agent: a,
-        text: a.standing.why,
+        text: a.condition.why,
         item: null,
         checks: [],
-        since: a.standing.since,
+        since: a.condition.since,
       });
     }
   }
@@ -663,6 +689,7 @@ export async function readTeam(
     return item === null ? [] : [{ agent, item, at: e.closedAt }];
   });
   landed.sort((a, b) => b.at - a.at);
+  wrong.sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
 
   return {
     agents,
@@ -672,5 +699,6 @@ export async function readTeam(
     wrong,
     landed,
     partial: open.cursor !== null || closed.cursor !== null,
+    failed: [requested, mentioned, open, closed].some((r) => r.failed),
   };
 }

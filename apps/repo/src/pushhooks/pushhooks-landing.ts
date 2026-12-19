@@ -17,6 +17,30 @@ function cannotComment(act: Acts.Def): string | null {
     : "register.ts was landed with a token without issues: write, so its hooks on events can't comment: land it with one that has it";
 }
 
+/**
+ * Why a file landed with this credential couldn't have its hooks start an agent, whoever it was; null:
+ * it could. As auth's requireFullCredential judges one: a person's or an agent's own, with no limits of
+ * a token's, and never a connector's. An agent's grant is auth's to ask about, as it stands then.
+ */
+function cannotStart(act: Acts.Def): string | null {
+  const { kind, limited, scopes, refs, paths } = act.credential;
+  if (act.accountId === null)
+    return "githost doesn't know who landed register.ts: change it and land it again";
+  if (kind === "connector")
+    return "register.ts was landed through a connected app, which can't start an agent: land it signed in, or with a full-access token";
+  if (kind === "signed-in" || kind === "session" || kind === "browser")
+    return null;
+  if (kind !== "token")
+    return "register.ts was landed with no one's own credential, so its hooks can't start an agent: land it signed in, or with a full-access token";
+  if (limited === false) return null;
+  const narrowed = scopes !== null || refs.length > 0 || paths.length > 0;
+  if (limited === undefined && !narrowed) return null;
+  // An agent's grant narrows its act too, so one recorded before `limited` says nothing of its token.
+  return limited === undefined && act.ownerId !== null
+    ? "githost didn't record whether the token register.ts was landed with could start an agent: change it and land it again"
+    : "register.ts was landed with a fine-grained token, which can't start an agent: land it signed in, or with a full-access token";
+}
+
 /** cannotComment, for whoever just landed `reg`, when it has hooks that could. */
 function landingNote(reg: Registration | null, act: Acts.Def): string | null {
   return reg !== null && reg.hooks.some((h) => h.event !== "pre-receive")
@@ -36,7 +60,7 @@ async function landerMay(
   act: Acts.Def,
   action: Action,
   params: { readonly ref?: string } = {},
-): Promise<CanAnswer | { readonly refused: string }> {
+): Promise<CanAnswer | { readonly refused: string; readonly stopped?: true }> {
   if (act.accountId === null)
     return {
       refused:
@@ -46,7 +70,9 @@ async function landerMay(
     return await canStill(access, act, action, params);
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return { refused: error.message };
+      return error.type === "agent-stopped"
+        ? { refused: error.message, stopped: true }
+        : { refused: error.message };
     throw error;
   }
 }
@@ -98,6 +124,7 @@ async function hiddenDraft(
 
 export {
   cannotComment,
+  cannotStart,
   commenter,
   hiddenDraft,
   landerMay,

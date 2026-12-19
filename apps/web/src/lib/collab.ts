@@ -18,6 +18,9 @@ export interface User {
    * `placeholder`). Its bylines read "imported", never as an agent that worked here. Absent otherwise.
    */
   imported?: true | undefined;
+  /** No account answers to this name (a file names someone githost doesn't know, or "ghost"): it has
+   *  no page, so it's never a link. Absent otherwise. */
+  nobody?: true | undefined;
 }
 /**
  * Someone as a sentence names them: an agent by its own name ("builder-1"), where the page has said
@@ -120,6 +123,8 @@ export interface QueueEntry {
   /** The merge group head's required checks (null before it's built). */
   checks?: {
     state: "success" | "failure" | "pending";
+    /** A job for one of them waits for a runner: its timeout hasn't begun. */
+    waiting?: boolean;
     contexts: GroupCheck[];
   } | null;
 }
@@ -369,6 +374,8 @@ export interface Pull {
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
   head: { ref: string; sha: string; fork?: boolean | undefined };
   base: { ref: string; sha: string | null };
+  /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
+  head_not_copied?: string | null;
   draft: boolean;
   merged: boolean;
   mergeable: boolean | null;
@@ -493,6 +500,8 @@ export interface PullReview {
   submitted_at: string;
   /** The revision of the head it was given at; null for a head the pull never recorded. */
   revision: number | null;
+  /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
+  reach?: ReachMark[] | undefined;
 }
 /** The viewer's pending review (…/pulls/:n/page `pending_review`): only they see it. */
 export interface PendingReview {
@@ -519,6 +528,8 @@ export interface ReviewComment {
   side: "LEFT" | "RIGHT";
   subject_type: "line" | "file";
   reactions: Reactions;
+  /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
+  reach?: ReachMark[] | undefined;
 }
 export interface PullCommit {
   sha: string;
@@ -1006,8 +1017,14 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 /** The identity kind of a v3 user, for IdentityMark / Who. */
 export const kindOf = (
   u: User | null | undefined,
-): Kind | "User" | "Bot" | "imported" =>
-  u?.imported === true ? "imported" : u?.type === "Bot" ? "agent" : "user";
+): Kind | "User" | "Bot" | "imported" | "unknown" =>
+  u?.imported === true
+    ? "imported"
+    : u?.nobody === true
+      ? "unknown"
+      : u?.type === "Bot"
+        ? "agent"
+        : "user";
 export const ms = (iso: string | null | undefined) =>
   iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 
@@ -1069,11 +1086,14 @@ const no = (why: string): Can => ({ ok: false, why });
  */
 export function abilities(
   me: Me | null,
-  repo: Pick<RepoDetail, "role" | "protected">,
+  repo: Pick<RepoDetail, "role" | "protected"> & {
+    archived?: boolean | undefined;
+  },
   item: Issue | Pull,
   reviews: PullReview[] = [],
 ): Abilities {
   if (me === null) return SIGNED_OUT;
+  if (repo.archived === true) return ARCHIVED;
   const rules = roleRules(me, repo, item, reviews);
   const v = item.viewer;
   if (v === undefined) return rules;
@@ -1120,6 +1140,18 @@ const SIGNED_OUT: Abilities = {
   can_review: no("Sign in to review."),
   can_merge: no("Sign in to merge."),
   can_apply_suggestion: no("Sign in to apply suggestions."),
+};
+
+/** An archived repository (GitHub's): read-only for everyone, said once on every control. */
+const READ_ONLY = "This repository is archived, so it's read-only.";
+const ARCHIVED: Abilities = {
+  can_comment: no(READ_ONLY),
+  can_edit: no(READ_ONLY),
+  can_close: no(READ_ONLY),
+  can_label: no(READ_ONLY),
+  can_review: no(READ_ONLY),
+  can_merge: no(READ_ONLY),
+  can_apply_suggestion: no(READ_ONLY),
 };
 
 function roleRules(

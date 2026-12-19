@@ -36,10 +36,8 @@ pub const REFS: usize = 21;
 /// Matchers, and globs per matcher, at most (the gateway refuses a registration past these).
 pub const MATCHERS: usize = 64;
 pub const GLOBS: usize = 32;
-/// Steps of glob matching per push (owners.rs's budgeted matcher) for register.ts's matchers
-/// together, and as many for each built-in on its own; past one, the matchers it served are cut.
-/// A built-in's own, so register.ts's globs can't spend it: keep-comments still sees an admin's
-/// .githost/-only push, the way out of a broken hook.
+/// Steps of glob matching per push (owners.rs's budgeted matcher), over every matcher; past it,
+/// every matcher is cut.
 const GLOB_STEPS: u64 = 2_000_000;
 /// `.githost/register.ts`'s size, at most.
 pub const REGISTER_MAX: u64 = 128 * 1024;
@@ -58,9 +56,6 @@ pub struct MatcherSpec {
     /// Wants the old and new text of the paths it covers.
     #[serde(default)]
     pub c: bool,
-    /// A built-in (keep-comments): its glob steps are its own, never register.ts's to spend.
-    #[serde(default)]
-    pub b: bool,
 }
 
 impl Spec {
@@ -214,9 +209,7 @@ pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
 
 /// [`changes`], and the trees it read.
 fn walk(db: impl Db, spec: &Spec, wants: Vec<Want>) -> (Vec<RefChanges>, usize) {
-    // Slot 0: register.ts's matchers, shared; slot 1 + i: built-in i's own.
-    let globs = (0..=spec.m.len()).map(|_| Budget::new(GLOB_STEPS)).collect();
-    let mut st = State { budget: BUDGET, glob: globs, paths: 0, text: 0 };
+    let mut st = State { budget: BUDGET, glob: Budget::new(GLOB_STEPS), paths: 0, text: 0 };
     let all: Vec<u16> = (0..spec.m.len() as u16).collect();
     let mut out = Vec::new();
     for w in wants {
@@ -230,11 +223,9 @@ fn walk(db: impl Db, spec: &Spec, wants: Vec<Want>) -> (Vec<RefChanges>, usize) 
             walk.diff(&mut BString::default(), old, Some(new))
         })();
         let mut cut = walk.cut;
-        if ok.is_none() {
+        if ok.is_none() || walk.st.glob.spent() {
             cut = all.clone();
         }
-        let spent = |i: usize| walk.st.glob[slot(spec, i)].spent();
-        cut.extend((0..spec.m.len()).filter(|&i| spent(i)).map(|i| i as u16));
         let mut list = renames(walk.out, &walk.added);
         content(db, spec, &mut list, walk.st);
         cut.sort_unstable();
@@ -248,8 +239,8 @@ fn walk(db: impl Db, spec: &Spec, wants: Vec<Want>) -> (Vec<RefChanges>, usize) 
 
 struct State {
     budget: usize,
-    /// Glob budgets: [`slot`]'s.
-    glob: Vec<Budget>,
+    /// Glob steps left, over every ref and matcher.
+    glob: Budget,
     /// Changes reported so far, over every ref.
     paths: usize,
     /// Text bytes included so far, over every ref.
@@ -311,7 +302,7 @@ impl<D: Db> Walk<'_, D> {
             if !self.live(i) {
                 continue;
             }
-            let b = &mut self.st.glob[slot(self.spec, i)];
+            let b = &mut self.st.glob;
             if m.p.is_empty() || m.p.iter().any(|g| glob(g.trim_start_matches('/'), path, b)) {
                 out.push(i as u16);
             }
@@ -390,11 +381,6 @@ impl<D: Db> Walk<'_, D> {
         }
         Some(())
     }
-}
-
-/// Matcher `i`'s glob budget: its own for a built-in, else the one register.ts's matchers share.
-fn slot(spec: &Spec, i: usize) -> usize {
-    if spec.m[i].b { 1 + i } else { 0 }
 }
 
 /// A glob's literal start (up to its first wildcard segment) and a directory agree: one is a
@@ -579,7 +565,7 @@ mod tests {
     use crate::protect::Both;
 
     fn spec(m: &[(&[&str], bool)]) -> Spec {
-        Spec { m: m.iter().map(|(p, c)| MatcherSpec { p: p.iter().map(|s| s.to_string()).collect(), c: *c, b: false }).collect() }
+        Spec { m: m.iter().map(|(p, c)| MatcherSpec { p: p.iter().map(|s| s.to_string()).collect(), c: *c }).collect() }
     }
     fn run(r: &Repo, s: &Spec, name: &str, old: Option<ObjectId>, new: ObjectId) -> Vec<RefChanges> {
         let live = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
@@ -695,28 +681,26 @@ mod tests {
     }
 
     #[test]
-    fn a_hooks_globs_cannot_spend_a_builtins_budget() {
-        // register.ts's globs are a repository admin's; keep-comments (the gateway sends it last)
-        // must still see an admin's .githost/-only push, the way out of a broken hook.
+    fn globs_past_the_step_budget_cut_every_matcher() {
+        // The matchers share one budget: past it none saw the whole push, so each says so.
         let r = Repo::new("pushhooks-glob-budget");
         let base = r.commit("README.md", "hi", "base");
         let fix = r.commit(".githost/register.ts", "export function register(on) {}", "fix");
         let hostile: Vec<String> = (0..GLOBS).map(|i| format!("{}Z{i}", "**?".repeat(10))).collect();
         let hostile: Vec<&str> = hostile.iter().map(|s| s.as_str()).collect();
-        let mut s = spec(&[(&hostile, false), (&["**/issues/**"], false)]);
-        s.m[1].b = true;
+        let s = spec(&[(&hostile, false), (&["**/issues/**"], false)]);
         let t = std::time::Instant::now();
         let got = run(&r, &s, "refs/heads/main", Some(base), fix);
         eprintln!("hostile globs: {:?}", t.elapsed());
         let cut = got.first().map(|g| g.cut.clone()).unwrap_or_default();
-        assert_eq!(cut, [0], "register.ts's matcher is cut, keep-comments isn't");
+        assert_eq!(cut, [0, 1]);
     }
 
     #[test]
     fn githost_changes_on_the_default_branch() {
         let r = Repo::new("pushhooks-githost");
         let base = r.commit("a.md", "a", "base");
-        r.write(".githost/config", "status: STATUS.md\nbuiltins:\n  keep-comments: [\"**/issues/**\"]\n");
+        r.write(".githost/config", "status: STATUS.md\n");
         let only = r.commit(".githost/register.ts", "export function register(on: any): void { on(\"push\", (_$: unknown, e: { ref: string }) => undefined); }\n", "hooks");
         let live = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
         let db = Both { live: &live, new: None };
@@ -725,7 +709,7 @@ mod tests {
         let reg = g.register.unwrap();
         assert!(reg.error.is_none(), "{:?}", reg.error);
         assert!(reg.source.unwrap().starts_with("export function register(on: any)"));
-        assert_eq!(g.config.unwrap()["builtins"]["keep-comments"][0], "**/issues/**");
+        assert_eq!(g.config.unwrap()["keys"]["status"], "STATUS.md");
         let both = r.commit("b.md", "b", "other");
         assert!(githost(db, "refs/heads/main", Some(only), Some(both)).is_none(), "unchanged .githost/: nothing");
         r.write(".githost/register.ts", &"x".repeat(REGISTER_MAX as usize + 1));

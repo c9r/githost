@@ -2,6 +2,7 @@
 // caller's seal, or none for a stranger; the Project decides who may (projects-ops.ts). Its owner's
 // Tenant alone constructs one. Bounds: the owner's Tenant for the caller's standing (1), and per
 // route what more it reaches: an item's Repo, the directory.
+import type { OpenedClaims } from "@githost/lib/claims";
 import {
   anonymous,
   principal,
@@ -15,8 +16,23 @@ const CONSTRUCT = service(["repo"], "projects");
 /** An item's Repo telling it its issue changed (project-items-ops.ts). */
 const FACTS = service(["repo"], "project-facts");
 
-const READ = [anonymous, principal];
-const WRITE = [principal];
+/** mcp's Projects tools, on the caller's seal: the Project judges the principal under it. */
+const MCP = service(["mcp"], "projects");
+
+/**
+ * The principal mcp's Projects tools act on and its seal, when the claims are mcp's for `projects`.
+ * A route open to a signed-out caller lets any claims through, so this names the issuer and purpose
+ * itself: another service's claim on a person's seal stays a stranger's.
+ */
+function underMcp(opened: OpenedClaims | undefined) {
+  if (opened?.iss !== "mcp" || opened.claims.kind !== "service")
+    return undefined;
+  const { purpose, acting } = opened.claims;
+  return purpose === "projects" && acting.kind === "on" ? acting : undefined;
+}
+
+const READ = [anonymous, principal, MCP];
+const WRITE = [principal, MCP];
 
 const PROJECTS_ROUTES: readonly Route[] = [
   {
@@ -24,9 +40,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [CONSTRUCT],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields. 201 Projects.ProjectVal; 409 once made. The directory's counts (1).",
+      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields, and a copy's template applied. 201 Projects.ProjectVal; 409 once made. The directory's counts (1), a copy's description and README (1).",
   },
   {
     aspect: "projects",
@@ -149,9 +165,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/items",
     accepts: WRITE,
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1), its Repo told the Status the \"Item added\" workflow set (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
   },
   {
     aspect: "projects",
@@ -161,6 +177,51 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/template",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ProjectTemplate (?drafts=1 with its drafts, ≤ MAX_COPIED_DRAFTS): what a copy of it takes. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/copy",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.ProjectCopy {ownerId, ownerLogin, title, includeDrafts} (copyProjectV2; a reader's here) → 201 the copy's Projects.ProjectVal, made by its owner's Tenant as the caller, who must be able to make a Project there. The Tenant (1), the new owner's Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/workflows",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedWorkflows: GitHub's built-in workflows (ProjectV2Workflow) as the Project runs them, each on or off with the Status option it sets. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/workflows/:workflowNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.WorkflowPatch {enabled, optionId} (an admin's) → Projects.FramedWorkflows. 422 for an option that isn't Status's. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/items/:itemId(\\d+)/convert",
+    accepts: WRITE,
+    subrequests: 5,
+    summary:
+      "Projects.ItemConvert {repoId, owner, repo} (convertProjectV2DraftIssueItemToIssue; a writer's): the draft opens an issue there as the caller, and the item, its id, place and values kept, is that issue → Projects.FramedItem. 422 for an item that isn't a draft. The Tenant (1), a folder's repository judging the write (1), the Repo's POST /issues (1), its POST /project-items/:n (1), the directory's logins (1).",
   },
   {
     aspect: "projects",
@@ -222,7 +283,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
+      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's; githost's own settings too, so a duplicate is one create) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -239,7 +300,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.ViewPatch (updateProjectV2View, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. The Tenant (1).",
+      "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -293,8 +354,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "Projects.FramedItems: GitHub's view items, the view's filter applied, in its order, a page (first, after). The Tenant (1).",
+      "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
   },
 ];
 
-export { CONSTRUCT, PROJECTS_ROUTES };
+export { CONSTRUCT, PROJECTS_ROUTES, underMcp };

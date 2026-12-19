@@ -102,7 +102,7 @@ Push it again once the host has been upgraded.
 
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
-run; the push's hook runs show them as `not-reached`. githost's built-ins sit beneath them all.
+run; the push's hook runs show them as `not-reached`.
 
 ## React to what happens
 
@@ -231,16 +231,19 @@ an issue, `"issues.labeled"` that one.
 ### What a hook can do
 
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
-  login or a list of logins, each whole: an agent's is `owner/agent`. The notice is the hook's own: it names the hook and what set it off, its
-  title is `text`, and it links to what it's about. Notices from one hook with one `key` gather in one
+  login or a list of logins, each whole: an agent's is `owner/agent`. The notice is the hook's own: it names the hook, what set it off
+  and who answers for the hook (whoever githost saw land `register.ts`), its title is `text`, and it links to what it's about. Notices from one hook with one `key` gather in one
   thread. By default that's the issue's or pull request's number, the pushed ref, or a build's commit.
   Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues are then one thread,
   not a hundred. Whoever set the hook off isn't told of their own act, unless it's a build, and no one
   who can't read the repository is told anything.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
   whoever landed `register.ts`, never as whoever set it off, who may not have seen the hook (see "Who it
-  acts as"). It starts with a line saying which hook made it, and why:
-  `<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`. On an issue file (an issue that's a
+  acts as"). It starts with a line in small type saying which mod made it, in which repository, on what and by
+  whom, and who answers for it:
+  `mod needsSteps in acceptance/notes, on issues.labeled by cy · ana answers for it`. The mod's name
+  links to `register.ts` at the commit that landed the version that ran, and whoever answers for it is
+  whoever githost saw push or merge that version, never a commit's author line. On an issue file (an issue that's a
   file in the repository, numbered as GitHub's issue routes number it), the comment is a file beside
   it, committed on the default branch as whoever landed `register.ts`, with their authority as it stands
   then: their push to that branch, their path grants and its protection. A number that's neither a pull
@@ -264,7 +267,8 @@ an issue, `"issues.labeled"` that one.
   hold:
   - whoever set the hook off can push here: someone whose role lets them write, on a token or grant
     without `contents: write`, is heard by every hook, but sets off no start;
-  - whoever landed `register.ts` could start the agent by hand;
+  - whoever landed `register.ts` could start the agent by hand, with the credential they landed it
+    with: signed in, an agent's session, or a full-access token;
   - the agent has a budget with some of it left;
   - nobody has stopped it;
   - it isn't already running;
@@ -364,8 +368,11 @@ only while that person or agent has access to the repository and could comment t
   that file doesn't load, the change is refused with its error.
 - **Changing only `.githost/config` isn't landing `register.ts`:** whoever landed it stays.
 
-`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem}`.
-`problem` says why its comments can't be made, when how it landed decides that.
+`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem,
+start_problem}`. `problem` says why its comments can't be made, when how it landed decides that.
+`start_problem` says the credential it landed with couldn't start an agent by hand (a fine-grained
+token's, or a connected app's), when a hook in it starts one. Then its hooks start nothing, and each
+run says why, until someone lands the file again signed in or with a full-access token.
 
 ## On a schedule
 
@@ -416,7 +423,7 @@ export function register(on) {
 ## What hooks judge
 
 Every change to a branch, however it arrives, is judged as a `git push` of it would be: the same
-hooks, the same built-ins, the same limits, recorded the same way.
+hooks, the same limits, recorded the same way.
 
 | How the branch moves                                                                                                                                   | How a refusal reaches you                                                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -430,21 +437,24 @@ hooks, the same built-ins, the same limits, recorded the same way.
 A pull request opened by pushing to `refs/for/…` is judged when it merges. One that changes the hooks
 goes through the merge queue like any other, and its hooks are registered when it lands. Imports, a new fork's first copy, restores and tags aren't judged.
 
-## Built-ins: keep-comments
+## An example: keep a folder's files
 
-githost's own rules about a repository's files are hooks too, switched on in `.githost/config`:
+A hook that sees a push's changes can refuse one kind of them. This one refuses deleting a file in any
+`issues` folder, and says what to do instead:
 
-```yaml
-builtins:
-  keep-comments: ["**/issues/**"]
+```ts
+export function register(on) {
+  on("pre-receive", { paths: ["**/issues/**"] }, function keepIssues($, e, next) {
+    const gone = e.changes.find((c) => c.status === "D");
+    if (gone !== undefined)
+      return { refuse: `${gone.path}: issues are kept. Set deleted: true in its front matter instead.` };
+    return next(e);
+  });
+}
 ```
 
-**keep-comments** refuses deleting a file under those globs, with the pointer to what to do instead
-(empty it and set `deleted: true` in its front matter). Moving a file is fine.
-
-A built-in is wrapped, never bypassed: your hooks see its answer through `next` and can reword its
-refusal, but a push a built-in refuses stays refused, even when a hook above it forgets `next` or
-returns a pass. To turn one off, change `.githost/config`.
+Moving a file with its content unchanged is a rename (`R`), so it passes. A push over 1,000 changed
+paths is refused, since the hook couldn't see them all ("Limits").
 
 ## Try it locally
 
@@ -508,15 +518,16 @@ the push lands, and a few seconds later the reaction shows:
   for 5 seconds before it's delivered, as a comment's does.
 - **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
   by ana, who landed `register.ts`, starting
-  `<sub>register.ts's hook decisionsChanged, on acceptance-agents/cy's push</sub>`.
+  `mod decisionsChanged in acceptance/notes, on push by acceptance-agents/cy · ana answers for it`,
+  with the mod's name linked to the `register.ts` that ran.
 - **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
   records").
 
 ## Who may change hooks
 
-Anyone who may push to the default branch, as with the rest of its code. `.githost/register.ts` and
-`builtins:` in `.githost/config` arrive the way any file does: a push, the files API, MCP's
-`commit_files`, a merge, the merge queue, a suggestion applied or a fork's sync.
+Anyone who may push to the default branch, as with the rest of its code. `.githost/register.ts`
+arrives the way any file does: a push, the files API, MCP's `commit_files`, a merge, the merge queue, a
+suggestion applied or a fork's sync.
 
 - **Protecting the branch is the sure way to hold a rule.** On an unprotected branch, a mod binds only
   people who leave it alone, unless it also refuses changes to itself. [Protection](access.md#protect-a-branch)
@@ -544,7 +555,7 @@ Anyone who may push to the default branch, as with the rest of its code. `.githo
   throws or times out, the push is refused, since it may be a rule someone is trying to break: an
   admin's push that changes only `.githost/` skips today's hooks (its new `register.ts` still has to
   register). An admin can also push past the program's hooks with
-  `git push -o githost.hooks=skip`; built-ins and githost's own checks still run, and the push's hook
+  `git push -o githost.hooks=skip`; githost's own checks still run, and the push's hook
   runs show those hooks as skipped, never as passed.
 
 ## Limits
@@ -561,8 +572,8 @@ Hooks are sandboxed: no network, no bindings, nothing but the event githost hand
   push in smaller pieces. A hook that can judge part of a push sets `partial: true`; it then sees
   `omitted` on what was left out and `truncated` on the push, and decides itself.
 - **Size:** `register.ts` is one file of at most 128 KiB; at most 64 hooks of 32 globs each.
-- **Names and answers:** a hook's name is at most 100 characters, and can't be `githost`,
-  `keep-comments` or `register.ts`. Ref globs come to at most 4,096 characters over every hook. A
+- **Names and answers:** a hook's name is at most 100 characters, and can't be `githost`
+  or `register.ts`. Ref globs come to at most 4,096 characters over every hook. A
   refusal is at most 2,000 characters, and a push shows at most 20 log lines of 200; what's cut
   ends in `…`, and a run that logged more ends with a line saying so. githost holds
   these itself, whatever the code in the sandbox does, and shows a terminal's control characters
@@ -602,8 +613,8 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
         "paths": ["decisions/**"], "content": true, "partial": false, "work": false, "from": null,
         "catches": false }
     ],
-    "builtins": { "keep-comments": null },
-    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null }
+    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null,
+      "start_problem": null }
   },
   "registering": { "today": 1, "limit": 100, "resets_at": "2026-12-15T00:00:00Z" },
   "runs": [

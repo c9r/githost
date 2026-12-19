@@ -17,18 +17,29 @@
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
   /** The newest commit carrying a destructive migration that githost.ai has applied. */
-  commit: "17f0fb9baddb79b73d623043aa70116b5c666c49",
+  commit: "fda2bceae040738bf13f834b9b6f9cb4712fa7a0",
   /** The migrations that made it the floor. */
   migrations: [
-    "apps/repo/migrations/feed/0006-branches-and-tags.sql",
-    "apps/repo/migrations/views/0012-branches-and-tags.sql",
+    "apps/auth/migrations/ratelimit/0003-buckets-in-memory.sql",
+    "apps/auth/migrations/session/0012-listed-folds.sql",
+    "apps/repo/migrations/answers/0002-dropped.sql",
+    "apps/repo/migrations/pushhooks/0007-builtins-gone.sql",
+    "apps/repo/migrations/said/0005-assuming-in-words.sql",
+    "apps/repo/migrations/slots/0006-askers-gone.sql",
+    "apps/repo/migrations/status/0006-assuming-in-words.sql",
   ],
   /** Who moved it here, and when. */
-  moved: "sh-branch, 2026-12-17, from STATUS's prose (sh-cfdeploy's 17f0fb9ba)",
+  moved:
+    "live-ops, 2026-12-18: githost.ai has run fda2bceae0 since 14:13 PT; each of these drops tables or columns that code before it reads",
   /**
    * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
    * with the same columns, say), by path, each with who judged it and why. A deploy going below one
    * isn't refused for it. For a refusal that's wrong; never to hurry past one that's right.
    */
-  readable: [] as readonly { path: string; why: string }[],
+  readable: [
+    {
+      path: "packages/directory/migrations/directory/0015-agent-ids-int.sql",
+      why: "parity-land, 2026-12-17: rebuilds agents and agent_reach with the same columns and a CHECK that takes ids from 2^30; earlier code reads them as before, and the ids it makes (2^40 and up) still pass.",
+    },
+  ] as readonly { path: string; why: string }[],
 };

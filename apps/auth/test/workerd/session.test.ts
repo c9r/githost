@@ -31,6 +31,8 @@ import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as AgentsRetellOps from "../../src/agents/agents-retell-ops.ts";
+import * as StreamOps from "../../src/stream/stream-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as Money from "./money.ts";
@@ -293,9 +295,6 @@ async function wakeCheck(
     {
       authors: [ACCOUNTS.person],
       at: Date.now(),
-      reasons: ["mention"],
-      writer: null,
-      asked: null,
       ...body,
     },
   );
@@ -377,23 +376,37 @@ async function makerHeard(): Promise<string[]> {
     );
 }
 
-/** The agent's session moments kept for its supervisors, without until. */
+/** The agent's session moments, told its home or still to be, oldest first, without until. */
 async function startMoments(): Promise<unknown[]> {
-  return await inAccount(AGENT, (context) =>
+  const sent = (
+    await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+  ).flatMap((s): readonly unknown[] => {
+    const events = field(s.body, "events");
+    return Array.isArray(events) ? events : [];
+  });
+  const waiting = await inAccount(AGENT, (context) =>
     context.sql
       .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
       .toArray()
-      .map((r): unknown => JSON.parse(r.event))
-      .filter((e) => Reflect.get(Object(e), "type") === "account/session")
-      .map((e) => {
-        const read = (name: string): unknown => Reflect.get(Object(e), name);
-        return {
-          moment: read("moment"),
-          why: read("why"),
-          detail: read("detail"),
-        };
-      }),
+      .map((r): unknown => JSON.parse(r.event)),
   );
+  // One told and not yet let go is in both.
+  const bySeq = new Map(
+    [...sent, ...waiting]
+      .filter(
+        (e) =>
+          field(e, "type") === "account/session" &&
+          field(e, "accountId") === AGENT,
+      )
+      .map((e) => [Number(field(e, "seq")), e]),
+  );
+  return [...bySeq]
+    .sort(([a], [b]) => a - b)
+    .map(([, e]) => ({
+      moment: field(e, "moment"),
+      why: field(e, "why"),
+      detail: field(e, "detail"),
+    }));
 }
 
 describe("an agent's own seal at its Account", () => {
@@ -751,7 +764,10 @@ describe("an agent with nothing left of its budget", () => {
     await runInDurableObject(
       env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
       (instance) => {
-        if (instance instanceof AccountDomain) instance.context = undefined;
+        if (instance instanceof AccountDomain) {
+          instance.context = undefined;
+          instance.schema.forget();
+        }
       },
     );
     await raise();
@@ -983,7 +999,7 @@ describe("starting", () => {
     });
     // Its maker hears, and its supervisors' timeline has it, as a start its runner refuses.
     expect(await makerHeard()).toEqual([
-      "mona/scout couldn't start: The queue is down",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     expect(await startMoments()).toEqual([
       { moment: "failed", why: "start", detail: "The queue is down" },
@@ -1873,7 +1889,8 @@ describe("a stopped agent", () => {
       session: { id, state: "stopping" },
     });
     expect(await sealedStop(own)).toEqual(by);
-    expect(await toldHome()).toEqual(by);
+    // Its home is told why too, for its owner's listing.
+    expect(await toldHome()).toEqual({ ...by, why: "" });
     expect(await stoppedIn()).toEqual({ reason: "stopped", ...by, why: "" });
     const held = text(
       (
@@ -2088,12 +2105,6 @@ describe("a stop that never finishes", () => {
       endedWhy: "stopped; its runner didn't finish stopping within the hour",
     });
     await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
-    expect(
-      await inAccount(
-        ACCOUNTS.person,
-        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed,
-      ),
-    ).toMatchObject({ session: { state: "none", session: null } });
     expect(
       await inAccount(
         ACCOUNTS.person,
@@ -2383,7 +2394,7 @@ describe("goal and role", () => {
     expect(await newest()).toMatchObject({ state: "starting" });
     // Whoever made it hears: the 202 was long ago, and nobody else is looking.
     const heard = await makerHeard();
-    expect(heard[0]).toMatch(/^mona\/scout couldn't start: role: /);
+    expect(heard[0]).toMatch(/^mona\/scout couldn't read its role/);
     expect(heard.at(-1)).toMatch(
       /^mona\/scout keeps its role: ghost couldn't be read: /,
     );
@@ -2828,7 +2839,7 @@ describe("a wake its runner refused", () => {
     // Whoever made it hears, once for as long as it's refused, and again only after it has run.
     const heard = async (): Promise<unknown[]> =>
       (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
-        (s) => JSON.stringify(s.body).includes("couldn't be woken"),
+        (s) => JSON.stringify(s.body).includes("ran out of disk space"),
       );
     expect(await heard()).toMatchObject([
       {
@@ -2836,7 +2847,7 @@ describe("a wake its runner refused", () => {
         body: {
           reason: "account",
           subject: {
-            title: "mona/scout couldn't be woken: the disk is nearly full",
+            title: "mona/scout ran out of disk space",
           },
         },
       },
@@ -2970,7 +2981,7 @@ describe("a session asleep on its owner's Claude limit", () => {
     const notices = await heard();
     expect(notices).toMatchObject([{ path: "/deliver" }]);
     expect(JSON.stringify(notices[0])).toMatch(
-      /"title":"mona\/scout is waiting on its owner's Claude usage limit until \d{4}-\d\d-\d\d \d\d:\d\d UTC, and carries on by itself then"/,
+      /"title":"mona\/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then"/,
     );
     const before = (await jobs()).length;
     await new Promise((resolve) => setTimeout(resolve, 1_100));
@@ -2993,13 +3004,42 @@ describe("a session asleep on its owner's Claude limit", () => {
     // Said again while it waits (a report repeated), it's no new wait.
     await move(moveOf(id, 5, "asleep", { until: Date.now() + 60_000 }));
     expect(await heard()).toHaveLength(2);
-    // A time past, or a why, is no wait.
+    // Heard of only once the limit had reset: it's woken in a minute, however often that's said.
     await move(moveOf(id, 6, "running"));
-    await move(moveOf(id, 7, "asleep", { until: Date.now() - 1 }));
-    expect(await newest()).toMatchObject({ waitsUntil: null });
-    await move(moveOf(id, 8, "running"));
+    const waits = async (): Promise<number> =>
+      await runInDurableObject(
+        stubOf("agent"),
+        (_i, state) =>
+          state.storage.sql
+            .exec("SELECT 1 FROM actor_queue WHERE type = 'session/waited'")
+            .toArray().length,
+      );
+    const waiting = await waits();
+    const late = Date.now();
+    await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
+    const wait = await runInDurableObject(
+      stubOf("agent"),
+      (_i, state) =>
+        state.storage.sql
+          .exec<{ waitsUntil: number }>(
+            "SELECT waitsUntil FROM Session WHERE id = ?",
+            id,
+          )
+          .one().waitsUntil,
+    );
+    expect(wait - late).toBeGreaterThanOrEqual(60_000);
+    expect(wait - late).toBeLessThan(90_000);
+    await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
+    await move(moveOf(id, 8, "asleep", { until: late - 5_000 }));
+    expect(await newest()).toMatchObject({ waitsUntil: wait });
+    expect(await waits()).toBe(waiting + 1);
+    // A why is no wait.
+    await move(moveOf(id, 9, "running"));
     await move(
-      moveOf(id, 9, "asleep", { why: "failed: x", until: Date.now() + 60_000 }),
+      moveOf(id, 10, "asleep", {
+        why: "failed: x",
+        until: Date.now() + 60_000,
+      }),
     );
     expect(await newest()).toMatchObject({
       waitsUntil: null,
@@ -3174,11 +3214,9 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "ended", why: "stopped", until: null, detail: null },
     ]);
     expect(await toMaker()).toEqual([
-      expect.stringContaining(
-        "mona/scout is waiting on its owner's Claude usage limit until",
-      ),
+      "mona/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
       "mona/scout is back at work",
-      "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
+      "mona/scout had its last turn refused by Claude",
       "mona/scout is back at work",
     ]);
   });
@@ -3257,9 +3295,7 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "resumed", ...plain },
     ]);
     // Its maker heard the failure; being back is in the home's timeline, at no call.
-    expect(await toMaker()).toEqual([
-      "mona/scout couldn't be woken: its last turn failed: You've hit your weekly limit",
-    ]);
+    expect(await toMaker()).toEqual(["mona/scout is out of Claude usage"]);
   });
 
   it("say nothing at a turn while the newest moment is already started or resumed", async () => {
@@ -3298,7 +3334,10 @@ describe("a session's moments, for its supervisors", () => {
     await queued();
     await move(moveOf(id, 1, "running"));
     expect(await queued()).toBe(1);
-    // A plain sleep is no moment: nothing to deliver.
+    // A plain sleep is no moment, and its run changed: the owner's listing hears.
+    await move(moveOf(id, 2, "asleep"));
+    expect(await queued()).toBe(1);
+    // The same state again is nothing to deliver.
     await move(moveOf(id, 2, "asleep"));
     expect(await queued()).toBe(0);
     // But one kept and never delivered (as before deliveries were queued) goes at the next move.
@@ -3355,7 +3394,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect(await toMaker()).toEqual([
-      "mona/scout couldn't start: every container is in use",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     // Starting one runs the agent's queue, which may deliver (and so drop) what came before.
     const second = await started();
@@ -3372,7 +3411,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect((await toMaker()).slice(1)).toEqual([
-      "mona/scout stopped without being asked: ended on the runner",
+      "mona/scout stopped without being asked",
     ]);
     // Its runner refuses a wake: failed, said once.
     const third = await started();
@@ -3396,108 +3435,63 @@ describe("a session's moments, for its supervisors", () => {
 });
 
 describe("the wake check", () => {
-  it("wakes an asleep session for its tree and for anyone's message, its own included; asks once about anyone else; a teammate is trusted", async () => {
+  it("wakes an asleep session whoever caused what waits, and says who", async () => {
     await world();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     const id = await started();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     await move(moveOf(id, 1, "asleep"));
-    expect(await wakeCheck({})).toMatchObject({
+    expect(await wakeCheck({})).toEqual({
       wake: true,
-      ask: null,
       runner: "r1",
       session: id,
       ownerId: ACCOUNTS.person,
-      agent: { login: "mona/scout" },
+      agent: expect.objectContaining({ login: "mona/scout" }) as unknown,
     });
-    // The session says who woke it ("Woken by …").
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
-    // Its own deliveries wake nothing.
-    expect(await wakeCheck({ authors: [AGENT] })).toEqual({
-      wake: false,
-      why: "not-trusted",
+    // The session says who woke it ("Woken by …"): the first who caused it, the agent itself only
+    // when no one else did, and no one when no one did.
+    const { stranger, person } = ACCOUNTS;
+    for (const [authors, wokenBy] of [
+      [[person], person],
+      [[stranger], stranger],
+      [[AGENT, stranger, person], stranger],
+      [[AGENT], AGENT],
+      [[], null],
+      // A workflow job's comment: its bot's id is no account's.
+      [[-1], -1],
+    ] as const) {
+      expect(await wakeCheck({ authors }), String(authors)).toMatchObject({
+        wake: true,
+        session: id,
+      });
+      expect(await newest(), String(authors)).toMatchObject({
+        wokenBy,
+        wokenAt: expect.any(Number) as unknown,
+      });
+    }
+  });
+
+  it("is covered by a budget with something left, its own, never by none or a spent one", async () => {
+    await world();
+    const covered = async (): Promise<unknown> =>
+      (
+        await call(
+          AGENT,
+          await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+          "POST",
+          "/session/covered",
+          {},
+        )
+      ).body;
+    expect(await covered()).toEqual({ covered: false });
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 1);
     });
-    const stranger = ACCOUNTS.stranger;
-    expect(await wakeCheck({ authors: [stranger] })).toMatchObject({
-      wake: true,
-      ask: stranger,
+    expect(await covered()).toEqual({ covered: true });
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 1);
     });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        asked: { id: stranger, chain: [], ownerId: null },
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    // Refused or asked about: who woke it last stands.
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
-    // Below the agent, by its chain.
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        asked: { id: stranger, chain: [AGENT, ACCOUNTS.person], ownerId: null },
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(await newest()).toMatchObject({
-      wokenBy: stranger,
-      wokenAt: expect.any(Number) as unknown,
-    });
-    // A message from anyone.
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: { id: stranger, chain: [ACCOUNTS.person], ownerId: null },
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    // An agent of the same owner, whatever its chain (an organization's agents made by different
-    // members): a message wakes it, anything else doesn't. Another owner's agent's message wakes it
-    // too (githost#105: anyone may message anyone), and its mention doesn't.
-    const peer = {
-      id: stranger,
-      chain: [ACCOUNTS.admin],
-      ownerId: ACCOUNTS.person,
-    };
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: peer,
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["mention"],
-        asked: peer,
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    const outsider = { ...peer, chain: [ACCOUNTS.org], ownerId: ACCOUNTS.org };
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: outsider,
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["mention"],
-        asked: outsider,
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    // A stranger's message wakes it without asking about them first.
-    expect(
-      await wakeCheck({ authors: [stranger], reasons: ["message"] }),
-    ).toMatchObject({ wake: true, ask: null });
-    // Its own message, a handover from its earlier session to its next, wakes it.
-    expect(
-      await wakeCheck({ authors: [AGENT], reasons: ["message"] }),
-    ).toMatchObject({ wake: true, ask: null });
-    // A teammate the producer judged: trusted, in one call.
-    expect(
-      await wakeCheck({ authors: [stranger], writer: stranger }),
-    ).toMatchObject({ wake: true, ask: null });
+    expect(await covered()).toEqual({ covered: false });
   });
 
   it("marks a running session unheard, unless a take came since; out of budget wakes nothing", async () => {
@@ -3534,52 +3528,17 @@ describe("the wake check", () => {
     expect(await compact()).toMatchObject({ state: "running", session: id });
 
     await move(moveOf(id, 2, "asleep"));
-    // A watch of its own was answered by a stranger: with no budget, only its own act wakes it.
-    const answered = (by: number): Promise<unknown> =>
-      wakeCheck({
-        authors: [by],
-        reasons: ["watch_done"],
-        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
-      });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    expect(await answered(AGENT)).toMatchObject({ wake: true, ask: null });
-    expect(await newest()).toMatchObject({ wokenBy: AGENT });
     // With no limit, what it has spent changes nothing.
     await inAccount(AGENT, (c) => {
       Money.spent(c, 5);
     });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    // With one, whoever did it; and nothing else a stranger does.
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
     await inAccount(AGENT, (c) => {
       Money.given(c, 1);
     });
-    expect(await answered(ACCOUNTS.stranger)).toMatchObject({
-      wake: true,
-      ask: null,
-    });
-    // It asked, so the wake is its own, not the stranger's.
-    expect(await newest()).toMatchObject({ wokenBy: AGENT });
-    expect(
-      await wakeCheck({
-        authors: [ACCOUNTS.stranger],
-        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
     await inAccount(AGENT, (c) => {
       Money.spent(c, 1);
-    });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "budget",
-    });
-    await inAccount(AGENT, (c) => {
-      spendAll(c);
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
   });
@@ -4199,6 +4158,260 @@ describe("reading", () => {
 });
 
 describe("the owner's list", () => {
+  it("is told the agent's run on its stream where its compact state changes, and only there", async () => {
+    await world();
+    const runs = async (): Promise<readonly unknown[]> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+        (s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/run");
+        },
+      );
+    const id = await started();
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    expect(await runs()).toMatchObject([
+      { accountId: AGENT, state: "starting", session: id },
+    ]);
+    await move(moveOf(id, 1, "running"));
+    // The same state again records nothing.
+    await move(moveOf(id, 1, "running"));
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    expect((await runs()).map((r) => field(r, "state"))).toEqual([
+      "starting",
+      "running",
+    ]);
+  });
+
+  /** Each run its home was told (account/run), and the last of them. */
+  const runsTold = async (): Promise<readonly unknown[]> =>
+    (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+      (s) => {
+        const events = field(s.body, "events");
+        const list: readonly unknown[] = Array.isArray(events) ? events : [];
+        return list.filter((e) => field(e, "type") === "account/run");
+      },
+    );
+  const lastRun = async (): Promise<unknown> => {
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    return (await runsTold()).at(-1);
+  };
+
+  it("says what stopped the agent that nobody chose, and what would put it right, as that changes", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
+    // Its machine refuses to wake it: the same state, and now a stop about that machine.
+    await move(
+      moveOf(id, 2, "asleep", { why: "failed: no space left on device" }),
+    );
+    expect(await lastRun()).toMatchObject({
+      state: "asleep",
+      stopped: {
+        cause: "disk-full",
+        about: { kind: "runner", id: "r1" },
+        until: null,
+      },
+    });
+    // Its machine lost it: ended, unasked.
+    await move(moveOf(id, 3, "ended", { why: "lost: stopped reporting" }));
+    expect(await lastRun()).toMatchObject({
+      state: "none",
+      stopped: { cause: "machine-lost", about: { kind: "runner", id: "r1" } },
+    });
+  });
+
+  it("says a spent budget above holds it once something would have woken it, until it runs", async () => {
+    await world();
+    const HOLDER = 1_099_511_799_999;
+    await Money.holder(HOLDER, 5_000_000);
+    await inAccount(AGENT, (c) => {
+      Money.spendsFrom(c, HOLDER);
+    });
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await inAccount(HOLDER, (c) => {
+      Money.spent(c, 5_000_000, { agentId: AGENT });
+    });
+    const until = Date.now() + 500;
+    await move(moveOf(id, 2, "asleep", { until }));
+    expect(await lastRun()).toMatchObject({
+      stopped: { cause: "limit" },
+    });
+    // The limit resets, and githost's own wake is refused: the budget is what holds it now.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await inAccount(AGENT, (c) => SessionOps.tellWaited(c, { session: id }));
+    const held = {
+      state: "asleep",
+      stopped: {
+        cause: "budget",
+        about: { kind: "account", id: String(HOLDER) },
+      },
+    };
+    expect(await lastRun()).toMatchObject(held);
+    // Refused again, it's the same stop: nothing more is said.
+    const said = (await runsTold()).length;
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+    await lastRun();
+    expect(await runsTold()).toHaveLength(said);
+    await move(moveOf(id, 3, "running"));
+    expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
+  });
+
+  it("has each agent it already had tell its home its run and spend, once, from the owner's next wake", async () => {
+    await world();
+    const id = await started();
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    const told = async (): Promise<unknown[]> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+        (s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/run");
+        },
+      );
+    const before = (await told()).length;
+    // As an owner migrated with agents: agents/0012 left its row.
+    const asks = await inAccount(ACCOUNTS.person, async (c) => {
+      c.sql.exec("INSERT INTO AgentsRetell (id, after) VALUES (1, 0)");
+      const queued = (): number =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'agents/retell'",
+          )
+          .one().n;
+      AgentsRetellOps.resume(c);
+      AgentsRetellOps.resume(c);
+      const once = queued();
+      const { due } = c.sql
+        .exec<{ due: number }>(
+          "SELECT scheduled AS due FROM actor_queue WHERE type = 'agents/retell'",
+        )
+        .one();
+      await AgentsRetellOps.retell(c, { type: "agents/retell" });
+      const left = AgentsSql.selectRetell(c.sql);
+      return { once, left, wait: due - Date.now() };
+    });
+    expect(asks).toMatchObject({ once: 1, left: undefined });
+    // Not before its agents' home runs the code that reads what they say.
+    expect(asks.wait).toBeGreaterThan(AgentsRetellOps.FIRST_MS - 60_000);
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    const after = await told();
+    expect(after).toHaveLength(before + 1);
+    expect(after.at(-1)).toMatchObject({
+      accountId: AGENT,
+      state: "starting",
+      session: id,
+    });
+    // Only its owner asks.
+    const stranger = await call(
+      AGENT,
+      await serviceSeal("auth", "retell", { for: ACCOUNTS.stranger }),
+      "POST",
+      "/session/retell",
+      null,
+    );
+    expect(stranger.status).toBe(403);
+  });
+
+  it("has an agent retired long ago say so when it's asked, with the day it was", async () => {
+    await world();
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    // Retired while its home still ignored that: the home never took it off its list.
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Account SET retiredAt = 1234");
+      c.entity = { ...c.entity, retiredAt: 1234 };
+    });
+    const sent = async (): Promise<unknown[]> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+        (s) => {
+          const events = field(s.body, "events");
+          const list: unknown[] = Array.isArray(events) ? events : [];
+          return list;
+        },
+      );
+    const before = (await sent()).length;
+    await inAccount(ACCOUNTS.person, async (c) => {
+      c.sql.exec(
+        "UPDATE OwnedAgent SET retiredAt = 1234 WHERE accountId = ?",
+        AGENT,
+      );
+      c.sql.exec("INSERT INTO AgentsRetell (id, after) VALUES (1, 0)");
+      await AgentsRetellOps.retell(c, { type: "agents/retell" });
+    });
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    expect((await sent()).slice(before)).toMatchObject([
+      { type: "account/retired", accountId: AGENT, at: 1234 },
+    ]);
+  });
+
+  it("asks hundreds of agents a page a message, and one that can't answer holds up none after it", async () => {
+    await world();
+    const total = 300;
+    const seen = await inAccount(ACCOUNTS.person, async (c) => {
+      const first = AGENT + 10_000;
+      c.sql.exec(
+        "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?) " +
+          "INSERT INTO OwnedAgent (accountId, name, nameLc, displayName, creatorId, createdAt, made, retiredAt) " +
+          "SELECT ? + i, 'old' || i, 'old' || i, '', ?, 1, 1, 2 FROM n",
+        total,
+        first,
+        ACCOUNTS.person,
+      );
+      c.sql.exec("INSERT INTO AgentsRetell (id, after) VALUES (1, 0)");
+      const asked: number[] = [];
+      const down = first + 3;
+      const namespace = new Proxy(c.env.AccountDomain, {
+        get(target, key) {
+          if (key !== "getByName")
+            return Reflect.get(target, key, target) as unknown;
+          return (name: string) => ({
+            fetch: (): Promise<Response> => {
+              const id = Number(name.replace(/^\D+/, ""));
+              asked.push(id);
+              return Promise.resolve(
+                new Response(null, { status: id === down ? 503 : 204 }),
+              );
+            },
+          });
+        },
+      });
+      const env = { ...c.env, AccountDomain: namespace };
+      const context = { ...c, env };
+      const calls: number[] = [];
+      let messages = 0;
+      while (AgentsSql.selectRetell(c.sql) !== undefined) {
+        const before = asked.length;
+        await AgentsRetellOps.retell(context, { type: "agents/retell" });
+        calls.push(asked.length - before);
+        messages += 1;
+      }
+      const page = c.sql.exec(
+        "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 ORDER BY accountId LIMIT ?",
+        first + 100,
+        AgentsRetellOps.RETELL_PAGE,
+      );
+      page.toArray();
+      const again = c.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'agents/retell' AND payload LIKE '%agentId%'",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as unknown);
+      return { asked, calls, messages, read: page.rowsRead, again, down };
+    });
+    // The fixture's own agents are asked with them.
+    expect(new Set(seen.asked).size).toBe(seen.asked.length);
+    expect(seen.asked.length).toBeGreaterThanOrEqual(total);
+    expect(Math.max(...seen.calls)).toBe(AgentsRetellOps.RETELL_PAGE);
+    expect(seen.messages).toBeLessThanOrEqual(
+      Math.ceil(seen.asked.length / AgentsRetellOps.RETELL_PAGE) + 1,
+    );
+    expect(seen.read).toBeLessThanOrEqual(AgentsRetellOps.RETELL_PAGE + 1);
+    expect(seen.again).toEqual([{ type: "agents/retell", agentId: seen.down }]);
+  });
+
   it("hears the agent's compact state and where it runs, a stale generation changing nothing", async () => {
     await world();
     const id = await started();
@@ -4212,28 +4425,11 @@ describe("the owner's list", () => {
             (l) => l.runner.id === "r1",
           )?.live,
       );
-    const listed = (): Promise<Session.Compact | undefined> =>
-      inAccount(
-        ACCOUNTS.person,
-        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
-      );
     await tell();
     expect(await loads()).toBe(1);
-    expect(await listed()).toMatchObject({ state: "starting", session: id });
-    const agents = await call(
-      ACCOUNTS.person,
-      await seal("person"),
-      "GET",
-      "/agents",
-      null,
-    );
-    expect(field(agents.body, "agents")).toMatchObject([
-      { session: { state: "starting", session: id } },
-    ]);
     await move(moveOf(id, 1, "ended", { why: "crashed" }));
     await tell();
     expect(await loads()).toBe(0);
-    expect(await listed()).toMatchObject({ state: "none", session: null });
     // An older generation, arriving late, changes nothing.
     const stale = await call(
       ACCOUNTS.person,
@@ -4245,8 +4441,6 @@ describe("the owner's list", () => {
         generation: 1,
         compact: { state: "running", since: 1, session: id },
         runner: "r1",
-        usage: null,
-        budget: null,
       },
     );
     expect(stale.status).toBe(204);
@@ -4262,8 +4456,6 @@ describe("the owner's list", () => {
         generation: 9,
         compact: { state: "running", since: 1, session: id },
         runner: "r1",
-        usage: null,
-        budget: null,
       },
     );
     expect(other.status).toBe(403);
@@ -4338,12 +4530,7 @@ describe("the owner's list, when its push fails", () => {
             (l) => l.runner.id === "r1",
           )?.live,
       );
-    const listed = (): Promise<Session.Compact | undefined> =>
-      inAccount(
-        ACCOUNTS.person,
-        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
-      );
-    expect(await listed()).toMatchObject({ state: "starting" });
+    expect(await loads()).toBe(1);
     // The last change: it ended. Its message is lost (dropped); the push that runs fails.
     await move(moveOf(id, 1, "ended", { why: "crashed" }));
     const before = Date.now();
@@ -4369,7 +4556,6 @@ describe("the owner's list, when its push fails", () => {
       );
     });
     // Still stale at the owner, until the retry lands.
-    expect(await listed()).toMatchObject({ state: "starting" });
     expect(await loads()).toBe(1);
     await runInDurableObject(stubOf("agent"), (_instance, state) =>
       state.storage.sql
@@ -4379,7 +4565,6 @@ describe("the owner's list, when its push fails", () => {
         .toArray(),
     );
     await runDurableObjectAlarm(stubOf("agent"));
-    expect(await listed()).toMatchObject({ state: "none", session: null });
     expect(await loads()).toBe(0);
     await inAccount(AGENT, (c) => {
       expect(SessionSql.selectState(c.sql, AGENT)?.listedDirty).toBe(0);
@@ -4651,74 +4836,29 @@ describe("the queue consumers", () => {
     });
   });
 
-  it("githost-wake: asks an unknown author's tree once, and a teammate among the writers wakes it", async () => {
+  it("githost-wake: wakes it for a stranger, and reads a message with fields besides its own", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "asleep"));
-    const base: Inbound.WakeMessage = {
-      kind: "wake",
-      agentId: AGENT,
-      authors: [ACCOUNTS.stranger],
-      reasons: ["mention"],
-      at: Date.now(),
-    };
-    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
-      skipped: "not-trusted",
-    });
-    expect(
-      await SessionQueue.wakeOne(workerEnv(), {
-        ...base,
-        writers: [ACCOUNTS.stranger],
-      }),
-    ).toMatchObject({ woke: id });
-  });
-
-  it("githost-wake: a message from an agent of the same owner wakes it, whatever member made that agent", async () => {
-    await world();
-    const id = await started();
-    await move(moveOf(id, 1, "asleep"));
-    // A peer: the person's agent too, made under another root (as an organization's agents are).
-    const peer = AGENT + 7;
-    await runInDurableObject(
-      env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
-      async (instance, state) => {
-        await state.storage.deleteAll();
-        if (instance instanceof AccountDomain) instance.context = undefined;
-      },
-    );
-    const made = await call(
-      peer,
-      await serviceSeal("auth", "create", { for: peer }),
-      "POST",
-      "/",
+    const { batch, outcomes } = batchOf("githost-wake", [
       {
-        accountId: peer,
-        login: "mona/peer",
-        type: "Bot",
-        name: "peer",
-        ownerId: ACCOUNTS.person,
-        grant: null,
-        creatorId: ACCOUNTS.admin,
-        chain: [ACCOUNTS.admin],
-      } satisfies Account.CreateBody,
-    );
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
-    const base: Inbound.WakeMessage = {
-      kind: "wake",
-      agentId: AGENT,
-      authors: [peer],
-      reasons: ["mention"],
-      at: Date.now(),
-    };
-    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
-      skipped: "not-trusted",
+        body: {
+          kind: "wake",
+          agentId: AGENT,
+          authors: [ACCOUNTS.stranger],
+          writers: [ACCOUNTS.person],
+          reasons: ["mention"],
+          at: Date.now(),
+        },
+        attempts: 1,
+      },
+    ]);
+    await SessionQueue.consumeWakes(workerEnv(), batch);
+    expect(outcomes).toEqual([{ acked: true, retried: null }]);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "wake", session: id },
     });
-    expect(
-      await SessionQueue.wakeOne(workerEnv(), {
-        ...base,
-        reasons: ["message"],
-      }),
-    ).toMatchObject({ woke: id });
+    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.stranger });
   });
 
   it("retries what may pass (a throttle too) after 2, 10, then 30 s; acks a refusal that will answer the same", async () => {
@@ -5117,12 +5257,14 @@ describe("each route's calls, within its row", () => {
             {
               authors: [ACCOUNTS.person],
               at: Date.now(),
-              reasons: [],
-              writer: null,
-              asked: null,
             },
             Date.now(),
           ),
+      ],
+      [
+        "POST /session/covered",
+        await service("inbox/wake"),
+        (a) => SessionOps.covered(a),
       ],
       [
         "POST /session/heard",
@@ -5268,5 +5410,165 @@ describe("an agent's machine (program#394)", () => {
     });
     // Asleep, its machine may be up for a visit: the door answers whether it is.
     expect((await open("person")).status).toBe(204);
+  });
+});
+
+describe("a session on a person's own machine, beside the runners' (its plugin began it)", () => {
+  const begin = async (): Promise<string> => {
+    const r = await call(
+      AGENT,
+      await seal("agent"),
+      "POST",
+      "/session/machine",
+      {
+        nativeId: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+        machine: { id: "0b5e2a4c-6f1d", name: "Studio" },
+      },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return text(r.body, "session");
+  };
+  const leave = async (session: string, how: "ended" | "away") => {
+    const r = await call(
+      AGENT,
+      await seal("agent"),
+      "POST",
+      "/session/machine/end",
+      { session, how },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+  };
+  const stop = async () => {
+    const r = await call(
+      AGENT,
+      await seal("person"),
+      "DELETE",
+      "/session",
+      null,
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+  };
+  const plain = { why: null, detail: null };
+
+  it("tells its home it started, came back and ended, and not its plain sleep", async () => {
+    await world();
+    const id = await begin();
+    // The same conversation again, still running: nothing happened.
+    expect(await begin()).toBe(id);
+    expect(await startMoments()).toEqual([{ moment: "started", ...plain }]);
+    await leave(id, "away");
+    expect(await begin()).toBe(id);
+    await leave(id, "ended");
+    expect(await startMoments()).toEqual([
+      { moment: "started", ...plain },
+      { moment: "resumed", ...plain },
+      { moment: "ended", ...plain },
+    ]);
+  });
+
+  it("isn't renewed from githost: it's refused in words, and goes on", async () => {
+    await world();
+    const id = await begin();
+    expect(await start({ fresh: true })).toMatchObject({
+      status: 422,
+      body: { type: "on-machine" },
+    });
+    expect(await newest()).toMatchObject({ id, state: "running" });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("running, refuses a start; left asleep, gives way to one", async () => {
+    await world();
+    const id = await begin();
+    expect((await start()).status).toBe(409);
+    await leave(id, "away");
+    const next = await started();
+    expect(await newest()).toMatchObject({ id: next, runner: "r1" });
+    const read = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + id,
+      null,
+    );
+    expect(read.body).toMatchObject({ state: "ended", endedWhy: "renewed" });
+    // The start delivered what waited, so its home has been told.
+    const told = (
+      await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+    ).flatMap((sent) => {
+      const events = field(sent.body, "events");
+      return Array.isArray(events) ? (events as readonly unknown[]) : [];
+    });
+    expect(told).toContainEqual(
+      having({
+        type: "account/session",
+        session: id,
+        moment: "ended",
+        why: "renewed",
+      }),
+    );
+  });
+
+  it("stopped, isn't what a start resumes; the goal and the folder stay those of the runner's session before it", async () => {
+    await world();
+    const goal = { repo: "mona/site", number: 9 };
+    const first = await started({ goal });
+    await move(moveOf(first, 1, "running"));
+    await stop();
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    await begin();
+    await stop();
+    expect((await startMoments()).at(-1)).toMatchObject({
+      moment: "ended",
+      why: "stopped",
+    });
+
+    const removed = await call(AGENT, await seal("person"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(202);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "remove", session: first },
+    });
+
+    const again = await start({ resume: true, goal: null });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(again.body).toMatchObject({ resumes: first, runner: "r1", goal });
+  });
+
+  it("keeps the goal across it for a plain start too", async () => {
+    await world();
+    const goal = { repo: "mona/site", number: 9 };
+    const first = await started({ goal });
+    await move(moveOf(first, 1, "running"));
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    await leave(await begin(), "ended");
+    await started({ goal: null });
+    expect(await newest()).toMatchObject({ goal });
+  });
+
+  it("ends revoked when its agent is, with no job sent to a runner", async () => {
+    await world();
+    const id = await begin();
+    const revoked = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      null,
+    );
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    await inAccount(AGENT, async (c) => {
+      await SessionOps.tellStop(c, { session: id, by: "mona" });
+      expect(SessionSql.select(c.sql, { accountId: AGENT, id })).toMatchObject({
+        state: "ended",
+        endedWhy: "revoked",
+      });
+    });
+    expect((await startMoments()).at(-1)).toMatchObject({
+      moment: "ended",
+      why: "revoked",
+    });
+    expect(await jobs()).toEqual([]);
   });
 });

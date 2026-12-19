@@ -245,6 +245,63 @@ describe("refs", () => {
     );
   });
 
+  it("reads a page of refs from where the last ended, not from the prefix again", async () => {
+    const stub = await fresh("refs-page-cost");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const name = (i: number): string =>
+          "refs/heads/b" + String(i).padStart(3, "0");
+        RefsSql.apply(
+          sql,
+          [
+            "refs/tags/v1",
+            ...Array.from({ length: 300 }, (_, i) => name(i)),
+          ].map((ref) => ({ name: ref, old: ZERO_OID, new: A })),
+          pushBy(7, 11),
+          1,
+          true,
+        );
+        const cursors: { readonly rowsRead: number }[] = [];
+        const counting = new Proxy(sql, {
+          get(target, key, receiver) {
+            if (key !== "exec")
+              return Reflect.get(target, key, receiver) as unknown;
+            return (query: string, ...bindings: unknown[]) => {
+              const cursor = target.exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            };
+          },
+        });
+        const page = (prefix: string, after: string): string[] =>
+          RefsSql.selectMany(counting, { prefix, after, limit: 25 }).map(
+            (r) => r.name,
+          );
+        const from = (i: number): string[] =>
+          Array.from({ length: 25 }, (_, k) => name(i + k));
+        expect(page("refs/heads/", "")).toEqual(from(0));
+        expect(page("refs/heads/", name(249))).toEqual(from(250));
+        // An `after` before the prefix starts at the prefix; past it, nothing is left.
+        expect(page("refs/heads/", "refs/a")).toEqual(from(0));
+        expect(page("refs/heads/", "refs/tags/v0")).toEqual([]);
+        const down = (after: string): string[] =>
+          RefsSql.selectMany(counting, {
+            prefix: "refs/heads/",
+            after,
+            descending: true,
+            limit: 25,
+          }).map((r) => r.name);
+        expect(down("")).toEqual(from(275).toReversed());
+        expect(down(name(50))).toEqual(from(25).toReversed());
+        // Past the prefix, it starts at the prefix's last name, never at a tag.
+        expect(down("refs/tags/v2")).toEqual(from(275).toReversed());
+        for (const c of cursors) expect(c.rowsRead).toBeLessThanOrEqual(27);
+      },
+    );
+  });
+
   it("streams the whole log as the acceptance interface's array, past a page, naming agents as their seals did", async () => {
     const stub = await fresh("refs-log-stream");
     const updates = 2_345;
@@ -1250,7 +1307,6 @@ describe("refs", () => {
                   from: null,
                 },
               ],
-              builtins: { "keep-comments": null },
             },
             code: "export default 1;",
           },

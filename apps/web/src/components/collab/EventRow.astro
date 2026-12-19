@@ -86,7 +86,7 @@ const from = e.handed_from;
 const col = (c: string | null | undefined) => (c ? titleOf(c) : "no column");
 const run = e.run ?? (ev === "moved" ? { from: e.from ?? null, to: e.to ?? null, moves: 1, reordered: false } : { from: null, to: null, moves: 0, reordered: true });
 const boardLine =
-  run.moves === 0 ? (run.reordered ? "reordered this on the board" : "")
+  run.moves === 0 ? (run.reordered ? "reordered this in its project" : "")
   : run.moves === 1 ? `moved this from ${col(run.from)} to ${col(run.to)}${run.reordered ? ", and reordered it" : ""}`
   : run.from === run.to ? `moved this ${run.moves} times, back to ${col(run.to)}`
   : `moved this ${run.moves} times, from ${col(run.from)} to ${col(run.to)}`;
@@ -133,8 +133,8 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "renamed" && <>changed the title from <del>{e.rename?.from}</del>{e.rename?.to && <> to <ins>{e.rename.to}</ins></>}</>}
       {ev === "milestoned" && <>added this to the <strong>{msTitle}</strong> milestone</>}
       {ev === "demilestoned" && <>removed this from the <strong>{msTitle}</strong> milestone</>}
-      {ev === "review_requested" && e.requested_reviewer && (from !== undefined && self(e.requested_reviewer) ? <>took over the review</> : <>requested a review from <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
-      {ev === "review_request_removed" && e.requested_reviewer && <>removed the review request for <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>}
+      {ev === "review_requested" && e.requested_reviewer && (self(e.requested_reviewer) ? (from !== undefined ? <>took over the review</> : <>self-requested a review</>) : <>requested a review from <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
+      {ev === "review_request_removed" && e.requested_reviewer && (self(e.requested_reviewer) ? <>removed their request for review</> : <>removed the review request for <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
       {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.bypass && <>, <strong>bypassing the rule{e.bypass.pattern !== null && <> on <code>{e.bypass.pattern}</code></>}</strong>: {bypassParts(e.bypass).map((p, i) => <>{i > 0 && ", "}{p.split("`").map((t, j) => (j % 2 === 1 ? <code>{t}</code> : t))}</>)}</>}</>}
       {ev === "head_ref_force_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "head_ref_deleted" && <>deleted the repository this pull request's head came from; githost keeps its head here</>}

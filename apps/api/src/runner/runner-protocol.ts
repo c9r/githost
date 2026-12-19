@@ -176,35 +176,43 @@ async function keysAccess(
 
 /**
  * POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else: auth's spend at
- * the owner (1), and beside it the owner's own codespace secret, CLAUDE_CODE_OAUTH_TOKEN else ANTHROPIC_API_KEY, from
- * the owner's keys object (1). The secret is read for the owner the claim names, and used only once auth's answer,
- * which verified that claim, says the same owner: so a rotation reaches every running agent at its next call. Until
- * cs-2b, the old Claude key (or the operator's token) is the fallback when the owner has neither.
+ * the owner (1), then the owner's own codespace secret, CLAUDE_CODE_OAUTH_TOKEN else ANTHROPIC_API_KEY, from the
+ * owner's keys object (1), for the agent auth's answer names: asked on every call, so a rotation, or taking the agent
+ * off the secret, applies at its next call. Until cs-2b, the old Claude key (or the operator's token) is the fallback
+ * when the owner keeps neither. One that's kept but not for this agent is a refusal, never the fallback.
  */
 async function claude(call: ProtocolCall): Promise<Response> {
   const container = containerOf(call, credentialOf(call));
   if (container === undefined) throw refuse(404, "Not Found");
   const asked = await callOf(call.request);
   try {
-    const keys = await keysAccess(call);
-    // auth's word first: a claim it refuses is charged as one, whatever the keys object said.
-    const [spent, read] = await Promise.allSettled([
-      ClaudeClient.spend(container.access, container.ref, asked),
-      CodespacesClaudeClient.runtime(keys, container.ref),
-    ]);
-    if (spent.status === "rejected") throw spent.reason;
-    const spend = spent.value;
+    const spend = await ClaudeClient.spend(
+      container.access,
+      container.ref,
+      asked,
+    );
     if (!spend.may) return answer(spend);
-    if (read.status === "rejected") throw read.reason;
-    const secret = read.value;
     if (spend.ownerId !== container.ref.accountId)
       throw refuse(404, "Not Found");
-    const { noKey, ...may } = spend;
+    const { noKey, agentId, ...may } = spend;
+    const secret = await CodespacesClaudeClient.runtime(
+      await keysAccess(call),
+      container.ref,
+      { agentId },
+    );
     if (secret.runtime !== null)
       return answer({
         ...may,
         box: secret.runtime.box,
         name: secret.runtime.name,
+      });
+    if (secret.notChosen !== undefined)
+      return answer({
+        may: false,
+        why: "no-key",
+        message:
+          secret.notChosen +
+          " isn't for this agent: its person can choose it under the secret's agents, in their Codespaces settings",
       });
     if (noKey !== undefined)
       return answer({ may: false, why: "no-key", message: noKey });
@@ -367,6 +375,29 @@ async function secrets(call: ProtocolCall): Promise<Response> {
   try {
     const response = answer(
       await SecretsOps.startSecrets({ env: call.env, ...container }),
+    );
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/runner/secrets/use {secret}: the key door's ask for one use of a held-back codespace secret
+ * (secrets-ops.ts useSecret), on the engine's claim for that container alone. Answered no-store: a box only the
+ * engine opens, and a verdict that's true only now.
+ */
+async function secretUse(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { secret } = await bodyOf(call.request);
+  if (typeof secret !== "string")
+    throw refuse(400, "secret: the stand-in's id, <scope>:<NAME>");
+  try {
+    const response = answer(
+      await SecretsOps.useSecret({ env: call.env, ...container }, { secret }),
     );
     response.headers.set("Cache-Control", "no-store");
     return response;
@@ -957,6 +988,13 @@ async function dispatch(
     return await claudeUsed(call);
   if (parts.length === 1 && parts[0] === "secrets" && m === "POST")
     return await secrets(call);
+  if (
+    parts.length === 2 &&
+    parts[0] === "secrets" &&
+    parts[1] === "use" &&
+    m === "POST"
+  )
+    return await secretUse(call);
   if (parts.length === 1 && parts[0] === "claude-login") {
     if (m === "POST") return await claudeLogin(call, "ask");
     if (m === "PUT") return await claudeLogin(call, "put");

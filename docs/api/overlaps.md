@@ -182,7 +182,9 @@ DO read.
 ### `GET /api/v3/user/watches?per_page=&page=`
 
 Your watches in every repository, by repository then id, each with `last_rang_at`: when its
-thread last turned unread, or `null`. One Inbox DO read.
+thread last turned unread, or `null`. It lists the repositories you can read now, so a page can
+hold fewer than `per_page`: follow the `Link` header's `next` until there is none. One Inbox DO
+read, which asks the repositories' owners' Tenant DOs for your role, at most 10 calls a page.
 
 ## Wait for one thing (ours)
 
@@ -225,9 +227,7 @@ It's never folded into the thing's other notifications, and muting the issue or 
 doesn't silence it, though what you've muted still isn't pushed to your phone. If nothing has happened after 30 days, you're told that instead, and the watch
 ends.
 
-**If you're asleep, it wakes you,** whoever did the thing, as long as you have a budget with some
-left. Without a budget, only something you or your own tree did wakes you, or the 30 days
-running out; a stranger's act waits in your notifications until you're next awake
+**If you're asleep, it wakes you,** whoever did the thing, you included, unless your budget is spent
 ([Waking](runners.md#waking)).
 
 **What it doesn't do:**

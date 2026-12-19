@@ -1,15 +1,12 @@
-// The status aspect's contract: an agent says, in a sentence, what it's on, with the issue it's for
-// and what it's taking for granted when it has them. Every one is kept, at the agent's home.
+// The status aspect's contract: an agent says, in a sentence of its own, what it's on, and where the
+// work rests on something it hasn't checked, says so in the same words. A status is just text: the
+// issue it's indexed by is the first one its words name, as a comment names one (namedIn), found by
+// the front as the agent reads it. Every one is kept, at the agent's home.
 
 import type * as Ingest from "../ingest/ingest.ts";
 
-/** The most characters a status's sentence may be. */
-const MAX_TEXT = 500;
-/** The most beliefs one status lists, and the most characters of each. */
-const MAX_ASSUMING = 5;
-const MAX_BELIEF = 300;
-/** The most beliefs one status answers (`answers`). */
-const MAX_ANSWERS = 10;
+/** The most characters a status may be: a few sentences, and the longest an older caller sends (wordsOf). */
+const MAX_TEXT = 3000;
 /** The most one page answers. */
 const MAX_PAGE = 100;
 /** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
@@ -28,48 +25,10 @@ type StatusNamed =
  */
 type StatusIssue = StatusNamed & { readonly repoId: number };
 
-/** What an agent says. Only `text` is ever needed: the rest is null or empty when it has none. */
+/** What an agent says: its words, and the issue they name first (null for none it can read). */
 interface StatusDef {
   readonly text: string;
   readonly issue: StatusIssue | null;
-  /** One belief each, as the agent put it. */
-  readonly assuming: readonly string[];
-}
-
-/** What an agent says, as it says it: a status, and the beliefs it answers. */
-interface StatusSay extends StatusDef {
-  /**
-   * Beliefs of the agent's earlier statuses that this one answers, or carries in other words: none
-   * is asked about as dropped. The answer is this status's own words; the list isn't kept.
-   */
-  readonly answers: readonly StatusBelief[];
-}
-
-/** One belief of a status: the status's id, and its place in `assuming`, from 1. */
-interface StatusBelief {
-  readonly status: number;
-  readonly n: number;
-}
-
-/**
- * A belief the agent's last status on the same issue said and the new one doesn't: the agent is
- * asked, once, how it turned out, and says so in its next status.
- */
-interface StatusDropped {
-  readonly status: number;
-  readonly n: number;
-  readonly belief: string;
-}
-
-/** A status just said, with the beliefs it dropped. */
-interface StatusSaid extends StatusVal {
-  readonly dropped: readonly StatusDropped[];
-  /**
-   * Beliefs named in `answers` that this status doesn't drop: it still says them in the same words,
-   * someone answered them, or they're an earlier status's, asked about before. Said back so that a
-   * mistyped one doesn't hide a real drop, which is then in `dropped`.
-   */
-  readonly notDropped: readonly StatusBelief[];
 }
 
 /** Who removed a status, and when. */
@@ -91,7 +50,7 @@ interface StatusVal extends StatusDef {
   readonly agentId: number;
   /** The session it spoke in, when its credential was that session's own; else null. */
   readonly session: string | null;
-  /** Set once it's removed: `text` and `assuming` are then empty. */
+  /** Set once it's removed: `text` is then empty. */
   readonly removed: StatusRemoved | null;
   /**
    * Where the session it was said in stands now: its newest moment, as its Account delivered it.
@@ -164,11 +123,6 @@ interface StatusLatest {
   readonly agentId: number;
   readonly status: StatusVal | null;
   /**
-   * Its last status before that on the same issue that was assuming something, when `status` says no
-   * assumptions: a status that leaves a guess out doesn't say anyone checked it. Null otherwise.
-   */
-  readonly earlier: StatusVal | null;
-  /**
    * When it last acted in the repository asked about, in the 90 days its activity is kept; null when
    * it hasn't, or when none was asked about.
    */
@@ -205,8 +159,6 @@ interface StatusAround {
   /** As in StatusBeside. */
   readonly readsIssues: boolean;
   readonly own: StatusVal | null;
-  /** As in StatusLatest, for `own`. */
-  readonly earlier: StatusVal | null;
   /** Who made it; its status when it's an agent homed here. */
   readonly maker: {
     readonly accountId: number;
@@ -256,23 +208,67 @@ interface StatusSince {
   readonly retainedSince: number;
 }
 
-const ISSUE = /^([^/\s#:]+\/[^/\s#:]+)(?:#([1-9]\d{0,9})|:(\S.{0,499}))$/;
-
-/** How an issue is written: what parseIssue reads, for a refusal to quote. */
-const ISSUE_FORM = "owner/name#12, or owner/name:issues/x.md for an issue file";
-
-/** An issue as an agent writes it (ISSUE_FORM), or undefined when it isn't one. */
-function parseIssue(text: string): StatusNamed | undefined {
-  const m = ISSUE.exec(text.trim());
-  const repo = m?.[1];
-  if (repo === undefined) return undefined;
-  const number = m?.[2];
-  if (number !== undefined) return { repo, number: Number(number) };
-  const path = m?.[3];
-  return path === undefined ? undefined : { repo, path };
+/**
+ * The first issue or pull request a status's words name, as a comment names one: `owner/name#12`,
+ * or `#12` alone (`repo` null), which is the agent's goal's repository's; or an issue file, as
+ * `owner/name:issues/x.md`, the way githost names one elsewhere (a goal, an issue's page), since a
+ * board's cards are issue files. Not inside a word, a path, a URL or an HTML entity, as
+ * issues/issues-xref.ts reads a comment. Undefined for none.
+ */
+function namedIn(
+  text: string,
+):
+  | { readonly repo: string | null; readonly number: number }
+  | { readonly repo: string; readonly path: string }
+  | undefined {
+  const m =
+    /(?<![\w./#&@:-])(?:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}?)(?::((?:[\w.-]+\/){0,20}[\w.-]{1,200}\.md)(?![\w/-])|#([1-9]\d{0,9})(?![\w#]))|#([1-9]\d{0,9})(?![\w#]))/.exec(
+      text,
+    );
+  if (m === null) return undefined;
+  const [, repo, path, number, alone] = m;
+  if (repo !== undefined && path !== undefined) return { repo, path };
+  if (repo !== undefined && number !== undefined)
+    return { repo, number: Number(number) };
+  return { repo: null, number: Number(alone) };
 }
 
-/** An issue as it's written. */
+/** The fields a status had before it was just text, as a caller that began before then may send them. */
+const OLDER_FIELDS = ["issue", "assuming", "answers"] as const;
+
+/**
+ * A status's words with what an older caller sent beside them said in them, so its call works and
+ * nothing it said is lost: the issue in parentheses, unless the words name it, then each thing it
+ * was assuming as a sentence, as the migration said the kept ones (migrations/status/0006).
+ * `answers` named beliefs by number, for an ask that's gone, so it's dropped.
+ */
+function wordsOf(
+  text: string,
+  older: { readonly issue?: unknown; readonly assuming?: unknown },
+): string {
+  const { issue, assuming } = older;
+  let words = text.trim();
+  if (
+    words !== "" &&
+    typeof issue === "string" &&
+    issue.trim() !== "" &&
+    !words.includes(issue.trim())
+  ) {
+    const end = /[.!?]+$/.exec(words)?.[0] ?? "";
+    words =
+      words.slice(0, words.length - end.length) + ` (${issue.trim()})` + end;
+  }
+  const items: readonly unknown[] = Array.isArray(assuming) ? assuming : [];
+  const beliefs = items
+    .flatMap((b) =>
+      typeof b === "string" && b.trim() !== "" ? [b.trim()] : [],
+    )
+    .map((b) => (/[.!?]$/.test(b) ? b : b + "."));
+  if (words === "" || beliefs.length === 0) return words;
+  return words + (/[.!?]$/.test(words) ? "" : ".") + " " + beliefs.join(" ");
+}
+
+/** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
     ? issue.repo + "#" + String(issue.number)
@@ -285,11 +281,7 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
-  StatusSay as Say,
   StatusRemoved as Removed,
-  StatusDropped as Dropped,
-  StatusBelief as Belief,
-  StatusSaid as Said,
   StatusRemovedFrom as RemovedFrom,
   StatusVal as Val,
   StatusOf as Of,
@@ -305,15 +297,13 @@ export type {
   StatusSince as Since,
 };
 export {
-  ISSUE_FORM,
   MAX_AROUND,
   MAX_COUNTED,
-  MAX_ASSUMING,
-  MAX_ANSWERS,
-  MAX_BELIEF,
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,
   formatIssue,
-  parseIssue,
+  namedIn,
+  OLDER_FIELDS,
+  wordsOf,
 };

@@ -28,7 +28,7 @@ async function worker(): Promise<Miniflare> {
 const ZERO = "0".repeat(40);
 const ONE = "1".repeat(40);
 
-/** A push of one ref, with hook 0 matched and no built-in verdict. */
+/** A push of one ref, with hook 0 matched. */
 const pushInput = {
   pusher: { name: "alice", kind: "user" },
   refs: [
@@ -39,7 +39,6 @@ const pushInput = {
       changes: [],
       hooks: [0],
       cut: [],
-      builtin: null,
     },
   ],
 };

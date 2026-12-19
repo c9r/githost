@@ -35,6 +35,7 @@ import * as Push from "@githost/rest/push";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
+import * as HomeRest from "@githost/rest/home";
 import * as DeletedRest from "@githost/rest/deleted";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
@@ -80,7 +81,6 @@ const SAID = {
   session: null,
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -351,6 +351,14 @@ const USER_AGENTS_CALLS: readonly (readonly [
   unknown,
 ])[] = [
   ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
+  ["GET", "/api/v3/user/home/stops", "/api/v3/user/home/stops", undefined],
+  ["GET", "/api/v3/user/home/spend", "/api/v3/user/home/spend", undefined],
+  [
+    "GET",
+    "/api/v3/user/home/statuses",
+    "/api/v3/user/home/statuses",
+    undefined,
+  ],
   [
     "DELETE",
     "/api/v3/user/agents/:login",
@@ -398,7 +406,7 @@ const deletedRoute = (path: string): boolean => path.includes("deleted-repos");
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
-  /^(GET \/api\/v3\/user\/agents|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+  /^(GET \/api\/v3\/user\/(agents|home\/(stops|spend|statuses))|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
     key,
   );
 
@@ -1979,6 +1987,54 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/users/1/projectsV2/1/views",
     { name: "Board", layout: "board" },
   ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    "/api/v3/orgs/acceptance/projectsV2/1/views",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1",
+    { group_by: [], slice_by: null, after: null },
+  ],
+  [
+    "DELETE",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    "/api/v3/users/1/projectsV2/1/views",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    "/api/v3/users/1/projectsV2/1/views/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    "/api/v3/users/1/projectsV2/1/views/1",
+    { group_by: [], slice_by: null, after: null },
+  ],
+  [
+    "DELETE",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    "/api/v3/users/1/projectsV2/1/views/1",
+    undefined,
+  ],
 ];
 
 const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
@@ -3440,6 +3496,48 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // Which of a person's agents use their secret (codespaces-secrets-ops.ts agentsRoute): a person's level only.
+  ...(
+    [
+      ["GET", "/:secret_name/agents", undefined],
+      ["PUT", "/:secret_name/agents", { selected_agent_ids: [2 ** 40 + 1] }],
+      ["PUT", "/:secret_name/agents/:agent_id", undefined],
+      ["DELETE", "/:secret_name/agents/:agent_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).map(([method, suffix, body]): Case => ({
+    method,
+    route: "/api/v3/user/codespaces/secrets" + suffix,
+    name: "a person's codespace secret's agents",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/codespaces/claim"
+            ? { status: 200, body: { token: "claim", by: 101 } }
+            : undefined,
+        keys: (s) =>
+          s.method === "GET"
+            ? {
+                status: 200,
+                body: { totalCount: 1, agentIds: [2 ** 40 + 1] },
+              }
+            : { status: 204, body: null },
+      });
+      await call(
+        w,
+        method,
+        "/api/v3/user/codespaces/secrets" +
+          suffix
+            .replace(":secret_name", "TOKEN")
+            .replace(":agent_id", String(2 ** 40 + 1)),
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      return w;
+    },
+  })),
   // The Claude key (claude-key-ops.ts).
   ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
     (
@@ -3550,6 +3648,46 @@ const CASES: readonly Case[] = [
       await call(w, "POST", "/api/runner/secrets", {
         auth: claim,
         headers: { "x-githost-owner": "9" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/secrets/use",
+    name: "a held-back secret's use at the key door: auth, the directory, the repository's Repo, and the one level's keys object",
+    exact: true,
+    async run() {
+      const claim = "Bearer v2.engine-claim.signature";
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  chain: [101],
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/use"
+            ? { status: 200, body: { may: false, message: "no" } }
+            : undefined,
+      });
+      await call(w, "POST", "/api/runner/secrets/use", {
+        auth: claim,
+        headers: { "x-githost-owner": "9" },
+        body: { secret: "a101:CLOUDFLARE_API_TOKEN" },
       });
       return w;
     },
@@ -3671,8 +3809,8 @@ const CASES: readonly Case[] = [
       ["POST", "/:session_id/renew", "/" + SESSION + "/renew", {}, "person"],
       [
         "POST",
-        "/:session_id/stop",
-        "/" + SESSION + "/stop",
+        "/:session_id/cancel",
+        "/" + SESSION + "/cancel",
         undefined,
         "person",
       ],
@@ -3739,28 +3877,24 @@ const CASES: readonly Case[] = [
       const r = await call(w, "POST", "/api/v3/user/statuses", {
         auth: "Bearer " + w.accounts.agent.token,
         body: {
+          // A status is just text: the issue it names first indexes it.
           text: "Moving the carriers",
+          // A client written before a status was just text may still send its other fields.
           issue: "acceptance/pin#7",
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [{ status: 2, n: 1 }],
+          assuming: ["One server runs it; I haven't checked"],
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
+      // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
-        // What its last status said and this one doesn't: asked about once.
-        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-        // One it named as answered that this status doesn't drop: said back, so a typo shows.
-        not_dropped: [{ status: 2, n: 1 }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers",
+        text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-        assuming: ["One server runs it; I haven't checked."],
-        answers: [{ status: 2, n: 1 }],
       });
       return w;
     },
@@ -3791,7 +3925,7 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual(
         path.endsWith("latest")
-          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          ? [{ agent: "mona/scout", status: SAID }]
           : [SAID],
       );
       return w;
@@ -3922,7 +4056,6 @@ const CASES: readonly Case[] = [
           agent: "mona/scout",
           text: "",
           issue: { number: 7 },
-          assuming: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4083,20 +4216,56 @@ const CASES: readonly Case[] = [
       ],
       [
         "GET",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        undefined,
+      ],
+      [
+        "PUT",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        { sentence: "Keep main green" },
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        undefined,
+      ],
+      [
+        "GET",
+        "/api/v3/users/:agent/goal/history",
+        "/api/v3/users/mona/scout/goal/history",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/goal/claim",
+        "/api/v3/users/mona/scout/goal/claim",
+        {},
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/goal/calls",
+        "/api/v3/users/mona/scout/goal/calls",
+        { verdict: "done", reason: "It is." },
+      ],
+      [
+        "GET",
         "/api/v3/users/:agent/usage/goals",
         "/api/v3/users/mona/scout/usage/goals",
         undefined,
       ],
       [
-        "POST",
-        "/api/v3/users/:agent/stop",
-        "/api/v3/users/mona/scout/stop",
+        "PUT",
+        "/api/v3/users/:agent/suspended",
+        "/api/v3/users/mona/scout/suspended",
         undefined,
       ],
       [
         "DELETE",
-        "/api/v3/users/:agent/stop",
-        "/api/v3/users/mona/scout/stop",
+        "/api/v3/users/:agent/suspended",
+        "/api/v3/users/mona/scout/suspended",
         undefined,
       ],
       [
@@ -4268,6 +4437,9 @@ describe("each route's subrequest bound", () => {
           AgentsRest.BOUNDS.listOwnAgents,
           AgentsRest.BOUNDS.listOwnListing,
         ),
+      "GET /api/v3/user/home/stops": 3 + HomeRest.BOUNDS.homeStops,
+      "GET /api/v3/user/home/spend": 3 + HomeRest.BOUNDS.homeSpend,
+      "GET /api/v3/user/home/statuses": 3 + HomeRest.BOUNDS.homeStatuses,
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":
@@ -4893,10 +5065,11 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
-      "POST /api/runner/claude": 3,
+      "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
       "POST /api/runner/secrets": 6,
+      "POST /api/runner/secrets/use": 4,
       "PUT /api/runner/claude-login": 3,
       "POST /api/runner/claude-login/lease": 3,
       "DELETE /api/runner/claude-login/lease": 3,

@@ -106,6 +106,18 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
     run_started_at: iso(r.startedAt),
     check_suite_id: r.suiteId,
     cancel_requested: r.cancelRequested,
+    canceled:
+      r.canceled === null
+        ? null
+        : r.canceled.kind === "asked"
+          ? {
+              kind: "asked",
+              by:
+                r.canceled.by === null
+                  ? null
+                  : userOf(who, r.canceled.by.accountId),
+            }
+          : r.canceled,
     approved_by: approver === null ? null : { login: approver.login },
     approved_at: r.approved === null ? null : iso(r.approved.at),
     no_secrets: r.noSecrets,
@@ -168,6 +180,9 @@ const runIds = (r: Ci.RunVal): number[] => [
   r.actor.accountId,
   r.triggeringActor.accountId,
   ...(r.approved === null ? [] : [r.approved.by.accountId]),
+  ...(r.canceled?.kind === "asked" && r.canceled.by !== null
+    ? [r.canceled.by.accountId]
+    : []),
 ];
 
 /** The filters the Actions tab takes, as repo's run query. */
@@ -307,6 +322,9 @@ export async function runPage(
   jobs: CiJob[];
   next: string | null;
   total: number;
+  /** Every job by how it stands, and the failed ones, whichever page is shown. */
+  states: Ci.JobsPage["states"];
+  failing: Ci.JobsPage["failing"];
   artifacts: { listed: RunArtifact[]; total: number };
   /** Why the run waits for approval, in repo's words (its one stand-in job says), else null. */
   heldFor: string | null;
@@ -341,6 +359,8 @@ export async function runPage(
     jobs: jobs.items.map(jobOf),
     next: jobs.next,
     total: jobs.total,
+    states: jobs.states,
+    failing: jobs.failing,
     artifacts: {
       listed: artifacts.artifacts.map((x) => ({
         id: x.artifactId,
@@ -452,6 +472,7 @@ export function commitStateOf(c: Ci.CommitState): CommitCheckState | null {
     state: c.state === "error" ? "failure" : c.state,
     total: c.total,
     failing: c.failing,
+    canceled: c.canceled,
     pending: c.pending,
   };
 }

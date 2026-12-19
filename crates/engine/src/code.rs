@@ -231,6 +231,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             // What a ref may be pointed at over the API (make.rs).
             "reach" => super::make::reach(&g, o)?,
+            // The wiki's merge on save: one page's three-way text merge, by its blobs' ids (merge3.rs).
+            "merge3" => super::merge3::action(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     };
@@ -1890,7 +1892,7 @@ mod tests {
         let union = &union[..union.find(';').expect("CodeAction's end")];
         let names: Vec<&str> = union.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
         assert!(
-            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')),
+            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')),
             "CodeAction parsed as plain names: {names:?}"
         );
         assert!(names.contains(&"tree") && names.contains(&"dirs"), "read the union: {names:?}");
@@ -1996,6 +1998,38 @@ mod tests {
         assert_eq!(rows["x.txt"], logged.trim());
         let logged_y = r.git(&["log", "-1", "--format=%H", "--", "y.txt"]);
         assert_eq!(rows["y.txt"], logged_y.trim());
+    }
+
+    /// `noMerges`: the log walks through a merge to both its sides' commits but doesn't list it, and
+    /// the commits it joined name it.
+    #[test]
+    fn log_leaves_merges_out_when_asked() {
+        let r = crate::merge::tests::Repo::new("log-no-merges");
+        r.commit("x.txt", "0", "base");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        r.commit("y.txt", "side", "side y");
+        r.commit("z.txt", "side", "side z");
+        r.git(&["checkout", "-q", "main"]);
+        r.commit("x.txt", "1", "main x");
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "side"]);
+        let tip = r.head().to_string();
+        let g = r.open();
+        let page = |o: serde_json::Value| crate::api::log_page(&g.objects, &g.objects, &o).unwrap();
+        let subject = |c: &serde_json::Value| c["message"].as_str().unwrap().lines().next().unwrap().to_string();
+        let all = page(serde_json::json!({"start": [tip]}));
+        assert_eq!(all.len(), 5);
+        assert!(subject(&all[0]).starts_with("Merge branch"));
+        let plain = page(serde_json::json!({"start": [tip], "noMerges": true}));
+        let mut subjects: Vec<_> = plain.iter().map(subject).collect();
+        subjects.sort();
+        assert_eq!(subjects, ["base", "main x", "side y", "side z"]);
+        // Only the side's commits landed in the merge: main's own were on main already.
+        let landed: Vec<_> = plain.iter().map(|c| (subject(c), c.get("landedIn").and_then(|v| v.as_str()).map(str::to_owned))).collect();
+        let want = |s: &str| landed.iter().find(|(x, _)| x == s).unwrap().1.clone();
+        assert_eq!(want("side y").as_deref(), Some(tip.as_str()));
+        assert_eq!(want("side z").as_deref(), Some(tip.as_str()));
+        assert_eq!(want("main x"), None);
+        assert_eq!(want("base"), None);
     }
 
     /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no

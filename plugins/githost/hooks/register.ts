@@ -44,6 +44,8 @@ const MAX_MODELS = 8;
  */
 const SESSION_MS = 5_000;
 const ANSWER_MS = 15_000;
+/** The longest a prompt waits for what githost kept for the next turn. */
+const BESIDE_MS = 2_000;
 /** How long one long-poll waits for something to settle, in seconds. */
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
@@ -1263,45 +1265,29 @@ export class Purse {
 // ---- the status: asked again once there's work it may not cover ----
 
 /**
- * An agent says what it's on with `status`, and work moves on. Once it has pushed since, or spent
- * about half an hour of its own turns with no status, the plugin shows it its last status word for
- * word, what it did since, and asks whether that still holds. Never for time alone: a turn is the
- * agent working, so an agent asleep or waiting on someone is never asked. Once a stretch: after
- * asking, not again until another stretch of its turns has passed, or it says something new.
- * Keeping the status as it is counts as an answer.
+ * An agent says what it's on with `status`, and work moves on. Once it has done real work since
+ * (pushed a branch or a tag, opened or changed an issue or pull request, reviewed or commented), the
+ * plugin asks it in one line whether its last status still holds, quoting it word for word. Never
+ * for time alone, at most once an hour (counted from the status, or from the last question about it),
+ * and once when its goal changes, unless it has already said
+ * something since. Keeping the status as it is counts as an answer.
  */
 
-/** About half an hour of the agent's own turns. */
-export const STRETCH_MS = 30 * 60_000;
+/** At most one question an hour. */
+export const ASK_HOURLY_MS = 60 * 60_000;
 /** githost is asked at most this often, at a turn's end. */
 export const ASK_EVERY_MS = 2 * 60_000;
-/** Turns kept to count from: plenty for a stretch however short each is. */
-const MAX_TURNS_KEPT = 500;
 
 export interface Said {
   id: number;
   text: string;
-  issue: string | null;
-  assuming: string[];
   at: string;
-}
-
-export interface Done {
-  at: string;
-  repo: string;
-  kind: string;
-  ref: string | undefined;
-  number: number | undefined;
-  /** The number is a pull request's: a comment on one is an issues.* kind. */
-  pull: boolean;
-  title: string | undefined;
-  head: string | undefined;
 }
 
 export interface Since {
   status: Said | null;
-  since: Done[];
-  more: boolean;
+  /** When each piece of real work since the status was done, newest first. */
+  worked: string[];
 }
 
 /** `status_since`'s answer, or undefined when it isn't that shape. */
@@ -1319,24 +1305,11 @@ export function parseSince(x: unknown): Since | undefined {
       typeof st.at !== "string"
     )
       return undefined;
-    status = {
-      id: st.id,
-      text: st.text,
-      issue: typeof st.issue === "string" ? st.issue : null,
-      assuming: Array.isArray(st.assuming)
-        ? st.assuming.filter((a): a is string => typeof a === "string")
-        : [],
-      at: st.at,
-    };
+    status = { id: st.id, text: st.text, at: st.at };
   }
-  const since: Done[] = [];
+  const worked: string[] = [];
   for (const d of x.since as unknown[]) {
-    if (
-      !isObj(d) ||
-      typeof d.at !== "string" ||
-      typeof d.repo !== "string" ||
-      typeof d.kind !== "string"
-    )
+    if (!isObj(d) || typeof d.at !== "string" || typeof d.kind !== "string")
       continue;
     // A push to a branch or a tag is work; one to another ref (land.ts's refs/land/lock) is plumbing.
     if (
@@ -1344,66 +1317,16 @@ export function parseSince(x: unknown): Since | undefined {
       !(typeof d.ref === "string" && /^refs\/(heads|tags)\//.test(d.ref))
     )
       continue;
-    since.push({
-      at: d.at,
-      repo: d.repo,
-      kind: d.kind,
-      ref: typeof d.ref === "string" ? d.ref : undefined,
-      number: typeof d.number === "number" ? d.number : undefined,
-      pull: d.pull === true || d.kind.startsWith("pulls."),
-      title: typeof d.title === "string" ? d.title : undefined,
-      head: typeof d.head === "string" ? d.head : undefined,
-    });
+    worked.push(d.at);
   }
-  return { status, since, more: x.more === true };
+  return { status, worked };
 }
 
-/** What a feed kind says, as a verb: "issues.opened" → "opened", "refs.pushed" → "pushed". */
-function doneVerb(kind: string): string {
-  const [what = "", how = ""] = kind.split(".");
-  if (kind === "refs.pushed") return "pushed";
-  if (how === "comment_created") return "commented on";
-  if (how === "review_submitted") return "reviewed";
-  if (how === "review_comment_created") return "commented on the diff of";
-  return (how === "" ? what : how).replace(/_/g, " ");
-}
-
-/** One thing done, in a line. */
-function doneLine(d: Done): string {
-  if (d.kind === "refs.pushed") {
-    const ref = (d.ref ?? "").replace(/^refs\/heads\//, "");
-    return `- pushed ${d.repo} ${ref}${d.head === undefined ? "" : ` (${d.head})`}`;
-  }
-  const where =
-    d.number === undefined
-      ? d.repo
-      : `${d.pull === true ? "pull request" : "issue"} ${d.repo}#${String(d.number)}`;
-  const title = d.title === undefined ? "" : ` "${flat(d.title, 80)}"`;
-  return `- ${doneVerb(d.kind)} ${where}${title}`;
-}
-
-/** The question, with the status it's about, word for word, and what's been done since. */
+/** The question, in one line, with the status it's about word for word, and the ask to say what's unchecked. */
 export function renderAsk(s: Since): string {
-  const st = s.status;
-  const shown = s.since.slice(0, 10);
-  const rest = s.since.length - shown.length + (s.more ? 1 : 0);
-  return [
-    st === null
-      ? "githost: you've done work in this session and haven't said what you're on."
-      : "githost: you've done work since you last said what you're on. You said:",
-    ...(st === null
-      ? []
-      : [
-          `> ${unbroken(st.text)}`,
-          ...(st.issue === null ? [] : [`  for ${st.issue}`]),
-          ...st.assuming.map((a) => `  assuming: ${unbroken(a)}`),
-        ]),
-    ...(shown.length === 0 ? [] : ["Since then:", ...shown.map(doneLine)]),
-    ...(rest > 0 ? [`- and ${s.more ? "more" : String(rest) + " more"}`] : []),
-    st === null
-      ? "Say it with `status`: a sentence, the issue when there is one, and what you're assuming."
-      : "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
-  ].join("\n");
+  return s.status === null
+    ? "githost: you've done work and haven't said what you're on. Say it with `status`, in a sentence, and say in it what you haven't checked."
+    : `githost: Still on this? "${unbroken(s.status.text)}" If it rests on something you haven't checked, say so in it.`;
 }
 
 /** Which sessions are asked: GITHOST_STATUS_REMINDER is on (the default), off, or half. */
@@ -1416,11 +1339,11 @@ export function asks(setting: string | undefined, session: string): boolean {
 }
 
 export class Nudge {
-  /** The main conversation's turns: [start, end], end undefined while one runs. */
-  private readonly turns: [number, number | undefined][] = [];
-  private askedAt = -Infinity;
-  /** The last question: about which status, and the turn time counted when it was asked. */
-  private last: { status: number | null; turnMs: number } | undefined;
+  private readAt = -Infinity;
+  /** When it last asked, and about which status. */
+  private last: { status: number | null; at: number } | undefined;
+  /** When a new goal came, until it's asked about once. */
+  private goalAt: number | undefined;
   private busy = false;
 
   private readonly read: () => Promise<unknown>;
@@ -1437,30 +1360,16 @@ export class Nudge {
     this.now = now;
   }
 
-  started(): void {
-    this.turns.push([this.now(), undefined]);
-    if (this.turns.length > MAX_TURNS_KEPT) this.turns.shift();
-  }
-
-  ended(): void {
-    const t = this.turns.at(-1);
-    if (t !== undefined && t[1] === undefined) t[1] = this.now();
-  }
-
-  /** The main conversation's turn time after `from` (ms since the epoch). */
-  turnMs(from: number): number {
-    const now = this.now();
-    return this.turns.reduce(
-      (sum, [a, b]) => sum + Math.max(0, (b ?? now) - Math.max(a, from)),
-      0,
-    );
+  /** A new goal was said in the session: ask once whether the status still holds. */
+  goalSet(): void {
+    this.goalAt = this.now();
   }
 
   /** At a turn's end: ask githost, at most every ASK_EVERY_MS, and say it when it's due. */
   async check(): Promise<boolean> {
-    if (this.busy || this.now() - this.askedAt < ASK_EVERY_MS) return false;
+    if (this.busy || this.now() - this.readAt < ASK_EVERY_MS) return false;
     this.busy = true;
-    this.askedAt = this.now();
+    this.readAt = this.now();
     try {
       const s = parseSince(await this.read());
       if (s === undefined || !this.due(s)) return false;
@@ -1475,19 +1384,27 @@ export class Nudge {
   }
 
   private due(s: Since): boolean {
+    const now = this.now();
     const id = s.status?.id ?? null;
-    const from = s.status === null ? -Infinity : Date.parse(s.status.at);
-    const worked = this.turnMs(from);
-    if (this.last !== undefined && this.last.status === id) {
-      // Asked about this one already: only after another stretch of its turns.
-      if (worked - this.last.turnMs < STRETCH_MS) return false;
-    } else {
-      const pushed = s.since.some((d) => d.kind === "refs.pushed");
-      if (!pushed && worked < STRETCH_MS) return false;
+    const goalAt = this.goalAt;
+    if (goalAt !== undefined) {
+      this.goalAt = undefined;
+      // Said since the goal came: that's the answer already.
+      if (s.status === null || Date.parse(s.status.at) < goalAt) {
+        this.last = { status: id, at: now };
+        return true;
+      }
     }
-    // Nothing done at all, however long it took: nothing to ask about.
-    if (s.since.length === 0 && worked < STRETCH_MS) return false;
-    this.last = { status: id, turnMs: worked };
+    // An hour since it said it, or since it was last asked about it, whichever is later.
+    const last = this.last;
+    const from = Math.max(
+      s.status === null ? -Infinity : Date.parse(s.status.at),
+      last !== undefined && last.status === id ? last.at : -Infinity,
+    );
+    if (now - from < ASK_HOURLY_MS) return false;
+    // Real work in that time: never time alone.
+    if (!s.worked.some((at) => Date.parse(at) > from)) return false;
+    this.last = { status: id, at: now };
     return true;
   }
 }
@@ -1498,6 +1415,8 @@ export class Nudge {
 export interface Port {
   /** take_delivery's decoded answer; rejects when githost can't be reached. */
   take(wait: number): Promise<unknown>;
+  /** The same, beside a turn that's starting: answers at once, with what waits for one too. */
+  beside(): Promise<unknown>;
   ack(id: string): Promise<void>;
   /** Submits a message; resolves to why it was dropped, or undefined once it entered. */
   submit(text: string): Promise<string | undefined>;
@@ -1580,6 +1499,8 @@ export class Courier {
   private begun = false;
   /** The session refused the goal (a Stop stands): offered again when a turn ends, not each tick. */
   private goalRefused = false;
+  /** Told once a goal set since the start has been said in the session (the status's Nudge). */
+  goalSaid: (() => void) | undefined;
   private busy = false;
   private failures = 0;
   private skip = 0;
@@ -1641,6 +1562,7 @@ export class Courier {
     if (this.refused || this.goalRefused || this.inbox.size === 0) return;
     const oldest = Math.min(...[...this.inbox.values()].map((w) => w.at));
     if (this.now() - oldest < PILE_MS) return;
+    await this.takeKept();
     if (await this.flush()) this.counts.ownTurn++;
   }
 
@@ -1688,6 +1610,7 @@ export class Courier {
     if (changed(s) && !(await this.port.holds(goalMark(s)))) {
       this.goalRefused = (await this.port.submit(renderGoal(s))) !== undefined;
       if (this.goalRefused) return false;
+      this.goalSaid?.();
     }
     const g = s.guide;
     // A role set at the start came with it: the system prompt carries it, and nothing is said.
@@ -1734,20 +1657,34 @@ export class Courier {
       await this.acknowledge(d.id);
       return;
     }
-    // The goal was said from the session itself (or the transcript has it): a goal line would only
-    // repeat it. Kept where the session couldn't be read.
-    let lines = isSession(this.session)
-      ? d.lines.filter((l) => l.reason !== "goal")
-      : d.lines;
-    if (this.dropMachinery) {
-      const kept = lines.filter((l) => l.tier !== "machinery");
-      this.counts.dropped += lines.length - kept.length;
-      lines = kept;
-    }
+    const lines = this.linesOf(d);
     if (lines.length === 0 && d.more === 0) {
       await this.acknowledge(d.id);
       return;
     }
+    this.keep(d, lines);
+    if (!begun) return;
+    if (lines.some((l) => l.tier === "ready_for_you") || this.refused) {
+      this.refused = false;
+      if (await this.flush()) this.counts.atOnce++;
+    }
+  }
+
+  /** A delivery's lines as the session hears them. */
+  private linesOf(d: Delivery): Line[] {
+    // The goal was said from the session itself (or the transcript has it): a goal line would only
+    // repeat it. Kept where the session couldn't be read.
+    const lines = isSession(this.session)
+      ? d.lines.filter((l) => l.reason !== "goal")
+      : d.lines;
+    if (!this.dropMachinery) return lines;
+    const kept = lines.filter((l) => l.tier !== "machinery");
+    this.counts.dropped += lines.length - kept.length;
+    return kept;
+  }
+
+  /** Into the inbox, to go in with what piled up. */
+  private keep(d: Delivery, lines: readonly Line[]): void {
     for (const l of lines) {
       const w = this.inbox.get(l.thread);
       this.inbox.set(
@@ -1759,11 +1696,6 @@ export class Courier {
     }
     this.ids.add(d.id);
     this.more = d.more;
-    if (!begun) return;
-    if (lines.some((l) => l.tier === "ready_for_you") || this.refused) {
-      this.refused = false;
-      if (await this.flush()) this.counts.atOnce++;
-    }
   }
 
   /**
@@ -1803,11 +1735,32 @@ export class Courier {
     };
   }
 
-  /** Beside a prompt starting a turn anyway: counted for measuring. */
-  beside(): Piled | undefined {
+  /**
+   * Beside a prompt starting a turn anyway, what piled up, with what githost kept for a turn that's
+   * starting. Counted for measuring.
+   */
+  async beside(): Promise<Piled | undefined> {
+    await this.takeKept();
     const p = this.pile();
     if (p !== undefined) this.counts.beside++;
     return p;
+  }
+
+  /** What githost kept for a turn that's starting, into the pile. Late or failed, it's kept for the next. */
+  private async takeKept(): Promise<void> {
+    if (!this.out && this.begun && !this.goalRefused && this.failures === 0)
+      try {
+        const d = parseDelivery(await this.port.beside());
+        if (d !== undefined && d !== null) {
+          const lines = this.linesOf(d);
+          // In the session already, or nothing in it to say: only acknowledged.
+          if (lines.length === 0 || (await this.port.holds(d.id)))
+            void this.acknowledge(d.id);
+          else this.keep(d, lines);
+        }
+      } catch {
+        // The turn goes on without it.
+      }
   }
 
   /** Submits what piled up as the plugin's own message. True once it went in. */
@@ -1956,6 +1909,7 @@ async function callWithin(
 export function port($: Host): Port {
   return {
     take: (wait) => callWithin($, wait * 1000 + ANSWER_MS, TAKE, { wait }),
+    beside: () => callWithin($, BESIDE_MS, TAKE, { turn: true }),
     session: () => callWithin($, SESSION_MS, SESSION, {}),
     ack: async (id) => {
       await callWithin($, ANSWER_MS, ACK, { id });
@@ -2177,11 +2131,14 @@ export function register(on: On): void {
         c.session?.id,
       ).catch(() => 0);
       const session = (await $.env.get("GITHOST_SESSION")) ?? "";
-      if (asks(await $.env.get("GITHOST_STATUS_REMINDER"), session))
-        nudge = new Nudge(
+      if (asks(await $.env.get("GITHOST_STATUS_REMINDER"), session)) {
+        const n = new Nudge(
           () => callWithin($, ANSWER_MS, SINCE, {}),
           (text) => $.prompt.submit({ text, wait: false }),
         );
+        nudge = n;
+        c.goalSaid = () => n.goalSet();
+      }
       c.dropMachinery = (await $.env.get("GITHOST_MACHINERY")) !== "keep";
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
@@ -2224,7 +2181,7 @@ export function register(on: On): void {
   // A prompt starting a turn anyway (the person's, an agent's message, a task returning, a schedule),
   // or entering the running one: what piled up goes in beside it, as one summary the model reads.
   on("prompt.submit", async (_$, e, next) => {
-    const p = courier?.beside();
+    const p = await courier?.beside();
     if (p === undefined || !isObj(e)) return next(e);
     const context: readonly unknown[] = Array.isArray(e.context)
       ? e.context
@@ -2244,7 +2201,6 @@ export function register(on: On): void {
   on("turn.start", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.started();
-      nudge?.started();
     }
     return next(e);
   });
@@ -2252,7 +2208,6 @@ export function register(on: On): void {
   on("turn.complete", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.completed();
-      nudge?.ended();
       void nudge?.check();
       if (courier !== undefined) void courier.retry();
     }

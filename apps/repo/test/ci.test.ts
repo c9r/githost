@@ -393,10 +393,31 @@ describe("ci checks and statuses", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json<Ci.CommitState[]>()).toEqual([
-      { oid: HEAD, state: "pending", total: 2, failing: 0, pending: 1 },
-      { oid: OTHER_HEAD, state: "success", total: 2, failing: 0, pending: 0 },
-      { oid: THIRD, state: "failure", total: 1, failing: 1, pending: 0 },
-      { oid: NONE, state: null, total: 0, failing: 0, pending: 0 },
+      {
+        oid: HEAD,
+        state: "pending",
+        total: 2,
+        failing: 0,
+        canceled: 0,
+        pending: 1,
+      },
+      {
+        oid: OTHER_HEAD,
+        state: "success",
+        total: 2,
+        failing: 0,
+        canceled: 0,
+        pending: 0,
+      },
+      {
+        oid: THIRD,
+        state: "failure",
+        total: 1,
+        failing: 1,
+        canceled: 0,
+        pending: 0,
+      },
+      { oid: NONE, state: null, total: 0, failing: 0, canceled: 0, pending: 0 },
     ]);
     const tooMany = await stub.fetch(
       "https://repo/ci/states?oids=" +
@@ -685,7 +706,8 @@ describe("ci checks and statuses", () => {
         expect(
           CiSql.checkStates(sql, HEAD, ["docs", "deploy"], ["docs", "deploy"]),
         ).toEqual([
-          { context: "docs", state: "reported" },
+          // With who reported it, as they posted it: the blocker's hint names them.
+          { context: "docs", state: "reported", reportedBy: "u11" },
           { context: "deploy", state: "pending" },
           { context: "flaky", state: "failure" },
         ]);

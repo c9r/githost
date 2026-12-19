@@ -1,0 +1,219 @@
+---
+/**
+ * Writing to an agent: two tabs above one text box. "Message" (the default, the quick thing) goes to
+ * the agent directly; "Comment on #12" is a comment that @-mentions it on the issue or pull request
+ * its work is on, or, with none named, "Open an issue for builder-7", a new issue assigned to it.
+ * The difference a person needs is who can read it, so that's the one line under the box, and the
+ * button says the act. Neither is preferred: the page never nudges one toward the other.
+ *
+ * Without JavaScript each tab is a link (`?write=message|comment#write`) and the page renders the
+ * chosen one; with it, the tabs switch in place and what's typed stays. What's typed is kept in the
+ * browser tab until it's sent, and put back after a refusal. It posts `action=message` (`text`),
+ * `action=comment` (`repo`, `number`, `text`) or `action=open-issue` (`repo`, `title`, `text`) to
+ * `action`. ⌘ or Ctrl + Enter sends.
+ *
+ * @example <WriteBox to={{ kind: "thread", repo: "ines/maps", number: 12, public: true }} title="Radius search" login="ines/builder-7" short="builder-7" action="/agents/ines/builder-7" />
+ */
+import Button from "../Button.astro";
+import type { WriteTo } from "../../lib/account/write-to";
+import { issuePath, repoIssuesPath } from "../../lib/format";
+interface Props {
+  /** Where a comment goes; null offers Message alone (nowhere the viewer may comment). */
+  to: WriteTo | null;
+  /** The thread's title where the page has it; null shows its number alone. */
+  title: string | null;
+  /** The agent, `owner/name`. */
+  login: string;
+  /** How the agent goes by in sentences. */
+  short: string;
+  action: string;
+  /** The tab shown first: the page's `?write=`, Message unless it says comment. */
+  tab?: "message" | "comment";
+  /** Words to start with, from a page that links here having written them (the codespace page's "Tell it…"). */
+  draft?: string;
+  /** Inside the "On" card: no sheet of its own. */
+  inCard?: boolean;
+}
+const { to, title, login, short, action, tab = "message", draft = "", inCard = false } = Astro.props;
+const thread = to?.kind === "thread" ? to : null;
+const repos = to?.kind === "open" ? to.repos : [];
+const canComment = to !== null && (thread !== null || repos.length > 0);
+const shown = canComment ? tab : "message";
+const commentTab = thread !== null ? `Comment on #${thread.number}` : `Open an issue for ${short}`;
+const named = thread === null ? "" : `#${thread.number}${title === null ? "" : ` ${title}`}`;
+const cut = named.length > 48 ? `${named.slice(0, 47).trimEnd()}…` : named;
+const where = thread?.repo ?? repos[0]?.name ?? "";
+const tabHref = (t: "message" | "comment") => `${action}?write=${t}#write`;
+const isMessage = shown === "message";
+---
+<section class:list={["write-box", { "is-in-card": inCard }]} aria-labelledby="write-h" id="write" data-write-box>
+  <h2 id="write-h" class="sr-only">Write to {short}</h2>
+  {canComment && (
+    <div class="write-tabs" role="tablist" aria-label={`Write to ${short}`}>
+      <a role="tab" id="write-tab-message" href={tabHref("message")} aria-selected={isMessage ? "true" : "false"} aria-controls="write-form" data-write-tab="message" class="write-tab">Message</a>
+      <a role="tab" id="write-tab-comment" href={tabHref("comment")} aria-selected={isMessage ? "false" : "true"} aria-controls="write-form" data-write-tab="comment" class="write-tab">{commentTab}</a>
+    </div>
+  )}
+  <div id="write-form" role={canComment ? "tabpanel" : undefined} aria-labelledby={canComment ? (isMessage ? "write-tab-message" : "write-tab-comment") : undefined} data-write-panel>
+  <form method="post" action={action} class="write-box-form" aria-labelledby="write-h" data-write-form>
+    {thread !== null && (
+      <fieldset class="write-only" data-for="comment" disabled={isMessage} hidden={isMessage}>
+        <input type="hidden" name="repo" value={thread.repo} />
+        <input type="hidden" name="number" value={thread.number} />
+      </fieldset>
+    )}
+    {thread === null && repos.length > 0 && (
+      <fieldset class="write-only write-fields" data-for="comment" disabled={isMessage} hidden={isMessage}>
+        {repos.length > 1 ? (
+          <div class="field">
+            <label for="write-repo">Repository</label>
+            <select id="write-repo" name="repo" data-write-repo>
+              {repos.map((r) => <option value={r.name}>{r.name}</option>)}
+            </select>
+          </div>
+        ) : (
+          <input type="hidden" name="repo" value={repos[0]?.name ?? ""} />
+        )}
+        <div class="field">
+          <label for="write-title">Title</label>
+          <input id="write-title" name="title" type="text" required maxlength="256" autocomplete="off" />
+        </div>
+      </fieldset>
+    )}
+    <div class="field">
+      <label for="write-text" class="sr-only">{isMessage ? `Your message to ${short}` : thread !== null ? `Your comment on ${named}` : "What it's to do"}</label>
+      <textarea id="write-text" name="text" rows={2} required maxlength="16384" placeholder={isMessage ? `Write to ${short}…` : thread !== null ? `Comment on ${cut}` : "What it's to do…"} aria-describedby="write-who" data-write data-placeholder-message={`Write to ${short}…`} data-placeholder-comment={thread !== null ? `Comment on ${cut}` : "What it's to do…"}>{draft}</textarea>
+      {/* The one line that tells the two apart: who can read it. */}
+      <span class="hint" id="write-who">
+        <span data-for="message" hidden={!isMessage}>Only you, {short} and those above it can read this.</span>
+        {canComment && (
+          <span data-for="comment" hidden={isMessage}>
+            Anyone who can see {where} can read this.{" "}
+            {thread !== null ? (
+              <>It goes on <a href={issuePath(thread.repo, thread.number)}>{thread.repo}#{thread.number}</a>, mentioning {short}. <a href={repoIssuesPath(thread.repo, { assignee: login })}>Its other issues</a>.</>
+            ) : <>Assigned to {short}.</>}
+          </span>
+        )}
+        <span class="write-keys"> ⌘ or Ctrl + Enter sends.</span>
+      </span>
+    </div>
+    <div class="write-box-actions">
+      <span data-for="message" hidden={!isMessage}><Button type="submit" name="action" value="message" variant="primary">Send</Button></span>
+      {canComment && <span data-for="comment" hidden={isMessage}><Button type="submit" name="action" value={thread === null ? "open-issue" : "comment"} variant="primary">{thread === null ? "Open issue" : "Comment"}</Button></span>}
+    </div>
+  </form>
+  </div>
+</section>
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>("[data-write-box]")) {
+    const form = box.querySelector<HTMLFormElement>("[data-write-form]");
+    const text = box.querySelector<HTMLTextAreaElement>("textarea[data-write]");
+    if (form === null || text === null) continue;
+    const tabs = [...box.querySelectorAll<HTMLAnchorElement>("[data-write-tab]")];
+    const panel = box.querySelector<HTMLElement>("[data-write-panel]");
+    const current = () => (tabs.find((t) => t.getAttribute("aria-selected") === "true")?.dataset["writeTab"] ?? "message");
+    // Switch in place: the chosen tab's fields, line and button show; the other's are left out of the post.
+    const show = (which: string) => {
+      for (const t of tabs) {
+        const on = t.dataset["writeTab"] === which;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        if (on) panel?.setAttribute("aria-labelledby", t.id);
+      }
+      for (const el of box.querySelectorAll<HTMLElement>("[data-for]")) {
+        const on = el.dataset["for"] === which;
+        el.hidden = !on;
+        if (el instanceof HTMLFieldSetElement) el.disabled = !on;
+      }
+      text.placeholder = text.dataset[which === "message" ? "placeholderMessage" : "placeholderComment"] ?? "";
+      text.labels[0]!.textContent = which === "message" ? "Your message" : "Your comment";
+    };
+    tabs.forEach((t, i) => {
+      t.tabIndex = t.getAttribute("aria-selected") === "true" ? 0 : -1;
+      t.addEventListener("click", (e) => {
+        e.preventDefault();
+        show(t.dataset["writeTab"] ?? "message");
+        text.focus();
+      });
+      // Arrow keys move between the tabs, as a tablist's do.
+      t.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]!;
+        show(next.dataset["writeTab"] ?? "message");
+        next.focus();
+      });
+    });
+    // ⌘ or Ctrl + Enter sends with the shown tab's button.
+    text.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      const btn = [...form.querySelectorAll<HTMLButtonElement>('button[name="action"]')].find((b) => b.closest<HTMLElement>("[data-for]")?.hidden !== true);
+      form.requestSubmit(btn);
+    });
+    // What was typed stays in this browser tab until it's sent: a refusal (?failed=) fills the box
+    // again, on the tab it was written in; a send (?done=) forgets it.
+    const key = `githost:write:${location.pathname}`;
+    const title = form.querySelector<HTMLInputElement>("input[name=title]");
+    const q = new URLSearchParams(location.search);
+    try {
+      if (q.has("done")) sessionStorage.removeItem(key);
+      else if (q.has("failed") && text.value === "") {
+        const kept = JSON.parse(sessionStorage.getItem(key) ?? "null") as { text?: string; title?: string; tab?: string } | null;
+        if (kept !== null) {
+          if (kept.tab !== undefined && tabs.some((t) => t.dataset["writeTab"] === kept.tab)) show(kept.tab);
+          text.value = kept.text ?? "";
+          if (title !== null) title.value = kept.title ?? "";
+        }
+      }
+      form.addEventListener("submit", () => {
+        sessionStorage.setItem(key, JSON.stringify({ text: text.value, title: title?.value ?? "", tab: current() }));
+      });
+    } catch {
+      // Storage refused (a private window): the box works, without putting words back.
+    }
+  }
+</script>
+<style>
+  .write-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--card-pad) var(--card-pad);
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .write-box.is-in-card { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  /* Two tabs, underlined when chosen, as the repository's own tabs are. */
+  .write-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); border-bottom: 1px solid var(--border-muted); }
+  .write-tab {
+    padding: var(--space-2) 0;
+    margin-bottom: -1px;
+    border-bottom: 2px solid transparent;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .write-tab:hover { color: var(--fg-default); }
+  .write-tab[aria-selected="true"] { color: var(--fg-default); font-weight: var(--fw-semibold); border-bottom-color: var(--fg-accent); }
+  .write-box-form { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; }
+  .write-only { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .write-fields { display: flex; flex-direction: column; gap: var(--space-3); }
+  [data-for][hidden] { display: none !important; }
+  /* Above its stream, the box stays two rows tall until it's written in, so the stream starts on
+     the first screen of a phone. */
+  .write-box textarea { min-height: 0; transition: min-height 0.15s ease; }
+  .write-box textarea:focus,
+  .write-box textarea:not(:placeholder-shown) { min-height: 7.5rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .write-box textarea { transition: none; }
+  }
+  .write-keys { display: none; }
+  @media (hover: hover) and (pointer: fine) {
+    .write-keys { display: inline; }
+  }
+  .write-box-actions { display: flex; justify-content: flex-end; }
+</style>

@@ -1,5 +1,5 @@
 // Push hooks (docs/using/mods.md) end to end with plain git on a
-// real serve: an admin commits .githost/register.ts and .githost/config; the owner's keep-comments
+// real serve: an admin commits .githost/register.ts and .githost/config; the guide's keepIssues
 // example refuses deleting an issue and lets an edit through; a content hook sees old and new
 // text; a throwing hook refuses naming itself; a writer may change .githost/ but a path grant to
 // other folders may not; a broken
@@ -12,7 +12,6 @@ import type { Helpers } from "./types.ts";
 interface Runs {
   registration: {
     hooks: { name: string; paths: string[] | null; content: boolean }[];
-    builtins: Record<string, string[] | null>;
   } | null;
   runs: {
     ref: string;
@@ -56,13 +55,18 @@ export function register(on: (event: "pre-receive", m: object, hook: Function) =
         return { refuse: \`\${c.path}: say when it's done (a "Done when:" line)\` };
     return next(e);
   });
+  // The guide's example (docs/using/mods.md, "An example: keep a folder's files").
+  on("pre-receive", { paths: ["**/issues/**"] }, function keepIssues(_$: unknown, e: Push, next: Next) {
+    const gone = e.changes.find((c) => c.status === "D");
+    if (gone !== undefined)
+      return { refuse: \`\${gone.path}: issues are kept. Set deleted: true in its front matter instead.\` };
+    return next(e);
+  });
 }
 `;
 
 const CONFIG = `status: STATUS.md
 issues: issues/
-builtins:
-  keep-comments: ["**/issues/**"]
 `;
 
 export async function pushHooks(t: Helpers) {
@@ -183,34 +187,38 @@ export async function pushHooks(t: Helpers) {
       );
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower", "keepReleases", "doneWhen"],
+        [
+          "noteDated",
+          "echo",
+          "thrower",
+          "keepReleases",
+          "doneWhen",
+          "keepIssues",
+        ],
         "registered hooks",
-      );
-      eq(
-        got.registration?.builtins,
-        { "keep-comments": ["**/issues/**"] },
-        "built-ins",
       );
       await git(wd, "pull", "-q", "--rebase", "origin", "main");
     },
   );
 
   await check(
-    "push hooks: deleting an issue is refused with the pointer to deleted: true",
+    "push hooks: the guide's example refuses deleting an issue, with what to do instead",
     async () => {
       await git(wd, "rm", "-q", "issues/1.md");
       const r = await push(wd, "delete an issue");
       expect(!r.ok, "refused");
       expect(
-        /keep-comments \(built in\) refused refs\/heads\/main/.test(r.err),
+        /register\.ts's hook keepIssues refused refs\/heads\/main/.test(r.err),
         r.err,
       );
       expect(
-        /issues\/1\.md: .*set `deleted: true` in its front matter/.test(r.err),
+        /issues\/1\.md: issues are kept\. Set deleted: true in its front matter/.test(
+          r.err,
+        ),
         r.err,
       );
       expect(
-        /\[remote rejected\] HEAD -> main \(refused by keep-comments: /.test(
+        /\[remote rejected\] HEAD -> main \(refused by hook keepIssues: /.test(
           r.err,
         ),
         r.err,
@@ -326,8 +334,8 @@ export async function pushHooks(t: Helpers) {
       );
       const seen = new Set(got.runs.map((x) => `${x.hook}:${x.outcome}`));
       for (const k of [
-        "keep-comments:refuse",
-        "keep-comments:pass",
+        "keepIssues:refuse",
+        "keepIssues:pass",
         "echo:refuse",
         "noteDated:refuse",
         "thrower:threw",
@@ -368,12 +376,12 @@ export async function pushHooks(t: Helpers) {
       },
     });
   await check(
-    "push hooks judge write routes: deleting an issue through the files API is refused by keep-comments",
+    "push hooks judge write routes: deleting an issue through the files API is refused by keepIssues",
     async () => {
       const r = await files(writer, [{ path: "issues/2.md", delete: true }]);
       eq(r.status, 422, r.text);
       expect(
-        /githost's keep-comments \(built in\) refused refs\/heads\/main:\n {2}issues\/2\.md: .*deleted: true/.test(
+        /register\.ts's hook keepIssues refused refs\/heads\/main:\n {2}issues\/2\.md: .*deleted: true/.test(
           r.json.message ?? "",
         ),
         r.text,
@@ -430,7 +438,7 @@ export async function pushHooks(t: Helpers) {
         r.json.result?.content?.map((c) => c.text).join("\n") ?? r.text;
       expect(r.json.result?.isError === true, text);
       expect(
-        /keep-comments \(built in\) refused refs\/heads\/main/.test(text),
+        /register\.ts's hook keepIssues refused refs\/heads\/main/.test(text),
         text,
       );
     },
@@ -496,7 +504,14 @@ export async function pushHooks(t: Helpers) {
       });
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower", "keepReleases", "doneWhen"],
+        [
+          "noteDated",
+          "echo",
+          "thrower",
+          "keepReleases",
+          "doneWhen",
+          "keepIssues",
+        ],
         "registered from the API commit",
       );
       await git(wd, "pull", "-q", "--rebase", "origin", "main");
@@ -575,7 +590,14 @@ export async function pushHooks(t: Helpers) {
       });
       eq(
         got.registration?.hooks.map((h) => h.name),
-        ["noteDated", "echo", "thrower", "keepReleases", "doneWhen"],
+        [
+          "noteDated",
+          "echo",
+          "thrower",
+          "keepReleases",
+          "doneWhen",
+          "keepIssues",
+        ],
         "registered from the granted merge",
       );
       await git(wd, "pull", "-q", "--rebase", "origin", "main");
@@ -957,10 +979,19 @@ export async function pushHooks(t: Helpers) {
         )}`,
       );
       eq(comments[0]?.user.login, admin.name, "the comment's author");
+      // Marked as a mod's, linked at the version that ran, naming who landed it as who answers.
+      const line = (comments[0]?.body ?? "").split("\n\n");
       eq(
-        comments[0]?.body,
-        `<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>\n\nThe docs moved to ${head.slice(0, 7)}: how to use it`,
+        line[1],
+        `The docs moved to ${head.slice(0, 7)}: how to use it`,
         "the comment's body",
+      );
+      eq(
+        /^<sub>mod \[docsChanged\]\(http\S+\/blob\/[0-9a-f]{40}\/\.githost\/register\.ts\) in \S+, on push by (\S+) · (\S+) answers for it<\/sub>$/
+          .exec(line[0] ?? "")
+          ?.slice(1),
+        [writer.name, admin.name],
+        `the comment's mod line: ${line[0] ?? ""}`,
       );
       // The notice: the admin's inbox, reason hook, titled with what the hook said.
       type Thread = {
@@ -1091,8 +1122,11 @@ export async function pushHooks(t: Helpers) {
         )}`,
       );
       eq(
-        said.body,
-        `<sub>register.ts's hook built, on ${writer.name}'s push</sub>\n\nbuilt ${head.slice(0, 7)}`,
+        said.body.replace(
+          /^<sub>mod \[built\]\(\S+\) in \S+, on push by /,
+          "<sub>",
+        ),
+        `<sub>${writer.name} · ${admin.name} answers for it</sub>\n\nbuilt ${head.slice(0, 7)}`,
         "the comment file's text",
       );
       eq(said.user?.login, admin.name, "the comment file's author");

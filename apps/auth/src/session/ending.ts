@@ -20,7 +20,7 @@ type Cause =
   /** Its budget is spent. */
   | "budget"
   /** Its owner's Claude usage limit: asleep until it resets. */
-  | "claude-limit"
+  | "limit"
   /** Its machine stopped answering, or lost its session (a replaced or restarted machine). */
   | "machine-lost"
   /** It couldn't fetch a repository it works from (a clone or fetch failed). */
@@ -34,13 +34,13 @@ type Cause =
   /** No machine ever took its start. */
   | "never-taken"
   /** Its machine isn't signed in to Claude. */
-  | "claude-login"
+  | "credential"
   /** Its machine's disk is full. */
   | "disk-full"
   /** Its saved memory couldn't be restored or saved. */
   | "memory-failed"
   /** Claude refused its last turn for good. */
-  | "turn-failed"
+  | "turn-refused"
   /** Its machine refused to wake it, for a reason none of the above names. */
   | "wake-refused"
   /** Its start failed, for a reason none of the above names. */
@@ -55,17 +55,17 @@ const CAUSES: readonly Cause[] = [
   "revoked",
   "renewed",
   "budget",
-  "claude-limit",
+  "limit",
   "machine-lost",
   "fetch-failed",
   "role-unread",
   "no-machine",
   "machine-minutes",
   "never-taken",
-  "claude-login",
+  "credential",
   "disk-full",
   "memory-failed",
-  "turn-failed",
+  "turn-refused",
   "wake-refused",
   "start-failed",
   "ended",
@@ -82,7 +82,7 @@ interface Ending {
   /** A short sentence a person reads, lower case: "lost contact with its machine". */
   readonly why: string;
   /**
-   * Until when it waits (ms), for `claude-limit`: the session's `waitsUntil`, the same instant. The
+   * Until when it waits (ms), for `limit`: the session's `waitsUntil`, the same instant. The
    * page says the time in the reader's zone.
    */
   readonly until: number | null;
@@ -97,17 +97,8 @@ const MAX_DETAIL = 200;
 const FOLD_MS = 15 * 60_000;
 const FOLD_AT = 3;
 
-/** Causes nobody asked for that githost answers by waking it again itself. */
-const ASKED: ReadonlySet<Cause> = new Set([
-  "stopped",
-  "stop-unconfirmed",
-  "retired",
-  "revoked",
-  "renewed",
-]);
-
 /** Whether ends of this cause may fold into one line: only what nobody asked for. */
-const folds = (cause: Cause): boolean => !ASKED.has(cause);
+const folds = (cause: Cause): boolean => !TABLE[cause].asked;
 
 /**
  * The runner's text read for a cause, first match wins: the fallback for a runner that reports
@@ -115,8 +106,8 @@ const folds = (cause: Cause): boolean => !ASKED.has(cause);
  */
 const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
   [/budget (is )?spent|out of budget/i, "budget"],
-  [/usage limit|weekly limit|hit your .*limit|rate limit/i, "claude-limit"],
-  [/not logged in|claude login/i, "claude-login"],
+  [/usage limit|weekly limit|hit your .*limit|rate limit/i, "limit"],
+  [/not logged in|claude login/i, "credential"],
   // Before fetch-failed: a role's guide that couldn't be fetched is its role, not its repository.
   [/role'?s guide|^role: /i, "role-unread"],
   [
@@ -132,7 +123,7 @@ const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
   ],
   [/disk is (nearly )?full|no space left/i, "disk-full"],
   [/memory .*(restore|save)|(restore|save) .*memory/i, "memory-failed"],
-  [/its last turn failed|API Error/i, "turn-failed"],
+  [/its last turn failed|API Error/i, "turn-refused"],
 ];
 
 const causeOfText = (text: string): Cause | null =>
@@ -167,7 +158,7 @@ function sentence(
       return "ended for a fresh session" + by(who);
     case "budget":
       return "ran out of budget";
-    case "claude-limit":
+    case "limit":
       return waking
         ? "out of Claude usage"
         : "out of Claude usage, and no longer woken by itself";
@@ -187,13 +178,13 @@ function sentence(
       return "its owner's machine minutes are used up";
     case "never-taken":
       return "no machine picked it up";
-    case "claude-login":
+    case "credential":
       return "its machine isn't signed in to Claude";
     case "disk-full":
       return "its machine's disk is full";
     case "memory-failed":
       return "couldn't restore or save its memory";
-    case "turn-failed":
+    case "turn-refused":
       return "Claude refused its last turn";
     case "wake-refused":
       return "its machine wouldn't wake it";
@@ -204,8 +195,90 @@ function sentence(
   }
 }
 
+/** The one act a failure told to a person asks: start it again, sign in, fund it, or look at billing. */
+type Act = "start" | "login" | "fund" | "billing";
+
+/** A failure as a person is told it (a notice to whoever answers for the agent): its words and its act. */
+interface Told {
+  /** Someone asked for it (stopped, retired, revoked, renewed): githost doesn't wake it again itself. */
+  readonly asked: boolean;
+  /**
+   * What went wrong, lower case, after the agent's name ("couldn't fetch its repository"); null when
+   * it was githost's own failure, or one this table doesn't know: the line then says githost
+   * couldn't run it, and the runner's own text stays on the agent's session (program#393).
+   */
+  readonly words: string | null;
+  readonly act: Act;
+}
+
+/**
+ * Each cause's properties: whether it was asked for, and what a person is told of it, in words
+ * without lease, container or machine in them. A Claude login and a spent budget are theirs to put
+ * right; what githost failed at (no runner took it, contact lost) is githost's, said once in the
+ * line's own words. Which cause a moment is stays momentEnding's, read from the same table.
+ */
+const TABLE: Readonly<Record<Cause, Told>> = {
+  stopped: { asked: true, words: null, act: "start" },
+  "stop-unconfirmed": { asked: true, words: null, act: "start" },
+  retired: { asked: true, words: null, act: "start" },
+  revoked: { asked: true, words: "its access was revoked", act: "start" },
+  renewed: { asked: true, words: null, act: "start" },
+  budget: { asked: false, words: "ran out of budget", act: "fund" },
+  limit: {
+    asked: false,
+    words: "is out of Claude usage",
+    act: "start",
+  },
+  "machine-lost": { asked: false, words: null, act: "start" },
+  "fetch-failed": {
+    asked: false,
+    words: "couldn't fetch its repository",
+    act: "start",
+  },
+  "role-unread": {
+    asked: false,
+    words: "couldn't read its role",
+    act: "start",
+  },
+  "no-machine": { asked: false, words: null, act: "start" },
+  "machine-minutes": {
+    asked: false,
+    words: "has used up its owner's runner minutes",
+    act: "billing",
+  },
+  "never-taken": { asked: false, words: null, act: "start" },
+  credential: {
+    asked: false,
+    words: "can't use your Claude login",
+    act: "login",
+  },
+  "disk-full": { asked: false, words: "ran out of disk space", act: "start" },
+  "memory-failed": {
+    asked: false,
+    words: "couldn't restore or save its memory",
+    act: "start",
+  },
+  "turn-refused": {
+    asked: false,
+    words: "had its last turn refused by Claude",
+    act: "start",
+  },
+  "wake-refused": { asked: false, words: null, act: "start" },
+  "start-failed": { asked: false, words: null, act: "start" },
+  ended: { asked: false, words: null, act: "start" },
+};
+
+/**
+ * What a person is told of a moment's failure: its cause as momentEnding reads it (the runner's
+ * reported cause, else its text), from the table. Raw text never reaches the line.
+ */
+function toldOf(m: MomentFacts): Told {
+  return TABLE[momentEnding(m)?.cause ?? "start-failed"];
+}
+
+/** The one act beside a cause: `waking`, githost starts it again by itself. */
 function nextOf(cause: Cause, waking: boolean): Next {
-  if (ASKED.has(cause)) return "none";
+  if (TABLE[cause].asked) return "none";
   if (cause === "budget") return "fund";
   return waking ? "wait" : "restart";
 }
@@ -220,8 +293,8 @@ function ending(
   return {
     cause,
     why: sentence(cause, who, text, waking),
-    until: cause === "claude-limit" && waking ? until : null,
-    detail: ASKED.has(cause) && text === "" ? null : detailOf(text),
+    until: cause === "limit" && waking ? until : null,
+    detail: TABLE[cause].asked && text === "" ? null : detailOf(text),
     next: nextOf(cause, waking),
   };
 }
@@ -278,7 +351,7 @@ function endingOf(f: EndingFacts): Ending | null {
     return ending("budget", null, "", null, false);
   if (f.state !== "asleep") return null;
   if (f.waitsUntil !== null)
-    return ending("claude-limit", null, "", f.waitsUntil, true);
+    return ending("limit", null, "", f.waitsUntil, true);
   if (f.wakeRefused === null) return null;
   const text = f.wakeRefused.replace(/^failed: /, "");
   // A turn the model proxy refused for a spent budget waits on funds, whatever the runner called it:
@@ -296,7 +369,7 @@ function endingOf(f: EndingFacts): Ending | null {
   if (turn.test(text)) {
     const rest = text.replace(turn, "");
     return ending(
-      causeOfText(rest) === "claude-limit" ? "claude-limit" : "turn-failed",
+      causeOfText(rest) === "limit" ? "limit" : "turn-refused",
       null,
       rest,
       null,
@@ -353,11 +426,10 @@ function momentEnding(m: MomentFacts): Ending | null {
   const text = m.detail ?? "";
   const fromText = (fallback: Cause, waking = false): Ending =>
     ending(causeOfText(text) ?? fallback, m.by, text, m.until, waking);
-  if (m.moment === "waiting")
-    return ending("claude-limit", null, text, m.until, true);
+  if (m.moment === "waiting") return ending("limit", null, text, m.until, true);
   if (m.moment === "failed")
     return m.why === "turn"
-      ? fromText("turn-failed")
+      ? fromText("turn-refused")
       : m.why === "wake-refused"
         ? fromText("wake-refused")
         : fromText("start-failed");
@@ -388,7 +460,7 @@ function momentEnding(m: MomentFacts): Ending | null {
   }
 }
 
-export type { Cause, Ending, EndingFacts, MomentFacts, Next };
+export type { Act, Cause, Ending, EndingFacts, MomentFacts, Next, Told };
 export {
   CAUSES,
   FOLD_AT,
@@ -400,4 +472,6 @@ export {
   folds,
   isCause,
   momentEnding,
+  nextOf,
+  toldOf,
 };

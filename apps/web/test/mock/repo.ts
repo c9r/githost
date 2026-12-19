@@ -3,7 +3,9 @@
 // repository's view (GET /) and its refs (GET /refs); RepoService answers the code reads
 // (POST /code/:action) in the engine's shapes. A caller with no seal is refused the view as repo
 // refuses a private repository (404). Its types are stripped before Miniflare loads it, so it
-// imports nothing but the runtime.
+// imports nothing but the runtime and types.
+import type * as Audit from "@githost/lib/audit";
+import type { Listing } from "@githost/repo/tenant";
 
 const H = 3600_000;
 const NO_REACTIONS = {
@@ -1498,6 +1500,7 @@ const pull = (
     closedAt: o.merged === true ? o.at : null,
     mergedAt: o.merged === true ? o.at : null,
   }),
+  headCopy: null,
   maintainerCanModify: true,
   merged:
     o.merged === true
@@ -1770,6 +1773,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   conclusion: "failure",
   suiteId: runId,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,
@@ -2067,7 +2071,20 @@ function ciAnswer(url: URL): Response | undefined {
             Number(url.searchParams.get("attempt") ?? r.attempt) <= r.attempt
               ? ciJobs
               : [];
-          return json({ items, next: null, total: items.length });
+          const failed = items.filter((j) => j.conclusion === "failure");
+          return json({
+            items,
+            next: null,
+            total: items.length,
+            states: {
+              failed: failed.length,
+              canceled: items.filter((j) => j.conclusion === "cancelled")
+                .length,
+              running: items.filter((j) => j.status === "in_progress").length,
+              waiting: items.filter((j) => j.status === "queued").length,
+            },
+            failing: failed.map(({ checkId, name }) => ({ checkId, name })),
+          });
         })();
   }
   // The checks at main's tip: the build and test jobs, and lint, which someone reported.
@@ -2403,6 +2420,7 @@ export class RepoDomain {
         autoMerge: null,
         canMerge: false,
         canAutoMerge: false,
+        codeOwners: null,
       });
     }
     // The pull requests a commit landed in: a1… merged as #3.
@@ -2516,6 +2534,7 @@ export class RepoDomain {
         // Through the queue, not by this caller (the merge_queue blocker is scope "you").
         canMerge: !conflict && p.number !== 2,
         canAutoMerge: true,
+        codeOwners: null,
       });
     }
     // main's merge queue: #2 in line, queued by ada.
@@ -3336,6 +3355,7 @@ export class RepoDomain {
           ],
           total: 1,
         },
+        unresolved: 1,
         threads: {
           items: [
             {
@@ -3590,7 +3610,37 @@ export class RepoDomain {
             i.labels.some((l) => (l as { name: string }).name === lbl)) &&
           (who === null || i.assignees.includes(Number(who))),
       );
-      return listed(shown, (i) => i.state, url.searchParams.get("state"));
+      // With `files`, atlas's issue files join as the issues they are, under their numbers (31…),
+      // as repo's merged list has them: none carries a label or an assignee, and Ada opened them.
+      const files =
+        url.searchParams.get("files") === "true" &&
+        lbl === null &&
+        (who === null || who === "none")
+          ? [...BOARD_CARDS].map(([path, card], i) => ({
+              ...issue(
+                31 + i,
+                /title: (.*)/.exec(card.text)?.[1] ?? path,
+                ADA,
+                {
+                  state: /state: done/.test(card.text) ? "closed" : "open",
+                  at: now - (10 + i) * H,
+                },
+              ),
+              file: {
+                path,
+                branch: null,
+                author: null,
+                assignees: [],
+                column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
+                truncated: false,
+              },
+            }))
+          : [];
+      return listed(
+        [...shown, ...files],
+        (i) => i.state,
+        url.searchParams.get("state"),
+      );
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
@@ -3705,14 +3755,20 @@ export class RepoDomain {
               : { queue: null, queueEntry: null, queueRequired: false }),
           });
     }
-    // The ref log, newest first below `before` (one ref's with `ref`), as repo's GET /log pages it:
+    // The ref log, newest first below `before` (one ref's with `ref`, branches' and tags' with `work`), as repo's GET /log pages it:
     // a full page's `next` is its last seq.
     if (request.method === "GET" && url.pathname === "/log") {
       const before = Number(url.searchParams.get("before") ?? Infinity);
       const limit = Number(url.searchParams.get("limit") ?? "100");
       const ref = url.searchParams.get("ref");
+      const work = url.searchParams.get("work") === "true";
       const items = atlasLog()
-        .filter((u) => u.seq < before && (ref === null || u.ref === ref))
+        .filter(
+          (u) =>
+            u.seq < before &&
+            (ref === null || u.ref === ref) &&
+            (!work || /^refs\/(heads|tags)\//.test(u.ref)),
+        )
         .slice(0, limit);
       return json({
         items,
@@ -3992,6 +4048,82 @@ const SCOUT = 2 ** 40 + 2;
 const LOOKOUT = 2 ** 40 + 14;
 const COURIER = 2 ** 40 + 15;
 
+const LEDGER = 2 ** 40 + 5;
+const teamRow = (
+  accountId: number,
+  login: string,
+  depth: number,
+  rest: Partial<Listing.Listed> = {},
+): Listing.Listed => ({
+  accountId,
+  login,
+  name: login,
+  createdAt: now - 90 * H,
+  path: accountId.toString(16).padStart(16, "0"),
+  depth,
+  creatorId: 101,
+  headId: 101,
+  created: 0,
+  revokedAt: null,
+  retiredAt: null,
+  goalWithheld: false,
+  run: { state: "none", since: null, session: null },
+  goal: null,
+  stop: null,
+  incident: null,
+  spend: null,
+  choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  status: null,
+  changedAt: now - H,
+  saidAt: now - 90 * H,
+  readyForYou: false,
+  statusWithheld: false,
+  creatorLeft: false,
+  ...rest,
+});
+/**
+ * ada's agents in tree order: builder-1 on atlas#3, which she reads; helper, naming a file in a
+ * repository she doesn't, which the page leaves out; below it one with a long name, whose statuses
+ * she may not read; ledger-bot, which she stopped, with two below it the page doesn't hold; old-bot,
+ * revoked.
+ */
+const TEAM: readonly Listing.Listed[] = [
+  teamRow(BUILDER, "builder-1", 0, {
+    created: 2,
+    run: { state: "running", since: now - 3 * H, session: "s1" },
+    status: {
+      id: 41,
+      text: "Large files stream now.",
+      issue: { repo: "acceptance/atlas", repoId: 7, number: 3 },
+      at: now - H,
+    },
+  }),
+  teamRow(2 ** 40 + 4, "helper", 1, {
+    creatorId: BUILDER,
+    created: 1,
+    status: {
+      id: 39,
+      text: "Reading.",
+      issue: { repo: "secret/vault", repoId: 99, path: "issues/hidden.md" },
+      at: now - 50 * H,
+    },
+  }),
+  teamRow(2 ** 40 + 6, "fold-diacritics-in-lookups", 2, {
+    creatorId: 2 ** 40 + 4,
+    statusWithheld: true,
+  }),
+  teamRow(LEDGER, "ledger-bot", 1, {
+    creatorId: BUILDER,
+    created: 2,
+    stop: { at: now - 20 * H, by: "ada", why: "the ledger moved to books" },
+  }),
+  teamRow(2 ** 40 + 3, "old-bot", 0, { revokedAt: now - 40 * H }),
+];
+const BELOW_LEDGER: readonly Listing.Listed[] = [
+  teamRow(2 ** 40 + 7, "csv-reader", 2, { creatorId: LEDGER }),
+  teamRow(2 ** 40 + 8, "csv-writer", 2, { creatorId: LEDGER }),
+];
+
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
@@ -4008,6 +4140,9 @@ const TENANTS: Record<
     // Who the viewer (ada, the owner) is to the org, for the Projects tab's New project.
     if (method === "GET" && url.pathname === "/projects/standing")
       return json({ standing: "owner" });
+    // A comment box's read of an agent: ada reads atlas, and her agent isn't let in there.
+    if (method === "GET" && url.pathname === "/reach/mentioned")
+      return json({ reads: true, works: false, writes: true });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&
@@ -4297,6 +4432,9 @@ const TENANTS: Record<
             next: null,
             trimmed: false,
           });
+    // The org's audit log: ada accepts an invitation, gives scout Write on one branch, takes it from core.
+    if (method === "GET" && url.pathname === "/audit")
+      return json(auditPage(now));
     // The teams granted atlas: core, to write.
     if (method === "GET" && url.pathname === "/reach/repos/7/teams")
       return json({
@@ -4336,13 +4474,38 @@ const TENANTS: Record<
           ? body.slugs
           : [];
       const known = [
-        { slug: "core", teamId: 1 },
-        { slug: "reviewers", teamId: 2 },
+        { slug: "core", teamId: 1, name: "Core" },
+        { slug: "reviewers", teamId: 2, name: "Reviewers" },
+        // Made a moment ago by the Teams tab's New team.
+        { slug: "triage", teamId: 3, name: "Triage" },
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
+    // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
+    if (
+      method === "GET" &&
+      /^\/reach\/team-slugs\/[^/]+\/repos$/.test(url.pathname)
+    )
+      return json({
+        repos: url.pathname.includes("/core/")
+          ? [
+              {
+                repoId: 7,
+                name: "atlas",
+                visibility: "public",
+                description: null,
+                defaultBranch: "main",
+                createdAt: now,
+                updatedAt: now,
+                pushedAt: now,
+                role: "write",
+              },
+            ]
+          : [],
+        next: null,
+      });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
     // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
@@ -4448,6 +4611,16 @@ const TENANTS: Record<
     return undefined;
   },
   t101: (method, url) => {
+    // Her agents as they started one another (/agents/tree), or those below one.
+    if (method === "GET" && url.pathname === "/agents/listing")
+      return json({
+        agents:
+          url.searchParams.get("below") === String(LEDGER)
+            ? BELOW_LEDGER
+            : TEAM,
+        next: null,
+        total: null,
+      } satisfies Listing.Page);
     // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
     // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")
@@ -4483,7 +4656,7 @@ const TENANTS: Record<
       });
     // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
-    // atlas#3 with two guesses, the first answered; back at work after waiting on its limit; an
+    // atlas#3; back at work after waiting on its limit; an
     // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
     if (
       method === "GET" &&
@@ -4521,7 +4694,6 @@ const TENANTS: Record<
         mins: number,
         text: string,
         issue: { repoId: number; number: number } | null,
-        assuming: string[],
       ) => ({
         id,
         at: at + mins * 60_000,
@@ -4533,7 +4705,6 @@ const TENANTS: Record<
           agentId: BUILDER,
           text,
           issue,
-          assuming,
           session: "s2",
           removed: null,
           sessionNow: null,
@@ -4568,7 +4739,6 @@ const TENANTS: Record<
         15,
         "Making a note\u2019s link open the file it names, at its line",
         { repoId: 7, number: 3 },
-        [],
       );
       return json({
         latest: newest.status,
@@ -4594,9 +4764,7 @@ const TENANTS: Record<
             at + 11 * 60_000 + 3_600_000,
             null,
           ),
-          status("st1", 10, "Making the index load faster", null, [
-            "The cache is cold on each deploy",
-          ]),
+          status("st1", 10, "Making the index load faster", null),
           // s1 renewed into s2, the session running now, on auth's clock (mock/auth-worker.ts).
           moment(
             "se1",
@@ -4782,6 +4950,9 @@ export class TenantDomain {
           next: null,
           count: { n: 1, of: "public" },
         });
+      // hopper's only repository is private: a stranger lists none, as her Tenant answers.
+      if (this.name === "t103" && url.pathname === "/directory/repos")
+        return json({ repos: [], next: null, count: { n: 0, of: "public" } });
       return json({ type: "not-found", message: "Not Found" }, 404);
     }
     const body: unknown =
@@ -4864,7 +5035,7 @@ const threads = [
       title: "Empty input crashes parse()",
       url: "/repos/7/issues/5",
     },
-    reason: "mention",
+    reason: "comment",
     unread: false,
     ago: 5,
     actor: 102,
@@ -5223,4 +5394,74 @@ export class RunnerQueueDomain {
       jobsPrunedBefore: null,
     });
   }
+}
+
+/** A page of the org's audit log as its Tenant answers it, newest first. */
+function auditPage(now: number): Audit.Page {
+  const atlas = { kind: "repository", id: 7 } as const;
+  const read = { role: "read", refs: null, paths: null };
+  const entry = (
+    seq: number,
+    act: string,
+    def: Pick<Audit.Entry, "what" | "who" | "on" | "before" | "after">,
+  ): Audit.Listed => ({
+    seq,
+    origin: null,
+    names: [
+      { id: 101, name: "ada" },
+      { id: 103, name: "hopper" },
+      { id: SCOUT, name: "acceptance/scout" },
+    ],
+    teams: [{ id: 1, name: "core" }],
+    repository: "atlas",
+    entry: {
+      v: 1,
+      act,
+      at: now - (5 - seq) * H,
+      by: {
+        kind: "user",
+        id: act === "accept" ? 103 : 101,
+        owner: null,
+        chain: [],
+      },
+      admin: false,
+      through: { kind: "signed-in", id: null, session: null },
+      from: null,
+      ...def,
+    },
+  });
+  const hopper = { kind: "account", id: 103 } as const;
+  return {
+    entries: [
+      entry(4, "take", {
+        what: "role",
+        who: { kind: "team", id: 1 },
+        on: atlas,
+        before: { ...read, role: "write" },
+        after: null,
+      }),
+      entry(3, "limit", {
+        what: "role",
+        who: { kind: "account", id: SCOUT },
+        on: atlas,
+        before: read,
+        after: { role: "write", refs: ["refs/heads/feature/*"], paths: null },
+      }),
+      entry(2, "accept", {
+        what: "role",
+        who: hopper,
+        on: atlas,
+        before: null,
+        after: read,
+      }),
+      entry(1, "accept", {
+        what: "invitation",
+        who: hopper,
+        on: atlas,
+        before: read,
+        after: null,
+      }),
+    ],
+    next: null,
+  };
 }

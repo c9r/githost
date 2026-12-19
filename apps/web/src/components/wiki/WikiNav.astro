@@ -1,0 +1,44 @@
+---
+/**
+ * A wiki's navigation (design: program projects/design/wiki, w1): its `_Sidebar` read as /docs reads
+ * its sections (lib/wiki.ts sidebarNav), or its pages by title where it has none. A heading is a
+ * group, a link a page, and a nested list a section that opens, open where it holds the page being
+ * read, with githost's own disclosure chevron at the row's end. The current page is marked as /docs
+ * marks it. Shown as the left column from 1024px, and inside "Pages" on narrower screens, as the
+ * docs' Contents.
+ */
+import { holds, type NavGroup, type NavItem } from "../../lib/wiki";
+
+interface Props {
+  groups: NavGroup[];
+  current: string;
+  /** Tells the two copies' landmarks and heading ids apart. */
+  id: string;
+}
+const { groups, current, id } = Astro.props;
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const here = (i: NavItem) => (i.name === current ? "page" : undefined);
+---
+<nav class="docs-nav wk-nav" aria-label={id === "side" ? "Wiki" : "Wiki pages"}>
+  {groups.map((g, n) => (
+    <div class:list={["docs-nav-group", { "wk-first": g.label === undefined }]}>
+      {g.label !== undefined && <h2 id={`${id}-${slug(g.label)}-${String(n)}`}>{g.label}</h2>}
+      <ul>
+        {g.items.map((i) => i.kids.length === 0 ? (
+          <li>{i.href === "" ? <span class="wk-label">{i.label}</span> : <a href={i.href} aria-current={here(i)}>{i.label}</a>}</li>
+        ) : (
+          <li>
+            <details class="wk-fold" open={holds(i, current)}>
+              <summary>{i.href === "" ? <span class="wk-label">{i.label}</span> : <a href={i.href} aria-current={here(i)}>{i.label}</a>}</summary>
+              <ul>
+                {i.kids.map((k) => (
+                  <li>{k.href === "" ? <span class="wk-label">{k.label}</span> : <a href={k.href} aria-current={here(k)}>{k.label}</a>}</li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ))}
+</nav>

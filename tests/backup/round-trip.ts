@@ -3,13 +3,15 @@
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)
 // and compare, and compare the accounts. Returns problems as readable lines.
+import { STRAY, STRAY_ROWS } from "./stray.ts";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   backupAll,
   client,
   exportAccounts,
   exportRepo,
+  localPath,
   regrant,
   restoreAll,
   restoreRepo,
@@ -146,6 +148,67 @@ function differences(
   );
 }
 
+/**
+ * A repository's wiki (program#395), from its first page through export, verify and restore: every file
+ * of its export comes whole, who has access left to its repository, and its page is in the copy.
+ */
+async function wikiCopied(
+  base: string,
+  admin: ReturnType<typeof client>,
+  hal: string,
+  work: string,
+): Promise<string[]> {
+  const text = "A page kept in a backup.\n";
+  const halC = client(base, hal);
+  await halC.json("POST", "/api/v3/user/repos", { body: { name: "kept" } });
+  const r = await fetch(base + "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${hal}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "save_wiki_page",
+        arguments: {
+          repo: "hal/kept",
+          page: "Home",
+          content: text,
+          base: null,
+        },
+      },
+    }),
+  });
+  const said = await r.text();
+  if (!r.ok) return [`the wiki's first page: ${String(r.status)} ${said}`];
+  const dir = join(work, "export-wiki");
+  const contents = await exportRepo(admin, "hal/kept.wiki", dir);
+  const problems = (await verifyExport(dir)).map(
+    (p) => `the wiki's export: ${p}`,
+  );
+  if (contents.keys === undefined)
+    problems.push("the wiki's export stopped before its keys");
+  const grants = JSON.parse(readFileSync(join(dir, "grants.json"), "utf8")) as {
+    collaborators: unknown[];
+    teams: unknown[];
+  };
+  if (grants.collaborators.length + grants.teams.length > 0)
+    problems.push(`the wiki's export has grants: ${JSON.stringify(grants)}`);
+  await restoreRepo(admin, dir, "hal/kept-copy");
+  const page = await halC.json<{ content: string }>(
+    "GET",
+    "/api/v3/repos/hal/kept-copy/contents/Home.md",
+  );
+  const got = Buffer.from(page.content, "base64").toString("utf8");
+  if (got !== text)
+    problems.push(`the wiki's page came back as ${JSON.stringify(got)}`);
+  return problems;
+}
+
 export async function exportRestoreCheck({
   base,
   admin,
@@ -185,6 +248,30 @@ export async function exportRestoreCheck({
   process.stderr.write(
     `[export] upa: ${rows} rows in ${Object.keys(contents.tables).length} tables, ${contents.objects.length} objects, ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
+  // A table githost doesn't know (stray.ts) came whole, and the restores below leave it in the copy.
+  if (contents.tables[STRAY]?.rows !== STRAY_ROWS)
+    problems.push(
+      `${STRAY}: ${String(contents.tables[STRAY]?.rows)} rows came, not ${String(STRAY_ROWS)}`,
+    );
+  // Git's own checksum holds for every pack githost sent, and a repeat export links them all.
+  const packs = contents.objects.filter((o) => o.path.startsWith("packs/"));
+  if (packs.length === 0 || contents.damaged !== undefined)
+    problems.push(
+      `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
+    );
+  const repeat = join(work, "export-upa-again");
+  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
+  const links = second.objects.filter(
+    (o) =>
+      o.path.startsWith("packs/") &&
+      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  ).length;
+  if (links !== packs.length)
+    problems.push(
+      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+    );
+  for (const b of await verifyExport(repeat))
+    problems.push(`the repeat export isn't whole: ${b}`);
   const bad = await verifyExport(dir);
   if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 
@@ -341,6 +428,8 @@ export async function exportRestoreCheck({
   }
 
   if ((b.accounts ?? 0) === 0) problems.push("backup: no accounts exported");
+  // After the instance's backup: restore-all can't put a wiki back in its repository yet.
+  problems.push(...(await wikiCopied(base, c, hal.token, work)));
 
   // A second, empty instance: the whole backup restored onto it, accounts first. Nobody there has
   // a credential until an administrator gives one, so each principal gets a new token (rotation).

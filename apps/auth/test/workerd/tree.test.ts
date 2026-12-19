@@ -627,6 +627,12 @@ describe("retiring an agent", () => {
         await state.storage.put("work", 2);
       },
     );
+    await runInDurableObject(
+      env.RepoDomain.getByName("r22"),
+      async (_instance, state) => {
+        await state.storage.put("unreached", true);
+      },
+    );
     // A stranger is refused; the owner retires it, at once for its credentials.
     expect(
       (await call(agentStub(lead.id), "agent", "POST", "/retire", {})).status,
@@ -730,6 +736,16 @@ describe("retiring an agent", () => {
     };
     expect(await visits(21)).toEqual([handBack, handBack]);
     expect(await visits(22)).toEqual([handBack, handBack]);
+
+    // And the person heard once what came to them, and what couldn't.
+    const told = (await sentTo(env.InboxDomain, "i" + String(person)))
+      .map((sent) => JSON.stringify(sent.body))
+      .filter((body) => body.includes("was retired"));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain(
+      "mona/lead was retired: 2 open items were handed to you; 1 item in a " +
+        "repository you can't reach was left unassigned; 1 agent it made reports to you now",
+    );
 
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");
@@ -1285,15 +1301,6 @@ describe("an organization's agents whose creator leaves", () => {
     const workerId = field(await below.json<unknown>(), "agent", "accountId");
     if (typeof workerId !== "number") throw new Error("no worker");
 
-    const stopped = async (): Promise<unknown> => {
-      const list = await call(stubOf("org"), "stranger", "GET", "/agents");
-      const agents = field(list.body, "agents");
-      return Array.isArray(agents)
-        ? agents
-            .filter((a: unknown) => field(a, "creatorLeft") === true)
-            .map((a: unknown) => field(a, "key", "name"))
-        : undefined;
-    };
     const tree = async (id: number): Promise<unknown> =>
       field(
         (await call(agentStub(id), "stranger", "GET", "/tree")).body,
@@ -1306,12 +1313,10 @@ describe("an organization's agents whose creator leaves", () => {
         ? rows.map((n: unknown) => [field(n, "title"), field(n, "url")])
         : undefined;
     };
-    expect(await stopped()).toEqual([]);
     expect(await tree(workerId)).toBeNull();
 
     await setMembers("org", ["stranger"], []);
     await leave(1_000);
-    expect(await stopped()).toEqual(["lead", "worker"]);
     const why = { reason: "creator_left", orgId: ACCOUNTS.org };
     expect([await tree(lead.id), await tree(workerId)]).toEqual([why, why]);
     const org = "octo-org";
@@ -1338,7 +1343,6 @@ describe("an organization's agents whose creator leaves", () => {
     for (const id of [lead.id, lead.id, workerId, ACCOUNTS.org])
       await runDurableObjectAlarm(agentStub(id));
     expect([await tree(lead.id), await tree(workerId)]).toEqual([null, null]);
-    expect(await stopped()).toEqual([]);
     // Nobody's agent stops when someone who headed none leaves.
     await leave(2_000);
     expect(await notices()).toEqual(told);

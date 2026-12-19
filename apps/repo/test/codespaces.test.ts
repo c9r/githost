@@ -3,7 +3,9 @@
 // account's object answers only auth's claim for that very account and a repository's only Repo's, and a
 // start's read gets boxes by GitHub's visibility, with none for a secret that has a place. Every value here
 // is made up.
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type * as KeyPlace from "@githost/lib/key-place";
 import { openBox } from "@githost/lib/sealed-box";
@@ -380,6 +382,9 @@ describe("an account's codespace secrets", () => {
       "GITHOST_API",
       "GITHOSTD_DOOR_KEY",
       "claude_env_file",
+      // What a program reads for something else: lib's one rule refuses it as a value is set.
+      "LD_PRELOAD",
+      "HTTPS_PROXY",
     ])
       expect(
         (
@@ -455,5 +460,262 @@ describe("a repository's codespace secrets", () => {
         start.body.secrets[0]?.box ?? "",
       ),
     ).toBe(VALUE);
+  });
+});
+
+describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS.md §9)", () => {
+  const AGENT = 2 ** 40 + 11;
+  const OTHER = 2 ** 40 + 12;
+
+  /** A person's own account, on auth's `codespaces-user` claim. */
+  async function person() {
+    const id = fresh();
+    const name = "a" + String(id);
+    const token = await claim("auth", "codespaces-user", id);
+    const put = (secret: string, body: Record<string, unknown>) =>
+      call<Codespaces.PutAnswer>(name, token, "PUT", "/secrets/" + secret, {
+        by: id,
+        ...body,
+      });
+    const start = async (agentId: number | null, repoId: number | null = 501) =>
+      (
+        await call<Codespaces.StartAnswer>(
+          name,
+          await claim("api", "codespaces-start", 1),
+          "POST",
+          "/start",
+          { repoId, private: false, agentId },
+        )
+      ).body.secrets;
+    const use = async (secret: string, agentId: number, repoId = 501) =>
+      (
+        await call<Codespaces.UseAnswer>(
+          name,
+          await claim("api", "codespaces-start", 1),
+          "POST",
+          "/use",
+          { name: secret, repoId, private: false, agentId },
+        )
+      ).body;
+    return { id, name, token, put, start, use };
+  }
+
+  it("starts the model login for all their agents, held back to Anthropic's API, and anything else for none", async () => {
+    const p = await person();
+    const key = await p.put("ANTHROPIC_API_KEY", {
+      value: { value: "sk-ant-api03-" + "k".repeat(40) },
+      selected: [501],
+    });
+    expect(key.status, JSON.stringify(key.body)).toBe(201);
+    expect(key.body.secret).toMatchObject({
+      agents: "all",
+      place: {
+        hosts: ["api.anthropic.com"],
+        headers: [{ header: "x-api-key", how: "bare" }],
+      },
+    });
+    const other = await p.put("CLOUDFLARE_API_TOKEN", {
+      value: { value: VALUE },
+      selected: [501],
+    });
+    expect(other.body.secret).toMatchObject({
+      agents: "selected",
+      place: null,
+    });
+    // Only the model login reaches an agent, as a stand-in to be: no box, a shape.
+    const got = await p.start(AGENT);
+    expect(got.map((s) => s.name)).toEqual(["ANTHROPIC_API_KEY"]);
+    expect(got[0]).toMatchObject({ box: null });
+    expect(got[0]?.shape?.prefix).toBe("sk-ant-api03-");
+    // Saying otherwise in the same PUT is the setter's choice.
+    const plain = await p.put("ANTHROPIC_AUTH_TOKEN", {
+      value: { value: VALUE },
+      agents: "all",
+      place: null,
+      selected: [501],
+    });
+    expect(plain.body.secret).toMatchObject({ agents: "all", place: null });
+  });
+
+  it("gives a secret to the agents chosen, and a start or a use to no other", async () => {
+    const p = await person();
+    await p.put("CLOUDFLARE_API_TOKEN", {
+      value: { value: VALUE },
+      selected: [501],
+      selectedAgents: [AGENT],
+      place: WHERE,
+    });
+    expect((await p.start(AGENT)).map((s) => s.name)).toEqual([
+      "CLOUDFLARE_API_TOKEN",
+    ]);
+    expect(await p.start(OTHER)).toEqual([]);
+    // The key door's ask: the box while it applies to that start, refused from the moment it doesn't.
+    const may = await p.use("CLOUDFLARE_API_TOKEN", AGENT);
+    expect(may).toMatchObject({ may: true, place: WHERE });
+    if (!may.may) throw new Error("refused");
+    expect(
+      await opened(
+        { kind: "account", accountId: p.id },
+        "CLOUDFLARE_API_TOKEN",
+        may.box,
+      ),
+    ).toBe(VALUE);
+    expect(await p.use("CLOUDFLARE_API_TOKEN", OTHER)).toMatchObject({
+      may: false,
+    });
+    expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT, 999)).toMatchObject({
+      may: false,
+    });
+    await call(
+      p.name,
+      p.token,
+      "DELETE",
+      "/secrets/CLOUDFLARE_API_TOKEN/agents/" + String(AGENT),
+    );
+    expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
+      may: false,
+    });
+    // Given again, then no longer held back: a use is refused (its value reaches a machine only at a start).
+    await call(p.name, p.token, "PUT", "/secrets/CLOUDFLARE_API_TOKEN/agents", {
+      agentIds: [AGENT],
+    });
+    expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
+      may: true,
+    });
+    await p.put("CLOUDFLARE_API_TOKEN", { place: null });
+    expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
+      may: false,
+    });
+    const listed = await call<Codespaces.SelectedAgents>(
+      p.name,
+      p.token,
+      "GET",
+      "/secrets/CLOUDFLARE_API_TOKEN/agents",
+    );
+    expect(listed.body).toEqual({ totalCount: 1, agentIds: [AGENT] });
+  });
+
+  it("says which secrets an agent uses, and gives a newly made one the named secrets in one call", async () => {
+    const p = await person();
+    await p.put("ANTHROPIC_API_KEY", {
+      value: { value: VALUE },
+      selected: [501],
+    });
+    await p.put("DEPLOY", {
+      value: { value: VALUE },
+      selected: [501],
+      selectedAgents: [AGENT],
+    });
+    await p.put("OTHER", { value: { value: VALUE }, selected: [501] });
+    const forAgent = async (agentId: number) =>
+      (
+        await call<Codespaces.AgentSecrets>(
+          p.name,
+          p.token,
+          "GET",
+          "/agents/" + String(agentId),
+        )
+      ).body.secrets.map((s) => s.name);
+    expect(await forAgent(AGENT)).toEqual(["ANTHROPIC_API_KEY", "DEPLOY"]);
+    expect(await forAgent(OTHER)).toEqual(["ANTHROPIC_API_KEY"]);
+    const gave = await call(
+      p.name,
+      p.token,
+      "POST",
+      "/agents/" + String(OTHER) + "/select",
+      {
+        names: ["deploy", "ANTHROPIC_API_KEY"],
+      },
+    );
+    expect(gave.status).toBe(204);
+    expect(await forAgent(OTHER)).toEqual(["ANTHROPIC_API_KEY", "DEPLOY"]);
+    // A name that isn't there gives nothing at all.
+    const none = await call(
+      p.name,
+      p.token,
+      "POST",
+      "/agents/" + String(OTHER + 1) + "/select",
+      {
+        names: ["OTHER", "MISSING"],
+      },
+    );
+    expect(none.status).toBe(404);
+    expect(await forAgent(OTHER + 1)).toEqual(["ANTHROPIC_API_KEY"]);
+  });
+
+  it("takes no agent choice or place for the Remote Control login, which goes by each agent's Remote Control", async () => {
+    const p = await person();
+    const LOGIN = Codespaces.LOGIN_NAME;
+    const made = await p.put(LOGIN, { value: { value: VALUE } });
+    expect(made.body.secret).toMatchObject({ agents: "all", place: null });
+    for (const body of [
+      { agents: "selected" },
+      { selectedAgents: [AGENT] },
+      { place: WHERE },
+    ])
+      expect((await p.put(LOGIN, body)).status).toBe(422);
+    const at = "/secrets/" + LOGIN + "/agents";
+    const one = at + "/" + String(AGENT);
+    const statuses = [
+      await call(p.name, p.token, "PUT", at, { agentIds: [AGENT] }),
+      await call(p.name, p.token, "PUT", one),
+      await call(p.name, p.token, "DELETE", one),
+    ].map((r) => r.status);
+    expect(statuses).toEqual([422, 422, 422]);
+    // One kept as "selected" reads "all" too, with no list, and setting it again leaves it so.
+    await runInDurableObject(
+      env.KeysDomain.getByName(p.name),
+      (_: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE codespaces_secrets SET agents = 'selected' WHERE name = ?",
+          LOGIN,
+        );
+        state.storage.sql.exec(
+          "INSERT INTO codespaces_selected_agents (name, agent_id) VALUES (?, ?)",
+          LOGIN,
+          AGENT,
+        );
+      },
+    );
+    const kept = await call<Codespaces.SecretVal>(
+      p.name,
+      p.token,
+      "GET",
+      "/secrets/" + LOGIN,
+    );
+    expect(kept.body).toMatchObject({ agents: "all", selectedAgentsCount: 0 });
+    const list = await call<Codespaces.SelectedAgents>(
+      p.name,
+      p.token,
+      "GET",
+      at,
+    );
+    expect(list.body).toEqual({ totalCount: 0, agentIds: [] });
+    const again = await p.put(LOGIN, { value: { value: VALUE } });
+    expect(again.body.secret).toMatchObject({ agents: "all", place: null });
+  });
+
+  it("keeps agents a person's own: an organization's secret takes no agent selection", async () => {
+    const a = await account(fresh());
+    const refused = await call(a.name, a.token, "PUT", "/secrets/ORG_TOKEN", {
+      by: 7,
+      value: { value: VALUE },
+      selectedAgents: [AGENT],
+    });
+    expect(refused.status).toBe(422);
+    const made = await call<Codespaces.PutAnswer>(
+      a.name,
+      a.token,
+      "PUT",
+      "/secrets/ORG_TOKEN",
+      {
+        by: 7,
+        value: { value: VALUE },
+      },
+    );
+    expect(made.body.secret).toMatchObject({ agents: "all", place: null });
+    expect([401, 403]).toContain(
+      (await call(a.name, a.token, "GET", "/secrets/ORG_TOKEN/agents")).status,
+    );
   });
 });

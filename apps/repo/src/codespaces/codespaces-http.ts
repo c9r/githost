@@ -68,9 +68,15 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
-function idsOf(raw: unknown, what: string): number[] {
+function idsOf(raw: unknown, what: string, of = "repository"): number[] {
   if (!Array.isArray(raw) || !raw.every(isId))
-    return invalid(what + " must be repository ids");
+    return invalid(what + " must be " + of + " ids");
+  return raw;
+}
+
+function namesOf(raw: unknown): string[] {
+  if (!Array.isArray(raw) || !raw.every((n) => typeof n === "string"))
+    return invalid("names must be secrets' names");
   return raw;
 }
 
@@ -104,8 +110,22 @@ function putOf(body: Record<string, unknown>): Codespaces.PutBody {
     invalid("visibility must be all, private or selected");
   const value = valueIn(body["value"]);
   const place = CodespacesOps.placeIn(body["place"]);
+  const raw = body["agents"];
+  if (raw !== undefined && raw !== "all" && raw !== "selected")
+    invalid("agents must be all or selected");
+  const agents = raw as Codespaces.Agents | undefined;
   return {
     by,
+    ...(agents === undefined ? {} : { agents }),
+    ...(body["selectedAgents"] === undefined
+      ? {}
+      : {
+          selectedAgents: idsOf(
+            body["selectedAgents"],
+            "selectedAgents",
+            "agent",
+          ),
+        }),
     ...(value === undefined ? {} : { value }),
     ...(visibility === undefined
       ? {}
@@ -136,7 +156,20 @@ function startOf(body: Record<string, unknown>): Codespaces.StartQuery {
   if (repoId !== null && !isId(repoId))
     invalid("repoId is a repository's id, or null");
   if (typeof body["private"] !== "boolean") invalid("private is true or false");
-  return { repoId: repoId as number | null, private: body["private"] === true };
+  const agentId = body["agentId"];
+  if (agentId !== undefined && agentId !== null && !isId(agentId))
+    invalid("agentId is an agent's id, or null");
+  return {
+    repoId: repoId as number | null,
+    private: body["private"] === true,
+    agentId: (agentId as number | null | undefined) ?? null,
+  };
+}
+
+function useOf(body: Record<string, unknown>): Codespaces.UseQuery {
+  const name = body["name"];
+  if (typeof name !== "string") invalid("name is the secret's name");
+  return { ...startOf(body), name: name as string };
 }
 
 async function answer(
@@ -146,8 +179,10 @@ async function answer(
   { route, params }: Matched,
   opened: ClaimsOpened | undefined,
 ): Promise<Response> {
-  // A start's read answers nothing else, and nothing else answers a start's read.
-  const isStart = route.path === "/codespaces/start";
+  // A start's reads (its secrets, and the key door's per-use ask) answer nothing else, and nothing else
+  // answers them.
+  const isStart =
+    route.path === "/codespaces/start" || route.path === "/codespaces/use";
   if (
     (opened?.claims.kind === "service" &&
       opened.claims.purpose === "codespaces-start") !== isStart
@@ -155,6 +190,10 @@ async function answer(
     refused();
   const name = params["name"] ?? "";
   const repoId = Number(params["repoId"]);
+  const agentId = Number(params["agentId"]);
+  // auth's claim for a person's own account: the one level where a secret says which agents use it.
+  const personal =
+    opened?.claims.kind === "service" && opened.claims.purpose === USER;
   switch (route.method + " " + route.path.replace(/\(.*?\)/g, "")) {
     case "GET /codespaces/public-key":
       return json(await CodespacesOps.publicKey(context));
@@ -166,14 +205,57 @@ async function answer(
       return json(
         CodespacesOps.forStart(context, startOf(await readObject(request))),
       );
+    case "POST /codespaces/use":
+      return json(
+        CodespacesOps.useFor(context, useOf(await readObject(request))),
+      );
+    case "GET /codespaces/agents/:agentId":
+      return json(CodespacesOps.forAgent(context, agentId));
+    case "POST /codespaces/agents/:agentId/select": {
+      const body = await readObject(request);
+      CodespacesOps.selectAgent(
+        context,
+        personal,
+        agentId,
+        namesOf(body["names"]),
+      );
+      return noContent();
+    }
+    case "GET /codespaces/secrets/:name/agents": {
+      const { limit, offset } = pageOf(url);
+      return json(
+        CodespacesOps.listSelectedAgents(
+          context,
+          name,
+          personal,
+          limit,
+          offset,
+        ),
+      );
+    }
+    case "PUT /codespaces/secrets/:name/agents": {
+      const body = await readObject(request);
+      CodespacesOps.setSelectedAgents(
+        context,
+        name,
+        personal,
+        idsOf(body["agentIds"], "agentIds", "agent"),
+      );
+      return noContent();
+    }
+    case "PUT /codespaces/secrets/:name/agents/:agentId":
+      CodespacesOps.addSelectedAgent(context, name, personal, agentId);
+      return noContent();
+    case "DELETE /codespaces/secrets/:name/agents/:agentId":
+      CodespacesOps.removeSelectedAgent(context, name, personal, agentId);
+      return noContent();
     case "GET /codespaces/secrets/:name":
       return json(CodespacesOps.getSecret(context, name));
     case "PUT /codespaces/secrets/:name": {
       const put = putOf(await readObject(request));
       // A person's own secret goes only where they select it, whoever calls (api's REST, the web pages):
       // with none selected, no machine has it.
-      const isUser =
-        opened?.claims.kind === "service" && opened.claims.purpose === USER;
+      const isUser = personal;
       if (
         isUser &&
         put.visibility !== undefined &&
@@ -185,6 +267,7 @@ async function answer(
         name,
         isUser ? { ...put, visibility: "selected" } : put,
         Date.now(),
+        isUser,
       );
       return json(done, done.created ? 201 : 200);
     }

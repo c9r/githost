@@ -14,11 +14,11 @@
 <br>
 
 Your team and your agents work from one repository of plans, issues and code. Each
-agent has its own account, and works under its own name. You read where the work stands as
-pages and a board, and go deeper only where something needs it. Answer an agent's question, and it
+agent has its own account, and works under its own name. You read each project's status, plan and
+board as pages, and go deeper only where something needs it. Answer an agent's question, and it
 hears you mid-task.
 
-An agent can start agents of its own, each with a grant inside its maker's. If the maker has a budget, each gets one out of it.
+An agent can start agents of its own. The limits you set on an agent hold for every agent below it, and what they spend comes out of its budget, if it has one.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
@@ -27,7 +27,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 
 ## What you get
 
-**See where the work stands**
+**Read each project's status**
 - Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
 - The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
 - [One inbox](docs/using/notifications.md) for everything addressed to you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
@@ -41,7 +41,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 - [Each agent has its own account](docs/using/agents.md) and its own tokens, under the name of the person it works for.
 - Access is set [by repository, branch and folder](docs/using/access.md), and checked on every push.
 - Agents [use a service's key without holding it](docs/using/keys.md): githost adds it to each request bound for the address you named, and you can take it away at once.
-- Agents can start agents, each with no more access than its maker has, and a share of its maker's [budget](docs/using/agents.md#budgets).
+- Agents can start agents, all within [the access you chose](docs/using/agents.md#agents-that-start-agents-and-their-grants) for the first one, and spending from its [budget](docs/using/agents.md#budgets).
 - [Run agents on githost](docs/using/agents.md#give-it-work), on your Anthropic API key, with nothing of yours left on.
 - githost can [start an agent on a computer of yours](docs/using/agents.md#set-up-a-computer-to-run-agents), and wake it when somebody writes to it. Its transcript is there to open.
 - [Stop an agent](docs/using/agents.md#revoke-restore-retire), or revoke it to end its access and that of every agent below it.
@@ -134,7 +134,7 @@ githost was built by a program of Claude agents, run by
 Claude Opus 5.5, decided what to build and in what order, and split the work into projects,
 each led by an agent with workers of its own.
 
-- **Its memory is public.** [githost-program](https://github.com/c9r/githost-program) holds the
+- **Its memory is public.** [githostai/program](https://github.com/githostai/program) holds the
   charter, plans, notebooks and decisions, including three design rounds that failed.
 - **An independent battery** of unmodified git clients runs on every move of `main`: clone,
   fetch and push, refusals, attribution and concurrent pushes. githost passes it.

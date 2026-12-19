@@ -19,6 +19,7 @@ import migration0010 from "../../migrations/session/0010-remote-control-url.sql"
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
+import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -51,6 +52,8 @@ const sessionMigrations: readonly Migration[] = [
   },
   { aspect: "session", version: 12, name: "listed-folds", sql: migration0012 },
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
+  // Columns of SessionState: an aspect of its own, after the table it adds to.
+  { aspect: "session-stopped", version: 1, name: "stopped", sql: stopped0001 },
 ];
 
 const COLUMNS =
@@ -70,7 +73,8 @@ const SELECT =
   "FROM Session s LEFT JOIN SessionGuide g ON g.accountId = s.accountId AND g.session = s.id ";
 
 const STATE_COLUMNS =
-  "accountId, state, since, session, heardAt, prunedBefore, listedGeneration, listedDirty";
+  "accountId, state, since, session, heardAt, prunedBefore, listedGeneration, listedDirty, " +
+  "stopped, heldAt";
 
 const LIVE = "('starting', 'running', 'asleep')";
 
@@ -150,6 +154,29 @@ function selectNewest(
 }
 
 /**
+ * A session some runner holds, not one on a person's own machine (Machine.onMachine), which has no
+ * runner to ask and no folder githost keeps.
+ */
+const ON_RUNNER = "AND s.runner NOT GLOB 'machine:*' ";
+
+/** The agent's newest session on a runner, whose folder for it is there. */
+function selectNewestOnRunner(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? " +
+        ON_RUNNER +
+        "ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
  * The session an agent's calls through githost's own door are: its newest whose calls it counts. One
  * that has ended still takes what its last calls cost.
  */
@@ -202,7 +229,7 @@ function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
     .one().endedAt;
 }
 
-/** The agent's newest session that ran: a conversation was started in it. */
+/** The agent's newest session that ran on a runner: a conversation was started in it. */
 function selectLastRan(
   sql: SqlStorage,
   accountId: number,
@@ -210,11 +237,32 @@ function selectLastRan(
   const row = sql
     .exec<Session.Row>(
       SELECT +
-        "WHERE s.accountId = ? AND s.nativeId IS NOT NULL ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+        "WHERE s.accountId = ? AND s.nativeId IS NOT NULL " +
+        ON_RUNNER +
+        "ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
       accountId,
     )
     .toArray()[0];
   return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
+ * The goal the agent's last session had, for a start that names none. One on a person's own machine
+ * starts without one, so it's passed over unless it was given one since.
+ */
+function selectLastGoal(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val["goal"] {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND (s.goal IS NOT NULL OR s.runner NOT GLOB 'machine:*') " +
+        "ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? null : Session.fromRow(row).goal;
 }
 
 /** A page of the agent's sessions, newest first, started before `before` when given. */
@@ -475,11 +523,11 @@ function markUnheard(sql: SqlStorage, ref: Session.Ref, now: number): boolean {
   );
 }
 
-/** Something woke it: `by` at `now` ("Woken by …"). True when the live session took it. */
+/** Something woke it: `by` at `now` ("Woken by …"), or null, no one's act. True when the live session took it. */
 function markWoken(
   sql: SqlStorage,
   ref: Session.Ref,
-  by: number,
+  by: number | null,
   now: number,
 ): boolean {
   return (
@@ -887,7 +935,7 @@ function ensureState(sql: SqlStorage, accountId: number): Session.StateRow {
     .exec(
       "INSERT INTO SessionState (" +
         STATE_COLUMNS +
-        ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0) ON CONFLICT (accountId) DO NOTHING " +
+        ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0, NULL, NULL) ON CONFLICT (accountId) DO NOTHING " +
         "RETURNING accountId",
       accountId,
     )
@@ -926,6 +974,37 @@ function writeCompact(
       compact.state,
       compact.since,
       compact.session,
+      accountId,
+    )
+    .toArray();
+}
+
+/** What its home is told stopped it (JSON), or null. */
+function setStopped(
+  sql: SqlStorage,
+  accountId: number,
+  stopped: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE SessionState SET stopped = ? WHERE accountId = ? RETURNING accountId",
+      stopped,
+      accountId,
+    )
+    .toArray();
+}
+
+/** Since when a spent budget keeps it from waking for what waits for it; null: nothing does. */
+function setHeld(
+  sql: SqlStorage,
+  accountId: number,
+  heldAt: number | null,
+): void {
+  ensureState(sql, accountId);
+  sql
+    .exec(
+      "UPDATE SessionState SET heldAt = ? WHERE accountId = ? RETURNING accountId",
+      heldAt,
       accountId,
     )
     .toArray();
@@ -1020,6 +1099,8 @@ export {
   revertSession as revert,
   selectLastEnded,
   selectNewest,
+  selectNewestOnRunner,
+  selectLastGoal,
   selectLastRan,
   selectLive,
   selectOpen,
@@ -1027,6 +1108,8 @@ export {
   selectState,
   setGoal,
   setResumed,
+  setHeld,
+  setStopped,
   setWakeRefused,
   markMomentTold,
   setWaitsUntil,

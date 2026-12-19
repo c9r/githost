@@ -21,9 +21,16 @@ const LOGIN_NAME = Codespaces.LOGIN_NAME;
 /** How long a lease lasts without renewal: githostd renews it each minute while its session lives. */
 const LEASE_MS = 5 * 60_000;
 
-/** POST /codespaces/claude/runtime's answer: the credential's name and its box, or none at this level. */
+/** POST /codespaces/claude/runtime: for which agent, as auth named it. */
+interface RuntimeAsk {
+  readonly agentId: number;
+}
+
+/** Its answer: the credential's name and its box, or none at this level for this agent. */
 interface Runtime {
   readonly runtime: { readonly name: RuntimeName; readonly box: string } | null;
+  /** With none: one that's kept here, but that its person hasn't chosen this agent for. */
+  readonly notChosen?: RuntimeName;
 }
 
 /** POST /codespaces/claude/login/ask: the pair for a container start that hasn't had it, and the lease. */
@@ -111,6 +118,7 @@ export type {
   LoginRefuse,
   LoginRelease,
   Runtime,
+  RuntimeAsk,
   RuntimeName,
 };
 export { LEASE_MS, LOGIN_NAME, RUNTIME_NAMES };

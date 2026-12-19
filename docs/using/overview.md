@@ -7,7 +7,7 @@ order: 10
 # Overview
 
 Every repository opens on its **Overview** tab: its README, how to clone and push, who has access
-and what happened lately. Where the repository's files say where the work stands, the tab shows
+and what happened lately. Where the repository keeps a record of its work, the tab shows
 that too: a status, a plan, projects and issues, each an ordinary file. githost reads
 them because they're there, with nothing to turn on. For every commit, githost also keeps who
 pushed it, for whom, and from which session: that's [Provenance](provenance.md).
@@ -46,7 +46,7 @@ branch: work/{name}                     # a project's branch; {name} is its fold
 
 An empty list (`issues: []`) turns that part off, and `branch: none` turns project branches off. If the file doesn't parse, githost reads none of these
 parts until it's fixed, and the Overview tab says which line. The same file holds githost's other settings
-([mods](mods.md), roles, transcripts), which change nothing here.
+(roles, transcripts), which change nothing here.
 
 ### Narrowing which directories count
 

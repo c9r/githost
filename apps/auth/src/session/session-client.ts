@@ -272,7 +272,7 @@ async function startByMod(
   return response.json<Session.ModStart>();
 }
 
-/** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
+/** `POST /session/wake-check`: whether what waits for the agent wakes it (auth `inbox/wake`). */
 async function wakeCheck(
   access: Client.AccountAccess,
   ref: Account.Ref,
@@ -286,6 +286,21 @@ async function wakeCheck(
     { json: body },
   );
   return response.json<Session.WakeCheck>();
+}
+
+/** `POST /session/covered`: whether a budget covers the agent (auth `inbox/wake`). */
+async function covered(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Covered> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/covered",
+    { json: {} },
+  );
+  return response.json<Session.Covered>();
 }
 
 /** `POST /session/heard`: the agent took its inbox (auth `inbox/wake`). */
@@ -308,6 +323,14 @@ async function putSessionListed(
   await Client.callAccount(access, ref, "PUT", "/session/listed", {
     json: body,
   });
+}
+
+/** `POST /session/retell`: at the agent, its owner asks it to tell its listing row again (auth `retell`). */
+async function retell(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/retell", null);
 }
 
 /** `POST /session/usage`: the agent reports its turns' usage. */
@@ -481,6 +504,27 @@ async function appendTranscript(
   return response.json<Session.TranscriptAppended>();
 }
 
+/**
+ * `POST /transcripts/:session` with the part as text (the plugin's, whole JSON lines): the agent
+ * itself, for its own session on a machine. `start` counts bytes, as the text's UTF-8 does.
+ */
+async function appendTranscriptText(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+  text: string,
+  q: { readonly start: number; readonly final: boolean },
+): Promise<Session.TranscriptAppended> {
+  const response = await Client.callAccountText(
+    access,
+    ref,
+    "POST",
+    "/transcripts/" + segment(session) + query(q),
+    text,
+  );
+  return response.json<Session.TranscriptAppended>();
+}
+
 /** What a machine call reaches: the Account namespace, with a fetch that takes and gives a WebSocket. */
 interface MachineAccess {
   readonly AccountDomain: {
@@ -533,6 +577,7 @@ async function wakeMachine(
 }
 
 export {
+  appendTranscriptText,
   machine,
   wakeMachine,
   getWholeTranscript,
@@ -558,8 +603,10 @@ export {
   sessionMoved,
   startByMod,
   wakeCheck,
+  covered,
   sessionHeard,
   putSessionListed,
+  retell,
   reportUsage,
   claudeUsed,
   getUsageGoals,

@@ -54,6 +54,8 @@ interface WakePort {
 
 /** The Tenant reads the Inbox makes, one subrequest each. */
 interface InboxTenantPort {
+  /** The directory: the Tenant each of these repositories is in, at most 100; one it hasn't is left out. */
+  ofRepos(repoIds: readonly number[]): Promise<ReadonlyMap<number, number>>;
   /** An agent's grant and its version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
   grant(homeId: number, accountId: number): Promise<Reach.GrantAnswer>;
   /**

@@ -166,6 +166,8 @@ type ClaudeSpend =
   | {
       readonly may: true;
       readonly ownerId: number;
+      /** The agent the claim names: which of its owner's credentials are for it is the keys object's to say. */
+      readonly agentId: number;
       /**
        * The old store's key, sealed to the engine; null for the engine's own token (runsOnToken). api prefers the
        * owner's codespace secret (CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY) to either; until cs-2b removes

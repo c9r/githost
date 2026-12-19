@@ -1,8 +1,10 @@
 // One scheduled backup of this instance, as its backup Container runs it (docs/selfhost/backup.md,
 // "Scheduled backups"; the engine's BackupDomain starts it): the whole instance backed up with
-// backup.ts, each repository's export verified, then the lot uploaded to the backup bucket with its
-// index.json entry written last (backup-upload.ts). It exits 0 only when every repository exported
-// and the entry is written, so a backup that isn't whole never counts as one.
+// backup.ts, each repository's export verified, then the lot uploaded to the backup bucket (every
+// write carrying its sha256, which the bucket checks), read back out of it and verified again, and
+// only then its index.json entry written, verified or not as the read-back found (backup-upload.ts).
+// It exits 0 only when every repository exported, the copy read back whole and the entry is written,
+// so a backup that isn't whole never counts as one.
 //
 // Configuration is its environment, so what it holds is the Worker's to give and swap:
 //   GITHOST_URL     where its export requests go: `http://githost.internal`, which its Durable Object
@@ -33,6 +35,7 @@
 import { mkdirSync, rmSync, statfsSync } from "node:fs";
 import type {
   BackupFailure,
+  BackupReadBack,
   BackupReportBody,
 } from "../packages/lib/src/backup-run.ts";
 import { join } from "node:path";
@@ -41,10 +44,18 @@ import {
   client,
   dropExportsOnSignal,
   dropOpenExports,
+  logPublished,
+  redact,
   verifyExport,
   type Failure,
 } from "./backup.ts";
-import { targetFromEnv, upload } from "./backup-upload.ts";
+import {
+  addToIndex,
+  readBack,
+  targetFromEnv,
+  upload,
+  type Uploaded,
+} from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 const log = (s: string) => process.stderr.write(`[scheduled-backup] ${s}\n`);
@@ -130,7 +141,9 @@ const watch = setInterval(() => {
         done: [],
         failed: [],
         gone: [],
+        damaged: [],
         uploaded: null,
+        readback: null,
         stopped: `the disk is nearly full after exporting ${gib(start.free - now.free)}`,
       }),
     )
@@ -141,6 +154,7 @@ watch.unref();
 // A stopped Container (a deploy, the run's time limit) gets SIGTERM before it's killed: the export
 // open then is dropped, so its snapshot doesn't hold the repository's writes (backup.ts).
 dropExportsOnSignal();
+logPublished();
 const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
@@ -149,6 +163,9 @@ log(
 );
 // Which, and why, are the report's: an error names its repository.
 log(`disk: ${gib(start.free - disk(dir).free)} exported`);
+// The watch is the export's: the scratch folder goes once the copy is uploaded, and statfs on it then
+// would throw from the timer.
+clearInterval(watch);
 // upload verifies every repository's files against its export's checksums first and sends nothing
 // if any differ: a copy that isn't what githost served is worse than none. A backup in which some
 // repositories failed to export is still sent, as what there is, but its index entry counts them,
@@ -159,22 +176,89 @@ const exported = {
   failed: b.failed.map(failureOf),
   gone: b.gone,
 };
+let u: Uploaded;
 try {
-  const u = await upload(dir, host, sha, target, verifyExport);
+  // The entry waits for the read-back (addToIndex below), so it never says verified before it was.
+  u = await upload(dir, host, sha, target, verifyExport, { index: false });
   log(
-    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all; sending took ${u.took.seconds} s, ${u.took.calls} calls at ${u.took.meanMs} ms each, ${u.took.width} at once, the Container's peak ${u.took.peakRssMiB} MiB`,
+    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.damaged.length} stored copies found damaged and passed over, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all; sending took ${u.took.seconds} s, ${u.took.calls} calls at ${u.took.meanMs} ms each, ${u.took.width} at once, the Container's peak ${u.took.peakRssMiB} MiB`,
   );
-  await sendReport({ ...exported, uploaded: u.entry.dir, stopped: null });
 } catch (e) {
   // Its message may name a repository (a verify that failed): the report carries it, the log doesn't.
   log("not uploaded: see the report");
   await sendReport({
     ...exported,
+    damaged: [],
     uploaded: null,
     stopped: `not uploaded: ${(e as Error).message}`,
+    readback: null,
   });
   process.exit(1);
 }
+const uploaded = u.entry.dir;
 // The scratch folder holds a whole copy of the instance: it goes with the run.
 rmSync(dir, { recursive: true, force: true });
-process.exit(b.failed.length === 0 ? 0 : 1);
+
+// The round trip: the copy is read back out of the bucket the way it went in, every file checked
+// against the sha256 files.json lists for it and every repository against its own export's
+// checksums, one repository at a time, so the disk it takes is one repository's. What didn't verify
+// goes in the report and beside the backup (readback.json), both of which name repositories; the
+// log says only how many, with a line every READBACK_EVERY repositories so a long read is seen moving.
+const READBACK_EVERY = 10;
+const t1 = Date.now();
+let readback: BackupReadBack | null = null;
+try {
+  const r = await readBack(
+    host,
+    uploaded,
+    target,
+    verifyExport,
+    `${dir}-readback`,
+    (n, of, bytes) => {
+      if (n % READBACK_EVERY === 0 || n === of)
+        log(
+          `reading back: ${n} of ${of} repositories, ${Math.round(bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t1) / 1000)} s`,
+        );
+    },
+  );
+  const bad = Object.keys(r.problems).length;
+  readback = {
+    verified: r.verified,
+    repositories: r.repositories,
+    problems: Object.entries(r.problems).map(([what, errors]) => ({
+      what,
+      error: errors.join("; "),
+    })),
+  };
+  log(
+    `read back ${host}/${uploaded}: ${r.verified} of ${r.repositories} repositories verify from the bucket, ${r.files} files, ${Math.round(r.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t1) / 1000)} s${bad > 0 ? `; ${bad} didn't (the report and readback.json say which)` : ""}`,
+  );
+  const report = `${host}/${uploaded}/readback.json`;
+  if ((await target.head(report)) === null)
+    await target.putJson(report, { at: new Date().toISOString(), ...r });
+} catch (e) {
+  log(`not read back: ${redact((e as Error).message)}`);
+}
+// The index entry, last: verified only when the copy read back whole, so a download or a deploy's
+// check that takes the newest verified entry never takes one that didn't. One that didn't is still
+// listed, as not verified, so what was sent can be found.
+const readBackWhole = readback !== null && readback.problems.length === 0;
+let stopped: string | null = null;
+try {
+  await addToIndex(target, host, { ...u.entry, verified: readBackWhole });
+} catch (e) {
+  log(`index.json not written: ${redact((e as Error).message)}`);
+  stopped = `index.json not written: ${(e as Error).message}`;
+}
+// The report waits for the read-back: whether the copy reads back is the first thing asked of it.
+// A damaged copy's key names its repository: the report carries them, the log only counts them.
+await sendReport({
+  ...exported,
+  damaged: u.damaged,
+  uploaded,
+  stopped,
+  readback,
+});
+process.exit(
+  b.failed.length === 0 && readBackWhole && stopped === null ? 0 : 1,
+);

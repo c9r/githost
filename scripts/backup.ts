@@ -9,7 +9,11 @@
 //                                   each into <dir>/<owner>/<name> (replaced only once complete)
 //                                   (with an administrator's token, the accounts first, into
 //                                   <dir>/accounts.jsonl)
-//   restore-all <dir>               a whole backup onto an instance: accounts, repositories, grants
+//   restore-all <dir> [--only <login|owner/name>,…]
+//                                   a whole backup onto an instance: accounts, repositories, grants;
+//                                   with --only, just those accounts (with their agents and an
+//                                   organization's members) and repositories (with their owners),
+//                                   and the repositories those accounts own
 //   accounts <file>                 the instance's accounts only (an administrator's token)
 //   verify  <dir>                   check an export's files against its contents.json
 //   pitr <repo|account> <name> --at <ISO time> | --bookmark <b>
@@ -24,6 +28,7 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -69,6 +74,8 @@ export interface ObjectEntry {
 export interface Contents {
   tables: Record<string, { rows: number; sha256: string }>;
   objects: ObjectEntry[];
+  /** Packs that came as the server has them and fail git's own checksum: damaged before the backup. */
+  damaged?: string[];
   gone?: string[];
   /** grants.json's sha256: the repository's direct grants and team grants, by login and slug. */
   grants?: { sha256: string };
@@ -82,8 +89,18 @@ interface Manifest {
   id: string;
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
-  tables: { name: string; columns: string[]; rows: number }[];
+  /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
+  tables: {
+    name: string;
+    columns: string[];
+    rows: number;
+    unknown?: true;
+    /** Id columns githost expects and the table lacks: ids it holds under other names won't be mapped. */
+    missing_ids?: string[];
+  }[];
   prefixes: unknown[];
+  /** Tables the export left out because githost doesn't know them, each with its rows. */
+  unlisted?: Record<string, number>;
 }
 /** An account as the accounts file holds it (GET /api/admin/accounts/:name, plus what exportAccounts adds). */
 interface Member {
@@ -155,7 +172,30 @@ export interface AccountsRestored {
   grants: AgentGrant[];
 }
 
-const log = (s: string) => process.stderr.write(`${s}\n`);
+/**
+ * Repository names that mustn't reach a published log, each with what stands in for it. A
+ * Container's output is Cloudflare's logs whatever the logging setting says, so the scheduled run
+ * treats its log as published: a private repository's name is its owner's
+ * business. Its lines carry counts and stand-ins; the names stay in backup.json, in the bucket.
+ */
+const unnamed = new Map<string, string>();
+let published = false;
+
+/** From here on this process's log is published: repository names are replaced as they're met. */
+export function logPublished(): void {
+  published = true;
+}
+
+/** `s` with every repository name met so far (and its URL form) replaced by its stand-in. */
+export function redact(s: string): string {
+  let out = s;
+  for (const [name, as] of unnamed)
+    out = out.replaceAll(encodeURIComponent(name), as).replaceAll(name, as);
+  return out;
+}
+
+const log = (s: string) =>
+  process.stderr.write(`${published ? redact(s) : s}\n`);
 const die: (s: string) => never = (s) => {
   log(`backup: ${s}`);
   process.exit(1);
@@ -201,6 +241,52 @@ function quiet(r: Response, stop: AbortController, ms: number): Response {
   });
 }
 
+/**
+ * An error and the causes under it, each with its code: undici's bare "fetch failed" says what failed
+ * only in its cause (ECONNRESET, UND_ERR_SOCKET, a refused connection), which a printed message drops.
+ */
+export function told(e: unknown): string {
+  const parts: string[] = [];
+  for (
+    let at: unknown = e, n = 0;
+    at !== undefined && at !== null && n < 5;
+    n++
+  ) {
+    if (at instanceof Error) {
+      const code: unknown = Reflect.get(at, "code");
+      const said =
+        (typeof code === "string" ? `${code} ` : "") +
+        `${at.name}: ${at.message}`;
+      // fetchSaying's message holds its causes already: each is said once.
+      if (!parts.some((p) => p.includes(said))) parts.push(said);
+      at = at.cause;
+    } else {
+      parts.push(typeof at === "string" ? at : JSON.stringify(at));
+      break;
+    }
+  }
+  return parts.join(" <- ");
+}
+
+/**
+ * fetch, whose failure to get an answer names the request, how long it waited, and why
+ * (gate run 982: "TypeError: fetch failed", and nothing more, from two suites at once).
+ */
+export async function fetchSaying(
+  url: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const t0 = Date.now();
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    throw new Error(
+      `${init.method ?? "GET"} ${url}: no answer after ${String(Date.now() - t0)} ms: ${told(e)}`,
+      { cause: e },
+    );
+  }
+}
+
 export function client(
   base: string,
   token: string,
@@ -218,7 +304,7 @@ export function client(
       const timer = setTimeout(() => stop.abort(), limit);
       let r: Response;
       try {
-        r = await fetch(base + path, {
+        r = await fetchSaying(base + path, {
           method,
           headers: {
             authorization: `Bearer ${token}`,
@@ -235,7 +321,7 @@ export function client(
         // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
         if (SAFE_AGAIN.has(method) && attempt < 5) {
           log(
-            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : String(error)}; trying again`,
+            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : told(error)}; trying again`,
           );
           await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
           continue;
@@ -441,6 +527,9 @@ const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
  */
 const HOLD_EVERY_MS = 10 * 60_000;
 
+/** How often a repository's download says how far it has come: a long silence reads as stuck. */
+const PROGRESS_EVERY_MS = 60_000;
+
 /**
  * The exports this process holds open, by id, each with how to drop it. A signal (a Container
  * stopped, a run timed out, Ctrl-C) ends Node without running exportRepo's `finally`, and an export
@@ -494,6 +583,17 @@ function ownerAndName(full: string): { owner: string; name: string } {
   if (owner === "" || name === "")
     throw new Error(`${full}: a repository is named owner/name`);
   return { owner, name };
+}
+
+/** Whether the export in `dir` is a repository's wiki: by its own row (`wiki_of`), never by its name. */
+function isWikiExport(dir: string): boolean {
+  const file = join(dir, "tables", "repo.jsonl");
+  if (!existsSync(file)) return false;
+  const [head, row] = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  if (head === undefined || row === undefined) return false;
+  const { columns } = JSON.parse(head) as { columns: string[] };
+  const at = columns.indexOf("wiki_of");
+  return at !== -1 && ((JSON.parse(row) as unknown[])[at] ?? null) !== null;
 }
 
 /** GitHub's REST path of a repository. */
@@ -672,14 +772,20 @@ async function sha256File(file: string) {
   return h.digest("hex");
 }
 
-/** Export one repository into `dir`. Returns its contents (also written to contents.json). */
+/**
+ * Export one repository into `dir`. Returns its contents (also written to contents.json).
+ * `previous`, an earlier whole export of the same repository, lends the packs it holds: a pack's key
+ * is its own (a time and a UUID) and a pack never changes, so a repeat backup fetches only new ones.
+ */
 export async function exportRepo(
   c: Client,
   full: string,
   dir: string,
+  previous?: string,
 ): Promise<Contents> {
   const t0 = Date.now();
   rmSync(dir, { recursive: true, force: true });
+  const held = previous === undefined ? undefined : heldPacks(previous);
   mkdirSync(join(dir, "tables"), { recursive: true });
   // As restoreRepo: a bare name is the acceptance organization's.
   const { owner, name } = ownerAndName(full);
@@ -697,14 +803,67 @@ export async function exportRepo(
       );
   }, HOLD_EVERY_MS);
   hold.unref();
+  // Counts only: the name is the run's stand-in when the log is published (redact).
+  const packBytes = m.packs.reduce((a, p) => a + p.bytes, 0);
+  const progress = { bytes: 0, objects: 0 };
+  const mib = (n: number) => (n / 2 ** 20).toFixed(0);
+  const told = setInterval(() => {
+    log(
+      `${full}: ${mib(progress.bytes)} MiB of ${mib(packBytes)} MiB of packs come, ${String(progress.objects)} objects, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+    );
+  }, PROGRESS_EVERY_MS);
+  told.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
+  const count = (t: string, n: number) => `${t} (${String(n)} rows)`;
+  const unknown = m.tables.filter((t) => t.unknown === true);
+  if (unknown.length > 0)
+    log(
+      `${full}: copied, though githost doesn't know them and a restore won't put them back: ${unknown.map((t) => count(t.name, t.rows)).join(", ")}`,
+    );
+  const short = m.tables.filter((t) => (t.missing_ids ?? []).length > 0);
+  if (short.length > 0)
+    log(
+      `${full}: tables without id columns githost expects, so a restore won't map those ids: ${short.map((t) => `${t.name} (${(t.missing_ids ?? []).join(", ")})`).join(", ")}`,
+    );
+  const unlisted = Object.entries(m.unlisted ?? {});
+  if (unlisted.length > 0)
+    log(
+      `${full}: not complete: left out tables githost doesn't know: ${unlisted.map(([t, n]) => count(t, n)).join(", ")}`,
+    );
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
-    for (const p of m.packs)
+    for (const p of m.packs) {
+      const path = `packs/${p.key}`;
+      const lent = await reuse(held?.get(path), p.bytes, dir);
+      if (lent !== null) {
+        progress.bytes += lent.size;
+        progress.objects++;
+        contents.objects.push(lent);
+        continue;
+      }
+      const sum = new PackSum();
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir, false, p.bytes))!,
+        (await download(
+          c,
+          api,
+          m.id,
+          path,
+          dir,
+          false,
+          p.bytes,
+          progress,
+          sum,
+        ))!,
       );
+      // Kept all the same: it's what the server has, and the rest of the repository is sound.
+      if (!sum.whole()) {
+        (contents.damaged ??= []).push(path);
+        log(
+          `${full}: ${path} fails git's own checksum as the server sends it: the server's copy is damaged`,
+        );
+      }
+    }
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
       const out = createWriteStream(file);
@@ -746,7 +905,16 @@ export async function exportRepo(
         // removed) is recorded as gone, not a failure: the rows of the moment still name it, and
         // a restore's first retention pass removes what is past its window anyway.
         for (const o of page.objects) {
-          const got = await download(c, api, m.id, o.path, dir, true);
+          const got = await download(
+            c,
+            api,
+            m.id,
+            o.path,
+            dir,
+            true,
+            undefined,
+            progress,
+          );
           if (got !== null) contents.objects.push(got);
           else (contents.gone ??= []).push(o.path);
         }
@@ -756,7 +924,14 @@ export async function exportRepo(
     const grantsFile = join(dir, "grants.json");
     writeFileSync(
       grantsFile,
-      JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
+      JSON.stringify(
+        // Who may use a wiki is its repository's to say: it has no grants of its own to ask for.
+        isWikiExport(dir)
+          ? ({ collaborators: [], teams: [], shutOut: [] } satisfies Grants)
+          : await exportGrants(c, api, m.id),
+        null,
+        2,
+      ) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
     const keys = await exportKeys(c, api, m.id);
@@ -769,6 +944,7 @@ export async function exportRepo(
       used: keys.used.length,
     };
   } finally {
+    clearInterval(told);
     clearInterval(hold);
     openExports.delete(m.id);
     await drop().catch(() => {});
@@ -782,6 +958,77 @@ export async function exportRepo(
   return contents;
 }
 
+/**
+ * Whether a git pack's bytes are the ones git wrote: a pack ends with the SHA-1 of all before it. The
+ * sha256 a backup records is of the bytes that came, so it vouches for a pack that came damaged.
+ */
+class PackSum {
+  readonly #sum = createHash("sha1");
+  #tail: Buffer = Buffer.alloc(0);
+  update(chunk: Buffer): void {
+    const all = Buffer.concat([this.#tail, chunk]);
+    const end = Math.max(0, all.length - 20);
+    this.#sum.update(all.subarray(0, end));
+    this.#tail = all.subarray(end);
+  }
+  whole(): boolean {
+    return this.#sum.digest().equals(this.#tail);
+  }
+}
+
+/** The packs a finished earlier export lists, by path, each with the file it lies in. */
+function heldPacks(
+  previous: string,
+): Map<string, { entry: ObjectEntry; file: string }> {
+  const held = new Map<string, { entry: ObjectEntry; file: string }>();
+  let contents: Contents;
+  try {
+    contents = JSON.parse(
+      readFileSync(join(previous, "contents.json"), "utf8"),
+    ) as Contents;
+  } catch {
+    return held; // None yet, or one that can't be read: every pack is fetched.
+  }
+  if (contents.complete !== true) return held;
+  for (const entry of contents.objects)
+    if (entry.path.startsWith("packs/"))
+      held.set(entry.path, {
+        entry,
+        file: join(previous, localPath(entry.path)),
+      });
+  return held;
+}
+
+/**
+ * An earlier export's pack linked into `dir`, with no fetch, or null for one to fetch: none held, not
+ * the length the server lists, or bytes that aren't the ones recorded or fail git's own checksum, so
+ * damage never passes into the next backup. A disk that takes no hard links has its packs fetched.
+ */
+async function reuse(
+  held: { entry: ObjectEntry; file: string } | undefined,
+  bytes: number,
+  dir: string,
+): Promise<ObjectEntry | null> {
+  if (held === undefined || held.entry.size !== bytes) return null;
+  const file = join(dir, localPath(held.entry.path));
+  try {
+    const h = createHash("sha256");
+    const sum = new PackSum();
+    for await (const chunk of createReadStream(
+      held.file,
+    ) as AsyncIterable<Buffer>) {
+      h.update(chunk);
+      sum.update(chunk);
+    }
+    if (h.digest("hex") !== held.entry.sha256 || !sum.whole()) return null;
+    mkdirSync(dirname(file), { recursive: true });
+    linkSync(held.file, file);
+  } catch {
+    return null;
+  }
+  return held.entry;
+}
+
 async function download(
   c: Client,
   api: string,
@@ -791,6 +1038,9 @@ async function download(
   mayBeGone = false,
   /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
   bytes?: number,
+  /** Where the bytes that come are counted as they come, for the run's progress lines. */
+  progress?: { bytes: number; objects: number },
+  sum?: PackSum,
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -810,7 +1060,9 @@ async function download(
     async function* (src: AsyncIterable<Buffer>) {
       for await (const chunk of src) {
         h.update(chunk);
+        sum?.update(chunk);
         size += chunk.length;
+        if (progress !== undefined) progress.bytes += chunk.length;
         yield chunk;
       }
     },
@@ -820,6 +1072,7 @@ async function download(
     throw new Error(
       `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
     );
+  if (progress !== undefined) progress.objects++;
   return { path, size, sha256: h.digest("hex") };
 }
 
@@ -928,6 +1181,12 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   for (const o of contents.objects)
     await upload(c, api, id, o, join(dir, localPath(o.path)));
   for (const t of m.tables) {
+    if (t.unknown === true) {
+      log(
+        `${full}: ${t.name}'s ${String(t.rows)} rows stay in the copy: githost didn't know the table when it was exported`,
+      );
+      continue;
+    }
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean);
@@ -1134,7 +1393,7 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
   return n;
 }
 
-/** The acceptance interface's own accounts (lower case): restoreAccounts leaves them and theirs out. */
+/** The acceptance interface's own accounts (lower case): restoreAccounts makes the organization alone. */
 const INTERFACE_OWN: ReadonlySet<string> = new Set([
   "acceptance",
   "acceptance-agents",
@@ -1150,6 +1409,7 @@ const INTERFACE_OWN: ReadonlySet<string> = new Set([
 export async function restoreAccounts(
   c: Client,
   file: string,
+  only?: Only,
 ): Promise<AccountsRestored> {
   const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
   const head = JSON.parse(lines.shift()!) as {
@@ -1160,14 +1420,15 @@ export async function restoreAccounts(
     throw new Error(
       `accounts format ${head.format}: this githost reads 1 and ${ACCOUNTS_FORMAT}`,
     );
-  // The acceptance interface's own accounts aren't restored: `acceptance-agents` is a reserved name
-  // no create takes, and the `acceptance` org comes into being only when the interface first makes
-  // an agent (POST /acceptance/agents), on an instance that serves it (ACCEPTANCE_TOKEN). Where it
-  // does, the interface makes them, and its repositories restore under the org once it's there.
-  const read = lines.map((l) => JSON.parse(l) as Account);
+  // The acceptance interface's agents and their holder aren't restored: `acceptance-agents` is a
+  // reserved name no create takes, and the interface that makes them (POST /acceptance/agents) takes
+  // ACCEPTANCE_TOKEN alone, which opens nothing else a restore calls.
+  const every = lines.map((l) => JSON.parse(l) as Account);
+  const read = only === undefined ? every : selectAccounts(every, only);
   const own = (a: Account): boolean =>
     INTERFACE_OWN.has(a.login.toLowerCase()) ||
     INTERFACE_OWN.has((a.owner ?? "").toLowerCase());
+  // The organization comes off it once it's made (below).
   const leftOut = read.filter(own).map((a) => a.login);
   const all = read.filter((a) => !own(a));
   const made: string[] = [],
@@ -1350,6 +1611,19 @@ export async function restoreAccounts(
         ),
       );
   }
+  // The acceptance organization is made as any other, so its repositories have their owner back.
+  const ownOrg = read.find((a) => own(a) && a.type === "Organization");
+  if (ownOrg !== undefined)
+    await step(ownOrg, "create", async () => {
+      await create(ownOrg, "/api/orgs", {
+        login: ownOrg.login,
+        fullName: ownOrg.name,
+        bio: ownOrg.bio,
+        baseRole: ownOrg.baseRole,
+        owners: [],
+      });
+      leftOut.splice(leftOut.indexOf(ownOrg.login), 1);
+    });
   // The sign-in settings, then the invites (after the identities, which would use them up again).
   const s = head.signin;
   if (s !== undefined) {
@@ -1555,13 +1829,14 @@ export async function exportFresh(
   c: Client,
   full: string,
   dir: string,
+  previous?: string,
 ): Promise<Contents> {
   try {
-    return await exportRepo(c, full, dir);
+    return await exportRepo(c, full, dir, previous);
   } catch (e) {
     if (!(e as Error).message.includes("no such export")) throw e;
     log(`${full}: its export was dropped mid-run; once more on a fresh one`);
-    return await exportRepo(c, full, dir);
+    return await exportRepo(c, full, dir, previous);
   }
 }
 
@@ -1624,10 +1899,12 @@ export async function backupAll(
   const answers = new Map<string, string>();
   for await (const page of repoPages(c, listing))
     for (const name of page) {
+      if (published && !unnamed.has(name))
+        unnamed.set(name, `repository ${String(unnamed.size + 1)}`);
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
-        const t = await exportFresh(c, name, tmp);
+        const t = await exportFresh(c, name, tmp, target);
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);
@@ -1684,9 +1961,112 @@ export async function backupAll(
  * accounts, then each repository under its own name, then each repository's grants again.
  * Repositories that already exist and aren't empty are reported, not touched.
  */
+/**
+ * Give the retired agents a backup's rows name their names back. The accounts file carries only live
+ * ones, and a login the target doesn't have restores as the ghost, so each of an organization's is
+ * made a placeholder: an agent already retired, with no token, grant or budget, that history can
+ * name. Returns how many were named, and how many couldn't be (an agent of a person, or of an owner
+ * that isn't here), whose rows show the ghost.
+ */
+async function nameRetired(
+  c: Client,
+  dir: string,
+  repos: readonly string[],
+): Promise<{ named: number; unnamed: number }> {
+  const accounts = readFileSync(join(dir, "accounts.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .slice(1)
+    .map((l) => JSON.parse(l) as Account);
+  const live = new Set(accounts.map((a) => a.login.toLowerCase()));
+  const orgs = new Set(
+    accounts
+      .filter((a) => a.type === "Organization")
+      .map((a) => a.login.toLowerCase()),
+  );
+  const missing = new Map<string, string>();
+  for (const full of repos) {
+    const f = join(dir, ...full.split("/"), "tables", "people.jsonl");
+    if (!existsSync(f)) continue;
+    const [h, ...rows] = readFileSync(f, "utf8").split("\n").filter(Boolean);
+    const at = (JSON.parse(h!) as { columns: string[] }).columns.indexOf(
+      "login",
+    );
+    for (const r of rows) {
+      const login = (JSON.parse(r) as unknown[])[at];
+      if (typeof login === "string" && !live.has(login.toLowerCase()))
+        missing.set(login.toLowerCase(), login);
+    }
+  }
+  let named = 0;
+  let unnamed = 0;
+  for (const login of missing.values()) {
+    const owner = login.slice(0, Math.max(0, login.indexOf("/")));
+    if (!orgs.has(owner.toLowerCase())) {
+      unnamed++;
+      continue;
+    }
+    // 409: an agent here has or had the name, and the rows take it.
+    const r = await c.req("POST", "/api/principals", {
+      body: { name: login, kind: "agent", owner, placeholder: true },
+      ok: [200, 201, 409, 422],
+    });
+    await r.arrayBuffer();
+    if (r.status === 422) unnamed++;
+    else named++;
+  }
+  return { named, unnamed };
+}
+
+/**
+ * What `restore-all --only` names: accounts by login and repositories as owner/name, lower case. A
+ * builder's copy of one account or one repository to test against, without the rest of a backup.
+ */
+export interface Only {
+  readonly accounts: ReadonlySet<string>;
+  readonly repos: ReadonlySet<string>;
+}
+
+/** `--only`'s list: `login` or `owner/name`, comma-separated. */
+export function parseOnly(list: string): Only {
+  const names = list
+    .split(",")
+    .map((n) => n.trim().toLowerCase())
+    .filter(Boolean);
+  return {
+    accounts: new Set(names.filter((n) => !n.includes("/"))),
+    repos: new Set(names.filter((n) => n.includes("/"))),
+  };
+}
+
+/** Whether `only` takes repository `full`: named, or owned by an account it names. */
+const takesRepo = (only: Only, full: string): boolean =>
+  only.repos.has(full.toLowerCase()) ||
+  only.accounts.has(ownerAndName(full).owner.toLowerCase());
+
+/**
+ * The accounts `only` takes: those it names and the owners of the repositories it names, with each
+ * one's agents and, for an organization, its members (a grant to anyone else is reported).
+ */
+function selectAccounts(all: readonly Account[], only: Only): Account[] {
+  const want = new Set([
+    ...only.accounts,
+    ...[...only.repos].map((r) => ownerAndName(r).owner.toLowerCase()),
+  ]);
+  for (const a of all)
+    if (want.has(a.login.toLowerCase()))
+      for (const m of a.members ?? []) want.add(m.login.toLowerCase());
+  return all.filter(
+    (a) =>
+      want.has(a.login.toLowerCase()) ||
+      want.has((a.owner ?? "").toLowerCase()),
+  );
+}
+
 export async function restoreAll(
   c: Client,
   dir: string,
+  only?: Only,
 ): Promise<{
   accounts: AccountsRestored | null;
   done: string[];
@@ -1701,15 +2081,23 @@ export async function restoreAll(
     failed: Failure[];
   } = { accounts: null, done: [], failed: [] };
   if (existsSync(join(dir, "accounts.jsonl"))) {
-    out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"));
+    out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"), only);
     for (const f of out.accounts.failed)
       out.failed.push({ account: f.login, step: f.step, error: f.error });
   }
-  for (const name of b.done) {
+  const names = b.done.filter((n) => only === undefined || takesRepo(only, n));
+  // Before the rows that name them.
+  if (out.accounts !== null) {
+    const retired = await nameRetired(c, dir, names);
+    if (retired.named + retired.unnamed > 0)
+      log(
+        `${retired.named} retired agents named again for history; ${retired.unnamed} can't be, and show as the ghost`,
+      );
+  }
+  for (const name of names) {
     try {
       await restoreRepo(c, join(dir, ...name.split("/")), name);
-      // A grant to one of the acceptance interface's own agents is given back where the interface
-      // has made it here, and isn't a failure where it hasn't: those accounts were left out.
+      // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.
       const leftOut = new Set(
         (out.accounts?.leftOut ?? []).map((l) => l.toLowerCase()),
       );
@@ -1773,7 +2161,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {
-      const r = await restoreAll(need(), resolve(a));
+      const at = process.argv.indexOf("--only");
+      const list = at === -1 ? undefined : process.argv[at + 1];
+      if (at !== -1 && (list === undefined || list.startsWith("--")))
+        die("--only takes a list: login or owner/name, comma-separated");
+      const r = await restoreAll(
+        need(),
+        resolve(a),
+        list === undefined ? undefined : parseOnly(list),
+      );
       log(
         `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
       );
@@ -1824,6 +2220,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       log(
         `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
       );
+      // An operator's own run: the names are theirs to see.
+      for (const k of u.damaged)
+        log(
+          `WARNING: ${k} isn't the pack its key names: passed over for the next key`,
+        );
     } else if (cmd === "download" && a !== undefined && b !== undefined) {
       const d = await downloadCopy(
         a,
@@ -1841,7 +2242,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> [--only <login|owner/name>,…] | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

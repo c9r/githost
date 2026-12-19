@@ -213,7 +213,7 @@ interface AgentsListed {
   readonly stop: Session.ListedStop | null;
   /** When its run, stop or budget's state last changed (0: not since it was listed). */
   readonly changedAt: number;
-  /** Suspended for a cause its owner can undo (Session.OwnerListed). */
+  /** Suspended for a cause its owner can undo (a stop, a spent budget): its home Tenant's listing says. */
   readonly readyForYou: boolean;
   /** Its creator chain inside this owner, root first, itself last: the tree's order and a cursor. */
   readonly path: string;
@@ -254,15 +254,6 @@ interface AgentsPage {
   /** The name to pass as `after` for the next page; null: the last. */
   readonly next: string | null;
   readonly total: number;
-}
-
-/** GET /agents?sort=tree|changed: a page of listing rows. */
-interface AgentsListingPage {
-  readonly agents: readonly AgentsListed[];
-  /** The cursor to pass as `after` for the next page; null: the last. */
-  readonly next: string | null;
-  /** The owner's live agents, for the whole list; null for a subtree or the ready ones (not counted). */
-  readonly total: number | null;
 }
 
 /** A repository role (repo's Reach.Role). */
@@ -334,7 +325,7 @@ interface AgentsTree {
   readonly creatorId: number | null;
   /** Creator first, up to the root. */
   readonly chain: readonly number[];
-  /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
+  /** Its owner, a person or an organization. */
   readonly ownerId: number;
   readonly retired: TreeRetired | null;
   readonly cascade: TreeCascade | null;
@@ -691,7 +682,6 @@ export type {
   AgentsPage as Page,
   AgentsInTree as InTree,
   AgentsTreePage as TreePage,
-  AgentsListingPage as ListingPage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,

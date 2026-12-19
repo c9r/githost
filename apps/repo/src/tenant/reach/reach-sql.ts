@@ -29,6 +29,7 @@ import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import migration0019 from "../../../migrations/reach/0019-maker-only.sql";
 import migration0020 from "../../../migrations/reach/0020-chain-roles.sql";
 import migration0021 from "../../../migrations/reach/0021-askers-in-memory.sql";
+import roleGivers0001 from "../../../migrations/role-givers/0001-role-givers.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -70,6 +71,13 @@ const reachMigrations: readonly Migration[] = [
     version: 21,
     name: "askers-in-memory",
     sql: migration0021,
+  },
+  // After the audit log's and reach's own: it adds to `access` and reads the log.
+  {
+    aspect: "role-givers",
+    version: 1,
+    name: "role-givers",
+    sql: roleGivers0001,
   },
 ];
 
@@ -1090,11 +1098,13 @@ type AccessRow = {
 const ACCESS_COLUMNS =
   "repo_id AS repoId, account_id AS accountId, role, refs, paths";
 
+/** `giverRoot`: where an agent gave it, the first agent of its tree (the one a person made); else null. */
 function putAccess(
   sql: SqlStorage,
   repoId: number,
   accountId: number,
   grant: Reach.GrantPut,
+  giverRoot: number | null = null,
 ): AccessRow {
   sql
     .exec(
@@ -1105,17 +1115,50 @@ function putAccess(
     .toArray();
   return sql
     .exec<AccessRow>(
-      "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, ?, ?) " +
+      "INSERT INTO access (repo_id, account_id, role, refs, paths, giver_root) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (repo_id, account_id) DO UPDATE SET role = excluded.role, " +
-        "refs = excluded.refs, paths = excluded.paths RETURNING " +
+        "refs = excluded.refs, paths = excluded.paths, giver_root = excluded.giver_root RETURNING " +
         ACCESS_COLUMNS,
       repoId,
       accountId,
       grant.role,
       grant.refs === null ? null : JSON.stringify(grant.refs),
       grant.paths === null ? null : JSON.stringify(grant.paths),
+      giverRoot,
     )
     .one();
+}
+
+/**
+ * Whether link `i` of `accounts` (a principal, then its chain) counts as itself on `repoId` in a
+ * required review: a person, an agent a person made, one that owns the repository, or one given a role
+ * there by someone outside its own tree of agents, directly or as a member or through a team. A role
+ * from that tree isn't one, and neither is an organization's agent's grant, which its maker sets.
+ */
+function countsItself(
+  sql: SqlStorage,
+  repoId: number,
+  accounts: readonly number[],
+  i: number,
+): boolean {
+  const id = accounts[i] ?? 0;
+  if (!inherits(accounts, i)) return true;
+  const standing = reachRank({ public: false, direct: false });
+  return (
+    sql
+      .exec<{ readonly own: number }>(
+        "SELECT (" +
+          standing.sql +
+          " > 0 OR EXISTS (SELECT 1 FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?" +
+          " AND (a.giver_root IS NULL OR a.giver_root NOT IN (SELECT value FROM json_each(?)))))" +
+          " AS own FROM repos r WHERE r.repo_id = ?",
+        ...standing.args(id),
+        id,
+        JSON.stringify(accounts),
+        repoId,
+      )
+      .toArray()[0]?.own === 1
+  );
 }
 
 function removeAccess(
@@ -1421,6 +1464,7 @@ function peopleByLogin(
     " > 0)";
   const terms: string[] = [direct, made];
   const args: (string | number)[] = [repoId, repoId];
+
   if (scope === "outside")
     terms[0] =
       direct +
@@ -1445,6 +1489,17 @@ function peopleByLogin(
     args.push(repoId, repoId);
   }
   const where = ["(" + terms.join(" OR ") + ")"];
+  // An organization's own agent here holds its grant's role, whatever else names it (peopleOf ranks it
+  // so, a direct grant or a maker's role notwithstanding). Off the "all" scope it isn't direct, and as
+  // a candidate it ranked to nothing: a page of them read "1+" over an empty list on Settings › Access.
+  if (scope !== "all") {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE.replace("?", "l.account_id") +
+        ")",
+    );
+    args.push(repoId);
+  }
   if (after !== null) {
     where.push(LOGIN_KEY + " > (?, ?)");
     args.push(after.login, after.accountId);
@@ -2220,6 +2275,7 @@ export {
   removeTeamGrant,
   repoTeams,
   teamRepos,
+  countsItself,
   putAccess,
   removeAccess,
   selectAccess,

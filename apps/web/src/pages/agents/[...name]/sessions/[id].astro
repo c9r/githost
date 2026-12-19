@@ -6,7 +6,7 @@
 // machine's side (its computer, folder, role and the sessions it follows) is under Details. Under a
 // live session is the agent's note box (program#379): what's written there reaches this session.
 // Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
-// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. A note sent is one call, then a redirect.
+// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. Words to it are 3 calls, then a redirect.
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
@@ -21,30 +21,22 @@ import { agentPath, blobPath, commitPath, loginParam, repoPath, treePath, runner
 import { flash } from "../../../../lib/page";
 import { endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
 import { sessionActs } from "../../../../lib/acts";
-import NoteBox from "../../../../components/agents/NoteBox.astro";
-import * as Inbox from "../../../../lib/inbox/read";
+import WriteBox from "../../../../components/agents/WriteBox.astro";
+import { writeToAgent, type WriteTo } from "../../../../lib/account/write-to";
 
 const name = loginParam(Astro.params.name);
 const id = Astro.params.id!;
 const { services, me } = Astro.locals;
 const offset = Math.max(0, Number(Astro.url.searchParams.get("offset") ?? 0) || 0);
 const short = name.slice(name.indexOf("/") + 1);
-// A note that wasn't sent: shown again with why. The Inbox decides who may write to the agent.
-let noteRefused: { readonly text: string; readonly why: string } | null = null;
+// Words to it (components/agents/WriteBox.astro, lib/account/write-to.ts): a comment that
+// mentions it on the session's goal, or a new issue for it; a message to it. 3 calls at most, then a redirect.
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  if (String(form.get("action") ?? "") !== "message") return Astro.redirect(Astro.url.pathname, 303);
-  const text = String(form.get("text") ?? "");
-  if (text.trim() === "") noteRefused = { text, why: "Write a message first." };
-  else
-    try {
-      await Inbox.message(services, { login: name }, text);
-      return Astro.redirect(`${Astro.url.pathname}?sent=1#note-to-h`, 303);
-    } catch (e) {
-      if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      noteRefused = { text, why: e.status === 404 ? `${short} can't be reached by you.` : e.message };
-    }
-  Astro.response.status = 422;
+  const written = await writeToAgent(services, name, form);
+  const back = new URLSearchParams(written ?? {});
+  if (written !== null && String(form.get("action")) !== "message") back.set("write", "comment");
+  return Astro.redirect(written === null ? Astro.url.pathname : `${Astro.url.pathname}?${back}#write`, 303);
 }
 let read: SessionPage;
 try {
@@ -66,8 +58,6 @@ const state = shownState(s, budget);
 const canAct = me?.name !== name && isLive && isCurrent && read.agent.retiredAt === undefined;
 // The box shows to a signed-in person or agent other than this one, on the session that hears it.
 const canWrite = me !== null && canAct;
-// Just sent: said beside the box, where the redirect lands, not in the page's flash at the top.
-const sent = Astro.url.searchParams.get("sent") === "1";
 const limited = budget !== null && budget.budget !== null;
 const newer = read.renewedBy ?? undefined;
 const older = read.older;
@@ -83,6 +73,11 @@ const [first, issueTitle] = await Promise.all([
   rowsOf(services, read.transcript, 1, repo),
   repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
 ]);
+// Words to it go on its goal, where this session's work is: a comment that mentions it there, or,
+// with a goal that's no issue (a file, or none), a new issue for it in the goal's repository. The
+// page doesn't read whether that's public, so the box says who can read it by the repository.
+const writeTo: WriteTo | null =
+  repo === null ? null : s.goal !== null && "number" in s.goal ? { kind: "thread", repo: repo.full, number: s.goal.number, public: null } : { kind: "open", repos: [{ name: repo.full, public: null }] };
 // The top says what it did last where people read, and, asleep, that it's done for now and what
 // wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
 // them on the issue (agent-programs' staffing trial; design-head).
@@ -119,7 +114,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
               <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" size="sm" name="action" value="wake">Wake</Button></form>
             )}
             {s.state !== "stopping" && <Button size="sm" href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
-            {s.state !== "stopping" && <form method="post" action={agentPath(name)} class="ss-inline"><Button type="submit" size="sm" variant="outline-danger" name="action" value="stop">Stop</Button></form>}
+            {s.state !== "stopping" && <form method="post" action={agentPath(name)} class="ss-inline"><Button type="submit" size="sm" variant="outline-danger" name="action" value="stop">End session</Button></form>}
           </div>
         )}
       </div>
@@ -135,6 +130,9 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         </span>
         <span class="ss-sep" aria-hidden="true">·</span>
         <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
+        {s.wokenBy !== null && s.wokenAt !== null && (
+          <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} /></span></>
+        )}
         {limited && budget.budget !== null ? (
           <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
         ) : s.usage !== null && (
@@ -198,9 +196,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
 
     {canWrite && (
       <div class="stack ss-note">
-        {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
-        {sent && noteRefused === null && <Flash variant="success" title="Sent." focus>It shows in the conversation above when {short} hears it.</Flash>}
-        <NoteBox to={name} short={short} action={here} draft={noteRefused?.text ?? ""} />
+        <WriteBox to={writeTo} title={issueTitle} login={name} short={short} action={here} tab={Astro.url.searchParams.get("write") === "comment" ? "comment" : "message"} />
       </div>
     )}
   </div>

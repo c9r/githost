@@ -142,6 +142,7 @@ function groupChecksOf(
   const states = CiSql.checkStates(sql, e.groupHead, q.contexts, q.runner);
   return {
     state: verdictOf(q.contexts, states),
+    waiting: CiSql.jobsStarted(sql, e.groupHead, q.contexts).waiting,
     contexts: states
       .filter((c) => required.has(c.context))
       .map((c) => ({ ...c, runner: runner.has(c.context) })),
@@ -315,8 +316,7 @@ function said(
 
 /**
  * Who enters a pull: the caller as can() answered (bypass decides a jump and skips what it may), or
- * an auto-merge's enabler (no bypass). The gate judges them as the merger, so the rule's
- * merger-approval applies to whoever enters it.
+ * an auto-merge's enabler (no bypass). The gate judges them as the merger.
  */
 interface Enterer {
   readonly acting: Issues.Acting;
@@ -632,8 +632,27 @@ function step(
   });
 }
 
+/**
+ * When an entry awaiting its group's checks times out: the rule's timeout after the later of when it
+ * began waiting and when the last of its jobs got a place. None while one of those jobs waits for a
+ * place (the payer's places are full) or for its concurrency group: nobody is dropped for waiting
+ * on a runner, and the queue page says so (GroupChecks.waiting). A placement arms the tick again
+ * (jobsPlaced).
+ */
+function checksDue(
+  sql: Repo.Context["sql"],
+  q: QueueRule,
+  e: MergeQueue.Entry,
+): number | null {
+  if (e.state !== "awaiting_checks" || e.checksAt === null) return null;
+  const jobs = CiSql.jobsStarted(sql, e.groupHead ?? e.head, q.contexts);
+  if (jobs.waiting) return null;
+  return Math.max(e.checksAt, jobs.placedAt ?? 0) + q.config.timeout * 60_000;
+}
+
 /** The base's next deadline: a check timeout, a stalled step, the first group's minimum wait. */
 function nextDeadline(
+  sql: Repo.Context["sql"],
   q: QueueRule | null,
   entries: readonly MergeQueue.Entry[],
   baseGone: boolean,
@@ -644,8 +663,9 @@ function nextDeadline(
   const times: number[] = [];
   const first = entries[0];
   for (const e of entries) {
-    if (e.state === "awaiting_checks" && e.checksAt !== null)
-      times.push(e.checksAt + q.config.timeout * 60_000);
+    // One whose jobs wait for a runner is looked at again a timeout on: its placement arms the tick too.
+    if (e.state === "awaiting_checks")
+      times.push(checksDue(sql, q, e) ?? now + q.config.timeout * 60_000);
     // A landing stalls by its first entry: those locked behind it land in its step.
     if (
       (e.state === "building" || (e.state === "locked" && e === first)) &&
@@ -670,6 +690,7 @@ function armNext(
 ): void {
   const { sql } = access.context;
   const due = nextDeadline(
+    sql,
     q,
     MergeQueueSql.selectBase(sql, base),
     RefsSql.select(sql, refOf(base)) === undefined,
@@ -885,6 +906,22 @@ function checksChanged(
 // ---- the tick ----
 
 /**
+ * Jobs at `heads` just got their places (ci-pump-ops): a merge group there begins its check
+ * timeout now (checksDue), so its base's tick is armed again. Reads only the groups at each head.
+ */
+function jobsPlaced(
+  access: Repo.ContextAccess,
+  heads: readonly Repo.Oid[],
+  now: number,
+): void {
+  const { sql } = access.context;
+  const bases = new Set<string>();
+  for (const head of new Set(heads))
+    for (const e of MergeQueueSql.selectGroupsAt(sql, head)) bases.add(e.base);
+  for (const base of bases) armNext(access, queueOf(sql, base), base, now);
+}
+
+/**
  * merge-queue/tick: removes what can't land (the rule's queue gone, a failed group, a timed-out
  * one), a page at a time, queues a stalled step again, and schedules. Ignored unless it's the tick
  * due now for `base` (an earlier deadline superseded it).
@@ -929,10 +966,7 @@ function tick(
                 detail: `required checks failed at ${(e.groupHead ?? e.head).slice(0, 8)}`,
                 by: null,
               }
-            : !timedOut &&
-                e.state === "awaiting_checks" &&
-                e.checksAt !== null &&
-                e.checksAt + q.config.timeout * 60_000 <= now
+            : !timedOut && (checksDue(sql, q, e) ?? Infinity) <= now
               ? {
                   code: "CI_TIMEOUT",
                   detail: `required checks didn't finish within ${String(q.config.timeout)} minutes`,
@@ -1454,6 +1488,7 @@ export {
   verdictOf,
   settle,
   checksChanged,
+  jobsPlaced,
   tick,
   landAsks,
   MAX_LAND_TOGETHER,

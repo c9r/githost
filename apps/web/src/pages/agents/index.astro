@@ -9,48 +9,61 @@ import Blankslate from "../../components/Blankslate.astro";
 import Icon from "../../components/Icon.astro";
 import ListState from "../../components/ListState.astro";
 import PageHeader from "../../components/PageHeader.astro";
+import Flash from "../../components/Flash.astro";
+import { flash } from "../../lib/page";
+import { agentNamed } from "../../lib/account/sessions";
 import Time from "../../components/Time.astro";
 import AgentTreeList from "../../components/AgentTreeList.astro";
 import Layout from "../../layouts/Layout.astro";
 import { myOrgs } from "../../lib/account/orgs";
 import type { AgentsOwner } from "../../lib/account/agents";
 import { viewerOwner } from "../../lib/account/people-index";
-import { hasAgents, nestTeam, readTeam, tallyOf, type Item, type Tally, type TeamAgent, type Wrong } from "../../lib/account/team";
+import { busyTeam, hasAgents, readTeam, tallyOf, type Item, type Tally, type TeamAgent, type Wrong } from "../../lib/account/team";
 import { seenWindow } from "../../lib/account/team-seen";
-import { accountPath, agentShown, plural, sessionPath } from "../../lib/format";
+import { accountPath, agentShown, loginParam, plural, refName, sessionPath } from "../../lib/format";
 import { usdDown } from "../../lib/money";
 
 const { services, me } = Astro.locals;
 const admin = me?.admin === true;
 if (admin && Astro.url.searchParams.get("everyone") === "1") return Astro.rewrite(`/agents/everyone${Astro.url.search}`);
+// Signed out: whose team this is depends on who you are, so sign in first and come back here.
+if (services.viewerId === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search }).toString()}`, 303);
 const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
 const viewer = services.viewerId;
 const self = await viewerOwner(services, me?.name);
 // A person with no agents of their own whose team is in an organization meets that team, not an
 // empty "Yours" (?mine=1 is their own, whatever it holds). One read, only when nothing was asked.
-const fallback = asked === null && Astro.url.searchParams.get("mine") !== "1" && self !== null && orgs.length > 0 && viewer !== null && !isAgentId(viewer) && !(await hasAgents(services, self)) ? orgs[0]! : null;
+// One agent's team (?under=<agent>): what's ready, going wrong and landed from those below it, and
+// their tree. Its owner's team, from it; auth decides whether the viewer may read it.
+const belowName = Astro.url.searchParams.get("under");
+const below = belowName !== null && belowName !== "" ? await agentNamed(services, loginParam(belowName)).catch(() => null) : null;
+if (belowName !== null && below === null) return Astro.rewrite("/404");
+const fallback = below === null && asked === null && Astro.url.searchParams.get("mine") !== "1" && self !== null && orgs.length > 0 && viewer !== null && !isAgentId(viewer) && !(await hasAgents(services, self)) ? orgs[0]! : null;
 const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : fallback;
-const owner: AgentsOwner | null = org !== null ? { id: org.id, login: org.org } : self;
+const owner: AgentsOwner | null = below !== null ? { id: below.ownerId, login: below.owner } : org !== null ? { id: org.id, login: org.org } : self;
 if (owner === null) return Astro.rewrite("/404");
 
 // Since when "landed" reads: the viewer's last look (a cookie, lib/account/team-seen.ts), or a day or week.
 const window = seenWindow(Astro.cookies, Astro.url.searchParams.get("since"), Date.now(), Astro.url.protocol === "https:");
 // An agent reads its own part of the team: those below it.
-const under = org === null && viewer !== null && isAgentId(viewer) ? viewer : null;
+const under = below !== null ? below.id : org === null && viewer !== null && isAgentId(viewer) ? viewer : null;
 const team = await readTeam(services, owner, under, window.since);
-const orgQ = org !== null ? `org=${encodeURIComponent(org.org)}&` : "";
+const orgQ = below !== null ? `under=${encodeURIComponent(below.login)}&` : org !== null ? `org=${encodeURIComponent(org.org)}&` : "";
 const here = (since: string | null) => `/agents${since === null && orgQ === "" ? "" : `?${orgQ}${since === null ? "" : `since=${since}`}`}`.replace(/&$/, "");
+// What a form here did (Ask to rebase posts on the pull request and comes back).
+const note = flash(Astro.url);
 const name = (a: TeamAgent) => agentShown(a.login, owner.login);
 
 const count = (pred: (a: TeamAgent) => boolean) => team.agents.filter(pred).length;
-// Each agent counts once, and only a real stop as stopped (tallyOf).
+// Each agent counts once; one someone stopped apart from one that stopped by itself (tallyOf).
 const tally = (t: Tally) => count((a) => tallyOf(a) === t);
 const working = tally("working");
 const asleep = tally("asleep");
 const unheard = tally("unheard");
 const outOfBudget = tally("budget");
 const stopped = tally("stopped");
+const chosen = tally("chosen");
 const idle = tally("idle");
 const spent = team.agents.reduce((n, a) => n + (a.spent ?? 0), 0);
 const budget = team.agents.filter((a) => a.depth === 0).reduce((n, a) => n + (a.budget ?? 0), 0);
@@ -75,9 +88,15 @@ const wrongAct = (w: Wrong): { text: string; href: string } => {
       ? { text: "Fund…", href: agentAt({ fund: "1" }) }
       : { text: `Fund ${usdDown(again)}`, href: agentAt({ fund: "1", amount: again.toFixed(2) }) };
   }
-  if (w.agent.standing.session !== null) return { text: "Transcript", href: sessionPath(w.agent.login, w.agent.standing.session) };
+  if (w.agent.condition.session !== null) return { text: "Transcript", href: sessionPath(w.agent.login, w.agent.condition.session) };
   return { text: "Start…", href: agentAt({ start: "1" }) };
 };
+/**
+ * Asking an agent to rebase its conflicting pull request: a comment on it that @mentions the agent,
+ * so it reaches it as any mention does, asleep or not. Back here after.
+ */
+const rebaseNote = (w: Wrong) =>
+  `@${w.agent.login} This conflicts with ${refName(w.item!.base!)}. Please rebase onto ${refName(w.item!.base!)} and push a new revision.`;
 /** Spend against a budget, read true when it's past it: "$6.30 spent of $40", "spent its $0.50 (+$0.37 over)". */
 const spendWords = (spent: number, budget: number | null): string =>
   budget === null || budget <= 0 ? `${usdDown(spent)} spent`
@@ -85,15 +104,29 @@ const spendWords = (spent: number, budget: number | null): string =>
   : `${usdDown(spent)} spent of ${usdDown(budget)}`;
 const NEED_ICON = { review: "eye", merge: "git-merge", mention: "mail" } as const;
 const WRONG_ICON = { stopped: "stop", unheard: "alert", budget: "stop", failed: "x-circle", checks: "x-circle", changes: "file-diff", conflict: "alert" } as const;
-const LANDED_SHOWN = 12;
+// Each list shows its newest few, so all four parts read without scrolling past dozens of rows;
+// "Show all" opens one list whole (?all=needs|wrong|landed).
+const SHOWN = 5;
+const whole = Astro.url.searchParams.get("all");
+const firstOf = <T,>(part: "needs" | "wrong" | "landed", list: readonly T[]): readonly T[] => (whole === part ? list : list.slice(0, SHOWN));
+const allHref = (part: string) => {
+  const q = new URLSearchParams(Astro.url.searchParams);
+  q.set("all", part);
+  return `/agents?${q.toString()}#${part}-h`;
+};
+// The column: who has something going on (working, stuck, stopped, or in a list here), under those
+// that started them; the rest counted, with the whole tree a link away.
+const inLists = new Set([...team.needs, ...team.wrong, ...team.landed].map((x) => x.agent.id));
+const busy = busyTeam(team.agents, (a) => inLists.has(a.id) || (tallyOf(a) !== "idle" && tallyOf(a) !== "asleep"));
+const treeHref = below !== null ? `/agents/tree?${new URLSearchParams({ under: below.login }).toString()}` : `/agents/tree${org !== null ? `?org=${encodeURIComponent(org.org)}` : ""}`;
 const noTeam = team.agents.length === 0 && !team.refused;
 ---
 <Layout title="Agents" section="agents">
-  <PageHeader title="Agents" />
+  <PageHeader title={below !== null ? `${agentShown(below.login, owner.login)}'s team` : "Agents"} />
   <div class="tm">
     {!noTeam && !team.refused && (
       <p class="tm-lede">
-        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{unheard > 0 && <>, <strong>{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</strong></>}{outOfBudget > 0 && <>, <strong>{outOfBudget} out of budget</strong></>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}</span>
+        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{unheard > 0 && <>, <strong>{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</strong></>}{outOfBudget > 0 && <>, <strong>{outOfBudget} out of budget</strong></>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}{chosen > 0 && <>, {chosen} stopped by choice</>}</span>
         <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong</span>
         {spent > 0 && <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</span>}
       </p>
@@ -115,6 +148,8 @@ const noTeam = team.agents.length === 0 && !team.refused;
       )}
     </div>
 
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {team.failed && <p class="tm-note" role="status">Pull requests couldn't be read just now, so what's ready, going wrong and landed may be missing some. Reload to read them again.</p>}
     {team.refused ? (
       <p class="tm-note">Only those who answer for {owner.login}'s agents see them here.</p>
     ) : noTeam ? (
@@ -126,7 +161,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
             <header class="tm-head"><h2 id="needs-h">Ready for you <span class="tm-n">{team.needs.length}</span></h2></header>
             {team.needs.length === 0 ? <p class="tm-empty">Nothing is ready for you.</p> : (
               <ul class="tm-list">
-                {team.needs.map((n) => (
+                {firstOf("needs", team.needs).map((n) => (
                   <li class="tm-item">
                     <span class:list={["tm-ico", `tm-ico-${n.kind}`]} aria-hidden="true"><Icon name={NEED_ICON[n.kind]} size={16} /></span>
                     <div class="tm-body">
@@ -142,13 +177,14 @@ const noTeam = team.agents.length === 0 && !team.refused;
                 ))}
               </ul>
             )}
+            {whole !== "needs" && team.needs.length > SHOWN && <p class="tm-foot"><a href={allHref("needs")}>Show all {team.needs.length}</a></p>}
           </section>
 
           <section class="tm-sec tm-wrong" aria-labelledby="wrong-h">
             <header class="tm-head"><h2 id="wrong-h">Going wrong <span class="tm-n">{team.wrong.length}</span></h2></header>
-            {team.wrong.length === 0 ? <p class="tm-empty">Nothing is stopped or failing.</p> : (
+            {team.wrong.length === 0 ? <p class="tm-empty">Nothing is going wrong.</p> : (
               <ul class="tm-list">
-                {team.wrong.map((w) => (
+                {firstOf("wrong", team.wrong).map((w) => (
                   <li class="tm-item">
                     <span class="tm-ico tm-ico-wrong" aria-hidden="true"><Icon name={WRONG_ICON[w.kind]} size={16} /></span>
                     <div class="tm-body">
@@ -160,18 +196,29 @@ const noTeam = team.agents.length === 0 && !team.refused;
                         {w.since !== null && <span><Time at={w.since} format="words" /></span>}
                       </p>
                     </div>
-                    <a class="tm-act" href={wrongAct(w).href}>{wrongAct(w).text}</a>
+                    {w.kind === "conflict" && w.item !== null && w.item.base !== null ? (
+                      <form method="post" action={w.item.href} class="tm-actform">
+                        <input type="hidden" name="action" value="comment" />
+                        <input type="hidden" name="return" value={Astro.url.pathname + Astro.url.search} />
+                        <input type="hidden" name="title" value={w.item.title} />
+                        <input type="hidden" name="body" value={rebaseNote(w)} />
+                        <button class="tm-act" type="submit" title={rebaseNote(w)}>Ask to rebase<span class="sr-only"> {w.item.title}</span></button>
+                      </form>
+                    ) : (
+                      <a class="tm-act" href={wrongAct(w).href}>{wrongAct(w).text}</a>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
+            {whole !== "wrong" && team.wrong.length > SHOWN && <p class="tm-foot"><a href={allHref("wrong")}>Show all {team.wrong.length}</a></p>}
           </section>
 
           <section class="tm-sec" aria-labelledby="landed-h">
             <header class="tm-head"><h2 id="landed-h">Landed {window.label.toLowerCase()} <span class="tm-n">{team.landed.length}</span></h2></header>
             {team.landed.length === 0 ? <p class="tm-empty">Nothing merged {window.label.toLowerCase()}.{window.param !== "week" && <> <a href={here("week")}>This week</a></>}</p> : (
               <ul class="tm-list">
-                {team.landed.slice(0, LANDED_SHOWN).map((l) => (
+                {firstOf("landed", team.landed).map((l) => (
                   <li class="tm-item">
                     <span class="tm-ico tm-ico-landed" aria-hidden="true"><Icon name="git-merge" size={16} /></span>
                     <div class="tm-body">
@@ -185,15 +232,16 @@ const noTeam = team.agents.length === 0 && !team.refused;
                 ))}
               </ul>
             )}
-            {team.landed.length > LANDED_SHOWN && <p class="tm-foot">And {team.landed.length - LANDED_SHOWN} more.</p>}
+            {whole !== "landed" && team.landed.length > SHOWN && <p class="tm-foot"><a href={allHref("landed")}>Show all {team.landed.length}</a></p>}
             {team.partial && <p class="tm-foot">This reads the {50} pull requests changed most recently; <a href="/pulls?state=closed">Pull requests</a> has the rest.</p>}
           </section>
         </div>
 
         <aside class="tm-side" aria-labelledby="team-h">
           <section class="tm-sec">
-            <header class="tm-head"><h2 id="team-h">The team</h2><a class="tm-headlink" href={`/agents/tree${org !== null ? `?org=${encodeURIComponent(org.org)}` : ""}`}>Who started whom</a></header>
-            <AgentTreeList nodes={nestTeam(team.agents)} owner={owner.login} landed={landedBy} top />
+            <header class="tm-head"><h2 id="team-h">The team</h2><a class="tm-headlink" href={treeHref}>Who started whom</a></header>
+            {busy.shown > 0 ? <AgentTreeList nodes={busy.nodes} owner={owner.login} landed={landedBy} teams top /> : <p class="tm-empty">Nobody is working.</p>}
+            {busy.quiet > 0 && <p class="tm-foot"><a href={treeHref}>{busy.shown > 0 ? "And " : ""}{busy.quiet} not running</a></p>}
             <p class="tm-total"><span>{plural(team.agents.length, "agent")}{team.more && "+"} · {team.landed.length} landed</span>{spent > 0 && <span>{usdDown(spent)} spent</span>}</p>
           </section>
         </aside>
@@ -241,6 +289,8 @@ const noTeam = team.agents.length === 0 && !team.refused;
   .tm-del { color: var(--fg-danger); }
   .tm-fail { color: var(--fg-danger); display: inline-flex; align-items: center; gap: 2px; }
   .tm-act { align-self: center; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--bg-subtle); color: var(--fg-default); font-size: var(--text-sm); font-weight: var(--fw-medium); text-decoration: none; white-space: nowrap; }
+  .tm-actform { display: contents; }
+  button.tm-act { cursor: pointer; font: inherit; font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .tm-act:is(:hover, :focus-visible) { border-color: var(--fg-accent); color: var(--fg-accent); }
   .tm-total { display: flex; justify-content: space-between; gap: var(--space-3); margin: 0; padding: var(--space-3) var(--card-pad); border-top: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
   @media (max-width: 63.24rem) {

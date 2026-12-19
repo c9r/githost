@@ -45,6 +45,8 @@ const repo: Repo.Val = {
   createdAt: T0,
   updatedAt: T0 + 1000,
   pushedAt: T0 + 2000,
+  wikiOf: null,
+  wikiId: null,
 };
 
 const fork: Repo.Val = {
@@ -169,6 +171,7 @@ const draftPull: Pulls.Val = {
   repoId: 1001,
   number: 2,
   head: { ref: "wrap-header", oid: OID_B, repoId: 1001, goneAt: null },
+  headCopy: null,
   base: { ref: "main", oid: OID_A, repoId: 1001 },
   draft: true,
   maintainerCanModify: false,
@@ -214,6 +217,7 @@ const deletedHeadPull: Pulls.Val = {
   number: 4,
   draft: false,
   head: { ref: "patch-1", oid: OID_B, repoId: 1002, goneAt: T0 + 4000 },
+  headCopy: { oid: OID_B, missing: null },
   issue: pullIssue(4, "open", CONTRIBUTOR),
   mergeable: "unknown",
   reviewState: "changes_requested",
@@ -257,6 +261,7 @@ const run: Ci.RunVal = {
   conclusion: "failure",
   suiteId: 1,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,
