@@ -4459,7 +4459,8 @@ describe("an agent's own web sign-in link, made with its own token (docs/api/run
 
   it("signs a browser in once as the agent, for pages only, a token-opened browser, audited without its code", async () => {
     await world();
-    const asked = await codeFor(await ownSeal("personal"), { next: "/mona" });
+    const own = await ownSeal("personal");
+    const asked = await codeFor(own, { next: "/mona" });
     expect(asked.status).toBe(201);
     const code = text(asked.body, "code");
     expect(code).toMatch(/^ghb_/);
@@ -4488,7 +4489,46 @@ describe("an agent's own web sign-in link, made with its own token (docs/api/run
     // Pages only.
     expect((await pageVerify(token, false)).status).toBe(401);
     // No link from the browser: one a token opened opens no other.
-    expect((await codeFor(text(verified.body, "seal"))).status).toBe(403);
+    const browserSeal = text(verified.body, "seal");
+    expect((await codeFor(browserSeal)).status).toBe(403);
+    // Nor any token: none made, none rotated, so whoever sits at it gets no bearer of its own.
+    const made = await call(AGENT, browserSeal, "POST", "/tokens", {
+      name: "from a page",
+      full: false,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "default" },
+    });
+    expect(made.status).toBe(403);
+    expect(
+      (
+        await call(
+          AGENT,
+          browserSeal,
+          "POST",
+          "/tokens/t-personal/rotate",
+          null,
+        )
+      ).status,
+    ).toBe(403);
+    // The token itself still makes one: it's the browser that may not.
+    expect(
+      (
+        await call(AGENT, own, "POST", "/tokens", {
+          name: "by the token",
+          full: false,
+          permissions: {},
+          repositories: "all",
+          refs: null,
+          paths: null,
+          agentsOrg: null,
+          expires: { kind: "default" },
+        })
+      ).status,
+    ).toBe(201);
     // Its making and its use, by the token's id; never the code or the cookie.
     expect(await linkRows()).toMatchObject([
       { token: "t-personal", link: "made" },

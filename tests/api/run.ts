@@ -228,6 +228,7 @@ const PARTS = [
   "conversation",
   "retire",
   "goal",
+  "agent-browser",
   "record",
   "conversations",
   "files",
@@ -2780,6 +2781,9 @@ async function main() {
   if (part("retire")) await (await import("./retire.ts")).run(helpers);
   // An agent's goal: set, claimed, called and overruled (tests/api/goal.ts).
   if (part("goal")) await (await import("./goal.ts")).run(helpers);
+  // An agent's own browser: its link, its pages, a fine-grained token's narrowing (tests/api/agent-browser.ts).
+  if (part("agent-browser"))
+    await (await import("./agent-browser.ts")).run(helpers);
   // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.ts).
   if (part("record")) await (await import("./record.ts")).run(helpers);
   // Conversations: issue files and database issues through one read layer, written as the caller.

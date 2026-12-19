@@ -1518,6 +1518,8 @@ async function makeOwned(
 ): Promise<Made> {
   const { creatorId } = lineage;
   const { context, rid } = access;
+  // Its first token goes to whoever asked: never to a browser a token opened.
+  if (firstToken) AccountOps.refuseOpenedMaking(access);
   const owner = context.entity;
   const login = owner.login + "/" + body.name;
   let held = AgentsSql.selectLiveByName(context.sql, body.name);

@@ -349,6 +349,23 @@ function requireFullCredential(access: Account.ContextAccess): void {
 }
 
 /**
+ * No credential from a browser a token opened, whoever's: an agent's own browser (docs/api/runners.md)
+ * is that agent and nothing more, so the one sitting at it gets no bearer token that outlives it or
+ * that its token's revoke doesn't end. A person's is refused already (requireSignedIn); this holds
+ * for an agent's, whose own token-making otherwise takes any credential of its own. 403.
+ */
+function refuseOpenedMaking(access: Account.ContextAccess): void {
+  const credential = principalOf(access)?.credential;
+  if (credential?.kind === "token" && credential.opened === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A browser a token signed in makes no token: make it with the token itself",
+    });
+}
+
+/**
  * A session the person signed in to themselves: what a person's personal token is made from, so
  * revoking a leaked token ends every credential it could have made in their name. Never a token, a
  * session a token opened, or a connector. 403 otherwise.
@@ -898,6 +915,7 @@ export {
   requireProfileEditor,
   requireSelf,
   requireSignedIn,
+  refuseOpenedMaking,
   agentsTokenOf,
   requireSelfOwnerOrAdmin,
   setProfile,
