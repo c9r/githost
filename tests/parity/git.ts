@@ -2728,7 +2728,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:453",
+    system: "apps/api/src/runner/runner-protocol.ts:454",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",
@@ -3022,7 +3022,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3043",
+    system: "apps/auth/src/session/session-ops.ts:3000",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3163,7 +3163,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:358",
+    system: "apps/auth/src/session/session-ops.ts:296",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
@@ -3212,7 +3212,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:797",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:843",
     anchor:
       "SUM(MAX(1, (c.completed_at - COALESCE(c.started_at, p.sent_at) + 59999) / 60000))",
     status: "same",

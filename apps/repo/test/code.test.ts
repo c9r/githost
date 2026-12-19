@@ -632,7 +632,7 @@ describe("RepoService /code", () => {
         "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (7, 1, 't', 11, 'none', 'closed', 1, 1)",
       );
       sql.exec(
-        "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, merged_oid, merged_at) VALUES (7, 'fix', ?, 99, 'main', ?, ?, 1)",
+        "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, merged_oid, merged_at, act) VALUES (7, 'fix', ?, 99, 'main', ?, ?, 1, 0)",
         TAGGED,
         MAIN,
         MERGE,

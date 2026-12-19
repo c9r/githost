@@ -1088,6 +1088,8 @@ async function routeCi(
       const page: Ci.JobsPage = {
         ...pageOf(items, limit, (j) => String(j.checkId)),
         total: CiRunsSql.countJobs(sql, id, attempt),
+        states: CiRunsSql.countJobStates(sql, id, attempt),
+        failing: CiRunsSql.selectFailing(sql, id, attempt),
       };
       return json(page);
     }
