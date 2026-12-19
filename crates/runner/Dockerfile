@@ -19,7 +19,7 @@ COPY crates/wire crates/wire
 COPY crates/workflow crates/workflow
 COPY crates/source-hash.rs crates/source-hash.rs
 RUN for c in crates/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
-RUN cargo build --release --locked -p githost-runner
+RUN cargo build --release --locked -p githost-job-runner
 
 FROM node:24-bookworm-slim AS node
 
@@ -79,7 +79,7 @@ RUN set -eu; v=2.107.0; arch="$(dpkg --print-architecture)"; \
     echo "$sum  /tmp/gh.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/gh.tar.gz -C /usr/local --strip-components=1 "gh_${v}_linux_$arch/bin/gh"; \
     rm /tmp/gh.tar.gz; gh --version
-COPY --from=build /src/target/release/githost-runner /usr/local/bin/githost-runner
+COPY --from=build /src/target/release/githost-job-runner /usr/local/bin/githost-job-runner
 # Trusts the certificate of githost's key door when a job uses a saved key (crates/githostd/trust-intercept.sh).
 COPY --chmod=0755 crates/githostd/trust-intercept.sh /usr/local/bin/githost-trust-intercept
 EXPOSE 8080
@@ -91,4 +91,4 @@ ENV GITHOST_GATEWAY=http://gateway.internal
 ENV ImageOS=ubuntu24
 # tini is process 1, as on a machine with an init: it reaps every orphan a job leaves, which the runner
 # doesn't, so a process a job kills is gone, not a zombie that `kill -0` still finds.
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githost-job-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]

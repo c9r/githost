@@ -63,8 +63,8 @@ const remote = !gone && up && live.remoteControl ? live.remoteControlUrl : undef
 const rcDown = live !== undefined && live.remoteControl && !up;
 // What was said to it, messages and the viewer's comments alike, newest first; a comment says where.
 const lines = [
-  ...notes.map((n) => ({ from: n.from, at: n.at, words: n.text, heard: n.heard, on: null })),
-  ...comments.map((x) => ({ from: viewer, at: x.at, words: x.words, heard: x.heard, on: { name: `${x.repo}#${x.issue}`, href: `${issuePath(x.repo, x.issue)}#issuecomment-${x.commentId}` } })),
+  ...notes.map((n) => ({ from: n.from, via: n.via, at: n.at, words: n.text, heard: n.heard, on: null })),
+  ...comments.map((x) => ({ from: viewer, via: null, at: x.at, words: x.words, heard: x.heard, on: { name: `${x.repo}#${x.issue}`, href: `${issuePath(x.repo, x.issue)}#issuecomment-${x.commentId}` } })),
 ].sort((a, b) => b.at - a.at);
 // A line it hasn't taken yet, newest, with nothing said since: received at once; past REACH's
 // typical time, on its way; past its worst, githost couldn't bring it back (githost#145). A stopped
@@ -117,7 +117,7 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
       {lines.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />{n.on !== null && <>, on <a href={n.on.href}>{n.on.name}</a></>}{n.words !== "" && <>: {n.words}</>} {n === pending ? (
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>{n.via !== null && <> <span class="on-via" title={`named by ${n.from}'s token`}>via {n.via}</span></>}, <Time at={n.at} />{n.on !== null && <>, on <a href={n.on.href}>{n.on.name}</a></>}{n.words !== "" && <>: {n.words}</>} {n === pending ? (
             stopped ? <span class="on-heard">It reads this when it's started again.</span>
             : unfunded ? <span class="on-heard">It reads this once it's funded.</span>
             : waits ? <span class="on-heard">It reads this once its Claude usage is back.</span>
@@ -222,4 +222,6 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   .on-failed[hidden] { display: none; }
   .on-failed form { margin: 0; }
   .on-why { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  /* The program a person wrote through (githost#112): a quiet note after them. */
+  .on-via { color: var(--fg-muted); }
 </style>
