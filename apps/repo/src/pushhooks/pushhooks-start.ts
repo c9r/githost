@@ -3,11 +3,12 @@
 // and auth answers on POST /push-hooks/start-answer.
 //
 // Before anything is queued, in the transaction that records the run and with no call (`planStart`):
-// the act was a writer's, githost knows who landed register.ts, and the hook is under
-// STARTS_PER_HOUR here. Then `pushhooks/start`, its own message: the agent's and the repository
-// owner's logins (directory 2), and the send (1). auth checks the rest at the agent: whoever landed
-// the file could start it by hand, it has a budget with some left, nobody stopped it, and it isn't
-// running already. Its answer is recorded on the run once, however often it comes.
+// the act was a writer's, register.ts was landed with a credential that could start an agent by hand
+// (PushHooksLanding.cannotStart), and the hook is under STARTS_PER_HOUR here. Then
+// `pushhooks/start`, its own message: the agent's and the repository owner's logins (directory 2),
+// and the send (1). auth checks the rest at the agent: whoever landed the file could start it by
+// hand, it has a budget with some left, nobody stopped it, and it isn't running already. Its answer
+// is recorded on the run once, however often it comes.
 //
 // A matcher may name no agent but where to find one: `start: {assignee: globs}` or `{reviewer: globs}`
 // (program project/hooks notebooks/api-as-author.md §6). Then `planStart` reads the subject's
@@ -32,6 +33,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import { againAt, messageOf, TRIES } from "./pushhooks-events.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 
 /** The most agents one hook starts in a repository in an hour: what keeps a mod from running away with itself. */
@@ -158,8 +160,8 @@ function planStart(
     return refuse(
       `${act.sender} can't push here, and only someone who can sets off a start`,
     );
-  if (landing === Acts.NOBODY)
-    return refuse("githost doesn't know who landed register.ts");
+  const cannot = PushHooksLanding.cannotStart(ActsSql.select(sql, landing));
+  if (cannot !== null) return refuse(cannot);
   const { subject } = act.cause;
   const number = /^[1-9][0-9]*$/.test(subject.id) ? Number(subject.id) : null;
   const onPull = subject.type === "pull_request" && number !== null;

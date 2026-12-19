@@ -578,7 +578,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:316",
+    system: "apps/repo/src/refs/refs-sql.ts:322",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -2645,7 +2645,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:102",
     check:
       "Job report: status/conclusion enums, completed needs conclusion, ISO times, ≤1000 steps with shape, ≤200 annotations.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:134",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:145",
     anchor: "function parseJobReport(body: unknown): Ci.JobReport {",
     status: "same",
     how: "[G-ci-53] Times are milliseconds rather than ISO, as the system's reads are. Annotations are taken in the checks API's own form and checked as it checks them (CiOps.annotationsOf: at most 50 a report, 422 for a bad one, the report refused whole), then kept on the job's check run up to its cap. The runner sends at most 50 a report, so main's 200 never binds. A missing conclusion defaults to failure (fails closed).",
@@ -2657,7 +2657,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:602",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:654",
     anchor:
       'if (before.attempt !== run.attempt || before.status === "completed")',
     status: "same",
@@ -3020,7 +3020,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3246",
+    system: "apps/auth/src/session/session-ops.ts:3241",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3161,7 +3161,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:301",
+    system: "apps/auth/src/session/session-ops.ts:297",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
@@ -3198,7 +3198,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:466",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:510",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "same",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. A charge that crosses 80% or 100% queues its notice in its own transaction (usage/notice, once a period), and auth tells the payer's people (notice-ops.ts). apps/repo/test/tenant-domain.test.ts",

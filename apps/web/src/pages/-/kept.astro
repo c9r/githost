@@ -1,0 +1,38 @@
+---
+// A save that didn't happen, with what the person wrote still here (lib/kept-words.ts): why, their
+// words to edit or copy, and the same form to send again. The middleware rewrites a post here; asked
+// for directly it's not found.
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import { KEPT_AS } from "../../lib/kept-words";
+import Layout from "../../layouts/Layout.astro";
+
+const { kept } = Astro.locals;
+if (kept === undefined) return Astro.rewrite("/404");
+Astro.response.status = kept.status;
+const prose = kept.fields.filter((f) => f.as === "prose" && f.value !== "");
+const sends = kept.sendAs !== null;
+/** A text area drops its first line break, so words that start with one get another. */
+const inArea = (v: string) => (/^\r?\n/.test(v) ? `\n${v}` : v);
+const signIn = `/signin?${new URLSearchParams({ next: kept.back })}`;
+---
+<Layout title="Not saved">
+  <div class="stack-lg narrow-form">
+    <h1>Not saved</h1>
+    <Flash variant="danger" title="Not done." focus>{kept.why}</Flash>
+    {kept.signedOut && sends ? <p>What you wrote is below. <a href="/signin" target="_blank">Sign in in a new tab</a> with the same account, then come back here and send it.</p>
+      : sends ? <p>What you wrote is below. Change it if you need to, then send it again.</p>
+      : <p>What you wrote is below. Copy it, then {kept.signedOut ? <a href={signIn} target="_blank">sign in in a new tab</a> : <a href={kept.back} target="_blank">open the page in a new tab</a>} to use it there.{kept.secret && " The secret you typed isn't kept, so you'll need to type that again."}</p>}
+    <form method="post" action={kept.action} class="stack">
+      {sends && <input type="hidden" name={KEPT_AS} value={kept.sendAs} />}
+      {kept.fields.map((f, i) =>
+        f.as === "hidden" || f.value === "" && f.as === "prose" ? sends && <input type="hidden" name={f.name} value={f.value} />
+        : f.as === "title" ? <div class="field"><label for={`kept-${i}`}>Title</label><input id={`kept-${i}`} type="text" name={f.name} value={f.value} autocomplete="off" readonly={!sends} /></div>
+        : <div class="field"><label for={`kept-${i}`}>{prose.length > 1 ? `What you wrote (${f.name})` : "What you wrote"}</label><textarea id={`kept-${i}`} name={f.name} rows="12" readonly={!sends} set:text={inArea(f.value)} /></div>)}
+      <div class="btn-group">
+        {sends && <Button type="submit" variant="primary">Send again</Button>}
+        {!kept.signedOut && <Button href={kept.back}>Back without saving</Button>}
+      </div>
+    </form>
+  </div>
+</Layout>
