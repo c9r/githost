@@ -1,7 +1,7 @@
 ---
 title: "Bring a pull request up to date"
 date: "2026-12-18"
-order: 8
+order: 9
 docs:
   label: "Merge"
   href: "/docs/using/pull-requests#merge"

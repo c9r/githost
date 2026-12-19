@@ -578,6 +578,27 @@ class GraphqlData {
     return await failing(this.named(v, [], issueIds(v)));
   }
 
+  /** `changeSubIssues`: one write on the parent (1), which answers it, and its names (1). */
+  async changeSubIssues(
+    r: GraphqlRepo,
+    parent: number,
+    change:
+      | { readonly how: "add"; readonly add: Issues.SubIssueAdd }
+      | { readonly how: "remove"; readonly subIssue: number }
+      | { readonly how: "move"; readonly move: Issues.SubIssueMove },
+  ): Promise<Named<Issues.Val>> {
+    const { collab } = this.deps;
+    const id = r.dir.id;
+    const v = await failing(
+      change.how === "add"
+        ? IssuesClient.addSubIssue(collab, id, parent, change.add)
+        : change.how === "remove"
+          ? IssuesClient.removeSubIssue(collab, id, parent, change.subIssue)
+          : IssuesClient.moveSubIssue(collab, id, parent, change.move),
+    );
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
   /** `comments` source: a page of a conversation's comments, oldest first (1), and its names (1). */
   comments(
     r: GraphqlRepo,

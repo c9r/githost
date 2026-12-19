@@ -64,6 +64,35 @@ function rejoin(
   );
 }
 
+/**
+ * A restored Project's items here: each membership with its Status, and the folder it's the board of.
+ * A number the repository has no issue or pull request for is passed over. The caller's transaction.
+ */
+function restore(
+  sql: SqlStorage,
+  projectId: number,
+  items: readonly (Pick<Membership, "itemId"> & {
+    readonly number: number;
+    readonly status: ItemStatus;
+  })[],
+  folder: string | null,
+  now: number,
+): void {
+  for (const i of items)
+    sql.exec(
+      "INSERT INTO project_items (number, project_id, item_id, status_option, status_name, joined_at) " +
+        "SELECT number, ?, ?, ?, ?, ? FROM issues WHERE number = ? " +
+        "ON CONFLICT (number, project_id) DO UPDATE SET item_id = excluded.item_id, status_option = excluded.status_option, status_name = excluded.status_name",
+      projectId,
+      i.itemId,
+      i.status?.optionId ?? null,
+      i.status?.name ?? null,
+      now,
+      i.number,
+    );
+  if (folder !== null) setFolder(sql, projectId, folder);
+}
+
 /** The issue is no longer an item of `projectId`. */
 function leave(sql: SqlStorage, number: number, projectId: number): void {
   sql.exec(
@@ -280,6 +309,7 @@ export {
   markChanged,
   memberships,
   rejoin,
+  restore,
   setFolder,
   setAutoAdd,
   countAutoAddsBut,

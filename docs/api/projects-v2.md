@@ -1,5 +1,5 @@
 ---
-title: Projects (GitHub's)
+title: "GitHub's Projects API"
 description: "GitHub's Projects: an owner's projects, their fields, items and drafts, in GitHub's REST shapes."
 order: 15
 ---
@@ -33,8 +33,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 
 Where githost differs:
 
-- **Adding an item** takes `owner`, `repo` and `number`. On githost an issue's `id` is its number within
-  its repository, so `id` alone can't name one.
+- **Adding an item** takes the issue's or pull request's `id`, as on GitHub, or `owner`, `repo` and `number`.
 - **`q` on items** isn't served yet; a view's items are filtered by its filter. Pages go forward with
   `after`; `before` isn't served.
 - **A view's filter** takes what a person types on GitHub:

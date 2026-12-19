@@ -16,6 +16,7 @@ import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
+import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { declared, rowsOf } from "./rows-of.ts";
@@ -1710,6 +1711,8 @@ describe("its items follow their issues", () => {
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
     const owner = await sealOf(OWNER);
+    // The member reads the organization's Project as its member, whichever tests ran before this one.
+    await join(ORG, MEMBER).catch(() => undefined);
     const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
     const P = projectOf(p.id);
     const repo = await makeRepo(OWNER);
@@ -1814,6 +1817,99 @@ describe("its items follow their issues", () => {
       await held({ issues: "read" }),
       await held({ pull_requests: "read" }),
     ]).toEqual([0, 1]);
+  });
+
+  it("says which of a repository's numbers are its items, archived ones too, to who reads the repository", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Which are mine");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (const title of ["One", "Two", "Three"])
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title,
+              },
+            ),
+          )
+        ).number,
+      );
+    const [one, two, three] = numbers as [number, number, number];
+    const added: number[] = [];
+    for (const number of [one, three])
+      added.push(
+        (
+          await ok(
+            call<Projects.FramedItem>(P, owner, "POST", "/items", {
+              repoId: repo.id,
+              owner: "p4801",
+              repo: repo.name,
+              number,
+            }),
+          )
+        ).item.itemId,
+      );
+    await ok(
+      call(P, owner, "POST", "/archive", { items: [added[1]], archived: true }),
+    );
+    const contains = (by: string, query: string) =>
+      call<Projects.Contains>(P, by, "GET", "/items/contains?" + query);
+    const asked = `repoId=${String(repo.id)}&numbers=${String(three)},${String(two)},${String(one)},999`;
+    expect(await contains(owner, asked)).toEqual({
+      status: 200,
+      body: { numbers: [one, three] },
+    });
+    // A number asked twice is answered once.
+    expect(
+      (
+        await ok(
+          contains(
+            owner,
+            `repoId=${String(repo.id)}&numbers=${String(one)},${String(one)}`,
+          ),
+        )
+      ).numbers,
+    ).toEqual([one]);
+    expect(
+      (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers=")))
+        .numbers,
+    ).toEqual([]);
+    // Within the rows it declares: a batch's numbers, found by the index on (repo_id, number).
+    const used = await rowsOf(P, () =>
+      contains(
+        owner,
+        `repoId=${String(repo.id)}&numbers=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}`,
+      ),
+    );
+    const most = declared(PROJECTS_ROUTES, "GET", "/items/contains");
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBe(0);
+
+    // A stranger can't read the private Project; once it's public, they read it and not the private
+    // repository, so nothing about its issues.
+    const stranger = await sealOf(STRANGER);
+    expect((await contains(stranger, asked)).status).toBe(404);
+    await ok(call(P, owner, "PATCH", "/", { public: true }));
+    expect(await contains(stranger, asked)).toEqual({
+      status: 200,
+      body: { numbers: [] },
+    });
+
+    // At most a batch's numbers, and only numbers.
+    const many = Array.from({ length: 51 }, (_, i) => i + 1); // MAX_BATCH_ADD and one more
+    for (const query of [
+      `repoId=${String(repo.id)}&numbers=${many.join(",")}`,
+      `repoId=${String(repo.id)}&numbers=1,x`,
+      "numbers=1",
+    ])
+      expect((await contains(owner, query)).status).toBe(400);
   });
 
   it("clears the issue text older items kept, and leaves a draft's", async () => {

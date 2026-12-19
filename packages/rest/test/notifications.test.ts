@@ -6,6 +6,7 @@ import {
   ackDelivery,
   deleteThreadSubscription,
   getThread,
+  getThreadSubscription,
   listInboxThreads,
   listNotices,
   listNotifications,
@@ -475,6 +476,18 @@ void describe("a thread's subscription", () => {
       until: null,
     });
     within(counts, BOUNDS.setThreadSubscription, 2);
+  });
+  void it("says whether the thread is muted, and is 404 for one the Inbox hasn't", async () => {
+    const { deps, counts } = world(mona);
+    const open = await getThreadSubscription(deps, 1);
+    assert.deepEqual([open.subscribed, open.ignored], [true, false]);
+    within(counts, BOUNDS.getThreadSubscription, 2);
+    const muted = await getThreadSubscription(world(mona).deps, 2);
+    assert.deepEqual([muted.subscribed, muted.ignored], [false, true]);
+    await assert.rejects(
+      getThreadSubscription(world(mona).deps, 99),
+      status(404, "not-found"),
+    );
   });
   void it("not ignored unmutes it", async () => {
     const { deps, counts, inboxCalls } = world(mona);
