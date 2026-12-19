@@ -2191,6 +2191,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
               after: { role: "admin" },
             },
             names: [{ id: 101, name: "mona" }],
+            teams: [],
             repository: "pin",
           },
         ],
