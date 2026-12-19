@@ -3101,7 +3101,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:961",
+      system: "apps/repo/src/inbox/inbox-domain.ts:994",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3113,7 +3113,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "POST /api/v3/users/:login/messages (a 'user' write with no fineGrained opt-in, events/messages.ts:135-140) is refused for fine-grained tokens.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3125,7 +3125,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:890",
+      system: "apps/repo/src/inbox/inbox-domain.ts:921",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3184,7 +3184,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:156",
       check:
         "GET /notifications?wait (an agent's take) and POST /notifications/deliveries/:id/ack act only on the caller's own Inbox, and a fine-grained token narrowed to some repositories takes and acks only their threads (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:512",
+      system: "apps/repo/src/inbox/inbox-domain.ts:518",
       anchor: "// A principal reads and writes its own Inbox only;",
       status: "same",
       how: "",
@@ -3339,7 +3339,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:988",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:1019",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3657,7 +3657,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1035",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1065",
       anchor:
         "watches.map((w) => (reaches(scope, w.repoId) ? w.repoId : null)),",
       status: "same",
@@ -3670,7 +3670,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1124",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1154",
       anchor: ".filter((m) => muteShown(scope, m))",
       status: "same",
       how: "",
@@ -3682,7 +3682,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:717",
       check:
         "Mute writes on user routes (PUT/DELETE /notifications/threads/:id/subscription, DELETE /user/mutes) refuse fine-grained tokens (fineGrainedWrite, no opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3910,7 +3910,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:669",
       check:
         "PUT collaborators/:u (and /api/repos/:repo/grants/:login): the invitee must be an existing user or agent, never an organization (404).",
-      system: "packages/rest/src/names.ts:254",
+      system: "packages/rest/src/names.ts:271",
       anchor: 'throw invalid("no such account: " + first);',
       status: "different",
       how: "writeNames refuses unknown logins (422); an organization login resolves to an id and gets an invitation, but only a principal seal carrying that id accepts and an org never signs, so it can never become a collaborator; putAccess to an org id is refused 422 (no grant, not a member). As strong.",
@@ -7096,7 +7096,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2573",
+      system: "apps/api/src/service.ts:2578",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7512,7 +7512,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2584",
+      system: "apps/api/src/service.ts:2589",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7744,7 +7744,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:95",
       check:
         "Mutes — PUT/DELETE /notifications/threads/:id/subscription (:95, :109), DELETE /user/mutes (:173) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7756,7 +7756,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-push.ts:140",
       check:
         "Push devices — POST/PATCH/DELETE /user/push/devices(/:id) and POST …/:id/test (:140-200) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7768,7 +7768,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:136",
       check:
         "POST /api/v3/users/:login/messages refuses a fine-grained token (router rule; it backs MCP `send`).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7780,7 +7780,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:301",
       check:
         "PUT /api/v3/user/marks/*thing refuses a fine-grained token (no own-inbox opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7792,7 +7792,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:315",
       check:
         "Own-inbox writes (deliveries ack :315, POST /notifications/read :329, PUT /notifications :337, PATCH/DELETE threads :367, :384) allow a fine-grained token only on the caller's own inbox.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:557",
+      system: "apps/repo/src/inbox/inbox-domain.ts:563",
       anchor: "const scope = scopeOf(principal, grant, context.ports.now());",
       status: "same",
       how: "",
