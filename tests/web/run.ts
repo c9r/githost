@@ -6964,10 +6964,16 @@ jobs:
       );
       writeFileSync(
         join(bw, "launch", "issues", "stray.md"),
-        "---\nstate: todo\nparent: gone.md\n---\n# A stray\n",
+        "---\nstate: todo\nparent: gone.md\nassignees: [ada]\n---\n# A stray\n",
       );
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "A goal and its children");
+      writeFileSync(
+        join(bw, "launch", "issues", "stray.md"),
+        "---\nstate: todo\nparent: gone.md\nassignees: [no-such-one]\n---\n# A stray\n",
+      );
+      await git(bw, "add", ".");
+      await git(bw, "commit", "-qm", "Hand the stray to a name nobody has");
       await git(bw, "push", "-q", bremote, "main");
       const issue = "/acceptance/brd/issues/launch/issues/goal.md";
       let g = await issueAt(b, issue);
@@ -7002,6 +7008,15 @@ jobs:
           kid.html,
         ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
         "a child names the issue it's part of; a parent that isn't there reads as written, not found",
+      );
+      // A file can name anyone. A name no account answers to reads as written, with no link to a
+      // page that isn't there, beside the assignees and in the history; a person's still links.
+      const main = stray.html.slice(stray.html.indexOf("<main"));
+      expect(
+        /unassigned(?:(?!<\/li>)[\s\S])*<a href="\/ada"/.test(main) &&
+          (main.match(/>no-such-one</g) ?? []).length >= 2 &&
+          !/href="[^"]*\/no-such-one"/.test(main),
+        `an assignee no account answers to is a name, not a link: ${JSON.stringify(main.match(/.{0,120}no-such-one.{0,40}/g))}`,
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
