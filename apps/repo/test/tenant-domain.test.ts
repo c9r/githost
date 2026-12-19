@@ -4443,29 +4443,26 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
     });
   });
 
-  it("knows an agent another agent made by the chain its Account gives", async () => {
-    const by = (chain: readonly number[]): Promise<unknown> =>
-      mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
-    const made = [A.agent, A.person];
-    expect(await by(made)).toEqual({
-      reads: true,
-      works: false,
-      writes: false,
-    });
-    await ok(
-      tenantName("person"),
-      "PUT",
-      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
-      as("person"),
-      { role: "write", refs: null, paths: null },
-    );
-    // It works where its maker does; by its person alone, nowhere until it's let in.
-    expect(await by(made)).toEqual({ reads: true, works: true, writes: false });
-    expect(await by([A.person])).toEqual({
-      reads: true,
-      works: false,
-      writes: false,
-    });
+  it("says an agent another agent made works only where it was given a role itself, never by its maker's", async () => {
+    const made = A.agent + 900;
+    const now = (): Promise<unknown> =>
+      mentioned("person", REPOS.personRepo, made, "stranger", [
+        A.agent,
+        A.person,
+      ]);
+    const give = (id: number): Promise<unknown> =>
+      ok(
+        tenantName("person"),
+        "PUT",
+        "/reach/access/" + String(REPOS.personRepo) + "/" + String(id),
+        as("person"),
+        { role: "write", refs: null, paths: null },
+      );
+    expect(await now()).toEqual({ reads: true, works: false, writes: false });
+    await give(A.agent);
+    expect(await now()).toEqual({ reads: true, works: false, writes: false });
+    await give(made);
+    expect(await now()).toEqual({ reads: true, works: true, writes: false });
   });
 
   it("is a front's on a viewer's seal, never a principal's own", async () => {
