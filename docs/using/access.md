@@ -285,7 +285,8 @@ A rule for a pattern holds a branch from its first change on. Anyone who can wri
 **create** a branch the pattern covers, as on GitHub, starting it with commits nobody has reviewed. If a
 workflow runs on such branches (a deploy on `release/*`, say), it runs that code, with any secrets it uses.
 Choose **Refuse new branches with a name this rule covers** when creating one should be up to the people
-who may skip the rule. Rules made before this setting that require a pull request have it on.
+who may skip the rule. Rules saved before this setting have it on where they required a pull request, as they behaved then,
+and the page shows it so you can turn it off. A new branch isn't held to the required checks either.
 
 The page sets how a change gets in (a push too, or only a pull request, with none to six approvals),
 whether new branches are refused, and the required checks; the rest is GitHub's branch protection API

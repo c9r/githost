@@ -188,13 +188,9 @@ describe("a protection rule's writes", () => {
   it("reads a rule stored before block_creations as it behaved: refusing a new branch where it asks for pull requests", () =>
     withCollab((access) => {
       const { sql } = access.context;
+      // As stored then: the rule without the field.
       const store = (pattern: string, rule: object | null): void => {
-        sql.exec(
-          "INSERT INTO protection (pattern, rule, updated_by, updated_at) VALUES (?, ?, NULL, ?)",
-          "refs/heads/" + pattern,
-          rule === null ? null : JSON.stringify(rule),
-          T0,
-        );
+        Rules.put(sql, pattern, rule as Protection.Rule | null, null, T0);
       };
       store("asks/*", write);
       store("checks/*", { ...write, reviews: null });
