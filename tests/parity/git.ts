@@ -1243,7 +1243,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1987",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1992",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -2843,7 +2843,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:169",
     check:
       "a capacity change is written to the RunnerQueue too, so takeJob's room follows it.",
-    system: "apps/web/src/lib/account/runners.ts:371",
+    system: "apps/web/src/lib/account/runners.ts:408",
     anchor: "return RunnerQueueClient.setCapacity(",
     status: "same",
     how: "[G-ci-70] Same: the runner settings pages (account/runners.ts runnersPost, used by the person's and the org's pages) set the capacity on auth's row, then on the runner's RunnerQueue (PUT /capacity), whose take leases no more than it (jobs-ops.ts takeJob's room). lib/sessions.ts's older runnersPost, which wrote auth's row only, is no page's.",
@@ -2855,7 +2855,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:181",
     check:
       'remove revokes the credential and calls RunnerQueue.revoke, so take returns null and enqueue refuses "revoked".',
-    system: "apps/web/src/lib/account/runners.ts:401",
+    system: "apps/web/src/lib/account/runners.ts:438",
     anchor: "return RunnerQueueClient.revoke(",
     status: "same",
     how: '[G-ci-71] Same: removing a runner revokes auth\'s row (the credential stops verifying), then the RunnerQueue (POST /revoke), so take returns nothing and enqueue refuses "revoked", even on a runner seal minted before.',
@@ -2866,7 +2866,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:121",
     check: "registration constructs the runner's queue (init with its owner)",
-    system: "apps/web/src/lib/account/runners.ts:339",
+    system: "apps/web/src/lib/account/runners.ts:376",
     anchor: "return RunnerQueueClient.create(await queueAccess(s, on), {",
     status: "same",
     how: "[G-ci-72] Registration constructs the runner's queue with its owner (409 when it already is).",
@@ -3967,7 +3967,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/platform.ts:99",
     check:
       "GET /repos/:o/:r: metadata:read via router authorize()+can(), 404 for a repository the caller can't read, role asked fresh (`fresh: true`)",
-    system: "apps/repo/src/repo/repo-ops.ts:180",
+    system: "apps/repo/src/repo/repo-ops.ts:184",
     anchor:
       "* header's plan warnings. The rest are this object's own rows, each bounded.",
     status: "same",
@@ -4122,7 +4122,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:923",
     check: "PATCH /repos/:o/:r requires members:admin.",
-    system: "apps/repo/src/repo/repo-ops.ts:240",
+    system: "apps/repo/src/repo/repo-ops.ts:244",
     anchor: 'const { subject, act } = await can(access, "members:admin");',
     status: "same",
     how: "",
@@ -4211,7 +4211,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:927",
     check: "DELETE /repos/:o/:r requires members:admin.",
-    system: "apps/repo/src/repo/repo-ops.ts:240",
+    system: "apps/repo/src/repo/repo-ops.ts:244",
     anchor: 'const { subject, act } = await can(access, "members:admin");',
     status: "same",
     how: "",
@@ -4222,7 +4222,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:274",
     check: "DELETE repo: acceptance repositories can't be deleted.",
-    system: "apps/repo/src/repo/repo-ops.ts:362",
+    system: "apps/repo/src/repo/repo-ops.ts:366",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-76] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE refuses the acceptance org's repositories (directory id 1) whatever front routes it; 422 after members:admin, where main's v3 answered 403 (REST DELETE itself is still 405).",
@@ -4495,7 +4495,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:553",
     check:
       "Legacy DELETE /api/repos/:name: members:admin; acceptance repos 422.",
-    system: "apps/repo/src/repo/repo-ops.ts:362",
+    system: "apps/repo/src/repo/repo-ops.ts:366",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-99] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE asks members:admin (:253) then refuses acceptance repositories with 422, main's legacy order and answer, whatever front routes it (the legacy route itself is still 404).",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1825",
+    system: "apps/api/src/service.ts:1833",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

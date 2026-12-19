@@ -15,6 +15,7 @@ import Label from "../Label.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import { online, type Runner } from "../../lib/sessions";
+import type { RemovedRunner } from "../../lib/account/runners";
 
 interface Props {
   runners: Runner[];
@@ -28,8 +29,10 @@ interface Props {
   host: string;
   /** Whose: "you" or the organization's login. */
   whose: string;
+  /** Computers removed in the last 30 days, newest first. */
+  removed?: readonly RemovedRunner[];
 }
-const { runners, here, showForm, formError, created, host, whose } = Astro.props;
+const { runners, here, showForm, formError, created, host, whose, removed = [] } = Astro.props;
 const now = Date.now();
 ---
 {created && (
@@ -108,7 +111,30 @@ const now = Date.now();
     )}
   </div>
 </section>
+{removed.length > 0 && (
+  <section aria-labelledby="removed-h" class="set-sec">
+    <div class="set-head">
+      <h2 id="removed-h">Removed</h2>
+      <p class="set-count">in the last 30 days</p>
+    </div>
+    <ul class="set-sheet set-rows" aria-labelledby="removed-h">
+      {removed.map((r) => (
+        <li class="set-row">
+          <div class="set-who">
+            <span class="set-icon" aria-hidden="true"><Icon name="device-desktop" /></span>
+            <div class="set-row-main">
+              <p class="set-row-h"><span class="rl-name rl-gone">{r.name}</span></p>
+              <p class="rl-why">{r.by === "self" ? "Removed itself" : whose === "you" ? "Removed by you" : `Removed by an owner of ${whose}`} <Time at={r.removedAt} />. Its credential no longer works. To use it again, register it again.</p>
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  </section>
+)}
 <style>
+  .rl-gone { color: var(--fg-muted); }
+  .rl-why { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .rl-head-end { display: flex; align-items: center; gap: var(--space-3); }
   .rl-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); }
   .rl-once p { margin: 0; }

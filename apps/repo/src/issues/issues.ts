@@ -321,6 +321,39 @@ interface SubIssueElsewhereAdd {
   readonly below: number;
 }
 
+/** Which side of a dependency an issue keeps another on: what blocks it, or what it blocks. */
+type DependencySide = "blocked_by" | "blocking";
+
+/** PUT /issues/:n/dependencies-elsewhere: this end of a dependency with `other`, in another repository. */
+interface DependencyElsewhereAdd {
+  readonly side: DependencySide;
+  readonly other: IssueElsewhere;
+  /** Whether the other issue is open, as its repository said a moment ago. */
+  readonly open: boolean;
+  /** The other issue's repository is another owner's. */
+  readonly otherOwner: boolean;
+  /**
+   * What the other end was told of this issue's state, if it was: when that isn't so by now, it's told
+   * again (issues/dep-tell), so a close between the two ends' writes isn't lost.
+   */
+  readonly told?: boolean | undefined;
+}
+
+/** POST /issues/:n/dependency-link, from the other end: dropped (`open` null), or its issue open or closed. */
+interface DependencyTell {
+  readonly side: DependencySide;
+  readonly other: IssueElsewhere;
+  readonly open: boolean | null;
+}
+
+/** GET /issues/:n/dependencies/:side: a page of those here, and on the first, every one elsewhere. */
+interface DependencyPage {
+  readonly items: readonly IssueVal[];
+  readonly next: string | null;
+  /** Those in other repositories, the latest linked first (at most MAX_DEPENDENCIES): the first page's. */
+  readonly elsewhere: readonly IssueElsewhere[];
+}
+
 /** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
 interface SubIssueAdd {
   readonly subIssue: number;
@@ -744,6 +777,8 @@ type IssueEventData =
         | "parent_issue_added"
         | "parent_issue_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-subs.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /**
@@ -757,6 +792,8 @@ type IssueEventData =
         | "blocking_added"
         | "blocking_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-deps-away.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /** A prior version was restored from the history (undo). */
@@ -1096,6 +1133,10 @@ export type {
   SubIssuePage,
   ParentElsewhereTake,
   SubIssueElsewhereAdd,
+  DependencySide,
+  DependencyElsewhereAdd,
+  DependencyTell,
+  DependencyPage,
   IssueElsewhere as Elsewhere,
   IssueKept as Kept,
   IssueOpened as Opened,

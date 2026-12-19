@@ -248,10 +248,43 @@ async function read(access: Account.ContextAccess): Promise<Goal.View> {
   const { goal } = viewFor(access);
   return {
     goal:
-      goal === null ? null : { ...goal, body: null, issue: null, claim: null },
+      goal === null
+        ? null
+        : {
+            ...goal,
+            sentence: sentenceBeyond(goal.sentence, goal.issue),
+            body: null,
+            issue: null,
+            claim: null,
+          },
     lastCall: null,
     mayCall: false,
   };
+}
+
+/**
+ * A goal's sentence for someone who isn't told its issue: without the issue's reference where the
+ * sentence is that reference or starts with it (a goal set as an issue alone, or by assigning one, has
+ * it for its sentence), so a repository they may not read isn't named to them; null when nothing else
+ * is left. Words someone wrote that mention a repository elsewhere stay as written.
+ */
+function sentenceBeyond(
+  sentence: string | null,
+  issue: Goal.Issue | null,
+): string | null {
+  if (sentence === null || issue === null) return sentence;
+  const ref = Session.goalKey(
+    "number" in issue
+      ? { repo: issue.repository, number: issue.number }
+      : { repo: issue.repository, path: issue.path },
+  ).toLowerCase();
+  const said = sentence.trim();
+  if (!said.toLowerCase().startsWith(ref)) return sentence;
+  const rest = said.slice(ref.length);
+  // `owner/name#3` doesn't lead `owner/name#34`, nor `owner/name:a.md` lead `owner/name:a.md.bak`.
+  if (rest !== "" && !/^[\s:;,.!?)\]—–-]/.test(rest)) return sentence;
+  const words = rest.replace(/^[\s:;,.!?)\]—–-]+/, "").trim();
+  return words === "" ? null : words;
 }
 
 /**
