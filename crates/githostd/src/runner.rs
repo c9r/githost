@@ -4684,6 +4684,8 @@ impl Runner {
     pub fn run(self: &Arc<Self>) -> Res<()> {
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
+        // Nothing is being cloned yet: what's there was being made when githostd was last killed.
+        let _ = std::fs::remove_dir_all(self.home.join("clones"));
         self.open_web_door();
         self.open_machine_door();
         self.adopt();
