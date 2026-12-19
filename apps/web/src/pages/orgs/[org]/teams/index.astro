@@ -44,8 +44,9 @@ const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.ne
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
-  <div class="stack">
+  <div class="stack-lg">
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  <div class="set-sec">
   {total.n > 0 || owner ? (
     <div class="sec-head">
       <h2>Teams {total.n > 0 && <Count n={total} quiet />}</h2>
@@ -67,16 +68,17 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </Box>
   )}
   <Pagination label="Team pages" previous={links.previous} following={links.next} />
+  </div>
   {owner && (
-    <section id="new-team" class="stack-sm" aria-labelledby="new-team-h">
+    <section id="new-team" class="set-sec" aria-labelledby="new-team-h">
       <div class="sec-head"><h2 id="new-team-h">New team</h2></div>
       <form method="post" action={teamPath(o.login)} class="set-sheet set-add">
         <div class="field">
           <label for="team-name">Name</label>
           <input id="team-name" name="name" type="text" autocomplete="off" aria-describedby="team-name-d" />
-          <span id="team-name-d" class="hint">Its members can then be given a repository all at once.</span>
         </div>
         <Button type="submit" variant="primary">Create team</Button>
+        <p id="team-name-d" class="hint">Its members can then be given a repository all at once.</p>
       </form>
     </section>
   )}

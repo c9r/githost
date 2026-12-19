@@ -13,10 +13,11 @@ import migration0008 from "../../migrations/tree/0008-retired-by.sql";
 import migration0009 from "../../migrations/tree/0009-retire-gen.sql";
 import migration0010 from "../../migrations/tree/0010-move.sql";
 import migration0011 from "../../migrations/tree/0011-pass-gone.sql";
+import handBack0001 from "../../migrations/hand-back/0001-unreached.sql";
 import * as Audit from "@githost/lib/audit";
 import * as Agents from "../agents/agents.ts";
 
-/** The tree aspect's migrations, spread into the Domain's list. Append only. */
+/** The tree aspect's migrations, with its hand-back's, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 1, name: "initial", sql: migration0001 },
   { aspect: "tree", version: 2, name: "retire", sql: migration0002 },
@@ -29,6 +30,7 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 9, name: "retire-gen", sql: migration0009 },
   { aspect: "tree", version: 10, name: "move", sql: migration0010 },
   { aspect: "tree", version: 11, name: "pass-gone", sql: migration0011 },
+  { aspect: "hand-back", version: 1, name: "unreached", sql: handBack0001 },
 ];
 
 const STATE_COLUMNS =
@@ -417,9 +419,21 @@ function advanceRetireRepos(
     .toArray();
 }
 
+/** How much of a retirement's work its creator couldn't be given. */
+function selectUnreached(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ unreached: number }>(
+        "SELECT unreached FROM HandBack WHERE id = 1",
+      )
+      .toArray()[0]?.unreached ?? 0
+  );
+}
+
 /**
- * A page of work handed back: `handed` more, and, when every repository on it is done, the cursor
- * past it; the hand-back ends after the last page.
+ * A page of work handed back: `handed` more, `unreached` of them its creator's only by name, and,
+ * when every repository on it is done, the cursor past it; the hand-back ends after the last page.
+ * Where it stands now.
  */
 function advanceRetireWork(
   sql: SqlStorage,
@@ -427,21 +441,33 @@ function advanceRetireWork(
     readonly done: boolean;
     readonly next: string | null;
     readonly handed: number;
+    readonly unreached: number;
   },
-): void {
-  sql
-    .exec(
-      "UPDATE TreeState SET workHanded = workHanded + ?, " +
-        "workAfter = CASE WHEN ? THEN ? ELSE workAfter END, " +
-        "workPending = CASE WHEN ? AND ? IS NULL THEN 0 ELSE workPending END " +
-        "WHERE id = 1 RETURNING id",
-      page.handed,
-      page.done ? 1 : 0,
-      page.next,
-      page.done ? 1 : 0,
-      page.next,
-    )
-    .toArray();
+): TreeState {
+  if (page.unreached > 0)
+    sql
+      .exec(
+        "INSERT INTO HandBack (id, unreached) VALUES (1, ?1) " +
+          "ON CONFLICT (id) DO UPDATE SET unreached = unreached + ?1 RETURNING id",
+        page.unreached,
+      )
+      .one();
+  return fromRow(
+    sql
+      .exec<StateRow>(
+        "UPDATE TreeState SET workHanded = workHanded + ?, " +
+          "workAfter = CASE WHEN ? THEN ? ELSE workAfter END, " +
+          "workPending = CASE WHEN ? AND ? IS NULL THEN 0 ELSE workPending END " +
+          "WHERE id = 1 RETURNING " +
+          STATE_COLUMNS,
+        page.handed,
+        page.done ? 1 : 0,
+        page.next,
+        page.done ? 1 : 0,
+        page.next,
+      )
+      .one(),
+  );
 }
 
 /** A child's move to another creator, as written when it started (TreeMove). */
@@ -632,6 +658,7 @@ export {
   advanceRetireChildren,
   advanceRetireRepos,
   advanceRetireWork,
+  selectUnreached,
   clearListed,
   deleteChild,
   insertChild,

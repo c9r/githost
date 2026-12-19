@@ -120,7 +120,7 @@ if (Astro.request.method === "POST") {
   }
 }
 
-let tokens;
+let tokens: Awaited<ReturnType<typeof tokensOf>>["tokens"];
 let cut = false;
 // An agent signed in with less than its full token (its session's link, say): auth refuses it its own
 // tokens, and the page says whose they are to manage.

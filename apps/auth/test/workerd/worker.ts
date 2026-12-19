@@ -299,7 +299,12 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       await this.ctx.storage.put("work", Math.max(left - 1, 0));
       return Response.json({
         handed: left > 0 ? 1 : 0,
-        unreached: 0,
+        // What its creator may not have there, when a test says so (`unreached`).
+        unreached:
+          left > 0 &&
+          (await this.ctx.storage.get<boolean>("unreached")) === true
+            ? 1
+            : 0,
         more: left > 1,
       });
     }
