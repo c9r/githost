@@ -1707,22 +1707,30 @@ describe("reclaim", () => {
   it("stores the roots anew after a job fails: the object it read may be gone", async () => {
     const started: JobRequest[] = [];
     await repository(9291, 1, started);
+    /** The scan `req` started, and the key of the roots it was given. */
+    const scanOf = (req: JobRequest | undefined) => {
+      if (req?.job.kind !== "scan") throw new Error("no scan");
+      return { req, job: req.job, key: req.job.rootsKey };
+    };
     await step(9291);
-    const [first] = started;
-    if (first?.job.kind !== "scan") throw new Error("no scan");
-    await reportAndSwap(9291, first, {
+    const first = scanOf(started[0]);
+    await reportAndSwap(9291, first.req, {
       ok: false,
-      error: `The job's roots aren't stored (${first.job.rootsKey})`,
+      error: `The job's roots aren't stored (${first.key})`,
     });
     await step(9291);
-    const again = started[1];
-    if (again?.job.kind !== "scan") throw new Error("no second scan");
-    expect(again.job.rootsKey).not.toBe(first.job.rootsKey);
+    const again = scanOf(started[1]);
+    expect(again.key).not.toBe(first.key);
     expect(again.job.delta).toBe(undefined);
     expect(rootsOf(again.job)).toEqual(rootsOf(first.job));
     await inRepo(9291, (c) => {
-      expect(garbage(c.sql)).toContain(first.job.rootsKey);
-      expect(garbage(c.sql)).not.toContain(again.job.rootsKey);
+      const keys = c.sql
+        .exec<{ key: string }>(
+          "SELECT key FROM pack_garbage WHERE key LIKE '%.roots'",
+        )
+        .toArray()
+        .map((r) => r.key);
+      expect(keys).toEqual([first.key]);
     });
   });
 
