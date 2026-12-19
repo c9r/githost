@@ -68,6 +68,7 @@ everything in it. GitHub's endpoints carry both:
   `subscribed` is always false.
 - `GET /api/v3/user/mutes` (ours) lists everything muted, newest first:
   `[{"kind": "thread" | "repo", "target", "repository", "label", "created_at"}]`.
+  `repository` is `null` when you can't read it now; the mute stays yours to lift.
   `DELETE /api/v3/user/mutes?kind=&target=` unmutes one.
 
 Users mute from a notification ("Mute") and unmute at Settings › Notifications.

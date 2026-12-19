@@ -51,6 +51,19 @@ export const wikiView = (
 /** One edit to a page, read as what it changed. */
 export const wikiEditPath = (repo: string, name: string, sha: string): string =>
   `${repoPath(repo)}/wiki/${seg(name)}/_compare/${encodeURIComponent(sha)}`;
+/** Two versions of a page, older first, as GitHub's `/wiki/<Name>/_compare/<a>...<b>`. */
+export const wikiComparePath = (
+  repo: string,
+  name: string,
+  from: string,
+  to: string,
+): string => `${repoPath(repo)}/wiki/${seg(name)}/_compare/${from}...${to}`;
+/** A page as it was at a commit, as GitHub's `/wiki/<Name>/<sha>`. */
+export const wikiVersionPath = (
+  repo: string,
+  name: string,
+  sha: string,
+): string => `${repoPath(repo)}/wiki/${seg(name)}/${sha}`;
 export const wikiNewPath = (repo: string, name?: string): string =>
   `${repoPath(repo)}/wiki/_new${name === undefined ? "" : `?${new URLSearchParams({ name }).toString()}`}`;
 /** Where a link to a page nobody has written goes: to start it, or to say so to a reader. */
@@ -68,6 +81,7 @@ export type WikiView =
   | "edit"
   | "history"
   | "compare"
+  | "version"
   | "new"
   | "recent"
   | "pages";
@@ -84,6 +98,17 @@ export function routeOf(param: string | undefined): WikiRoute | null {
   const [first, second, third] = parts;
   if (first === undefined) return { name: HOME, view: "read", arg: undefined };
   const last = parts.at(-1) ?? first;
+  if (
+    parts.length === 2 &&
+    !first.startsWith("_") &&
+    second !== undefined &&
+    /^[0-9a-f]{40}$/.test(second)
+  )
+    return {
+      name: first.replace(/\.md$/i, ""),
+      view: "version",
+      arg: second,
+    };
   if (
     parts.length > 1 &&
     parts.every((p) => !p.startsWith("_") && p !== "." && p !== "..")
@@ -110,7 +135,8 @@ export function routeOf(param: string | undefined): WikiRoute | null {
     return { name, view: "edit", arg: undefined };
   if (parts.length === 2 && second === "_history")
     return { name, view: "history", arg: undefined };
-  if (parts.length === 3 && second === "_compare" && third !== undefined)
+  // Without versions it's where a page's history sends the two it chose.
+  if (parts.length <= 3 && second === "_compare")
     return { name, view: "compare", arg: third };
   return null;
 }

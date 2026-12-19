@@ -1,8 +1,7 @@
 // Every route the Inbox Domain serves (program design/inbox.md, "Routes"). Paths are within the
 // Inbox's object, `i<accountId>`. "Principal" is the owner: principal claims whose account is this
-// Inbox's (the edge checks it). Request routes make no outside call but the device test: all
-// outside work runs on the queue, behind marks.
-
+// Inbox's (the edge checks it). Request routes make no outside call but the device test and the role checks of GET /watches and GET /mutes: all
+// other outside work runs on the queue, behind marks.
 //
 // A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
 // grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
@@ -16,6 +15,11 @@ import {
   service,
   type Route,
 } from "@githost/lib/route-table";
+
+/** Tenant calls a page of watches or mutes makes at most, each for up to 20 of one Tenant's repositories. */
+const MAX_ROLE_CALLS = 10;
+/** A list's check of which repositories its owner reads: the directory's Tenants, then the calls. */
+const READABLE_CALLS = 1 + MAX_ROLE_CALLS;
 
 /**
  * The purpose of api's seal for a site administrator reading another's counters
@@ -236,8 +240,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/watches",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary: "The principal's watches, paged.",
+    subrequests: 1 + READABLE_CALLS,
+    summary:
+      "The principal's watches, paged: those of repositories they read now (the directory's Tenants, then at most 10 calls to them; the page ends where an eleventh would start).",
   },
   {
     aspect: "decisions",
@@ -287,8 +292,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/mutes",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary: "Mutes, paged (100).",
+    subrequests: 1 + READABLE_CALLS,
+    summary:
+      "Mutes, paged (100), each with its repository when the principal reads it now (asked as GET /watches asks).",
   },
   {
     aspect: "mutes",
@@ -381,4 +387,4 @@ const INBOX_ROUTES: readonly Route[] = [
   },
 ];
 
-export { INBOX_ROUTES, STATS_PURPOSE };
+export { INBOX_ROUTES, MAX_ROLE_CALLS, STATS_PURPOSE };

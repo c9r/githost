@@ -2303,6 +2303,54 @@ async function fakeTenant(
   failures: { left: number },
   granted: readonly number[] = [],
 ): Promise<Answer> {
+  // What the owner's agents spent (Home, read 2): $3 today, $1 the day before; scout leads.
+  if (s.method === "GET" && s.path.startsWith("/agents/spend?at="))
+    return {
+      status: 200,
+      body: {
+        days: [0, 0, 0, 0, 0, 0, 1_000_000, 3_000_000],
+        lastHour: 500_000,
+        left: 2_000_000,
+        unlimited: 1,
+        since: Date.UTC(2026, 11, 10),
+        leads: [
+          {
+            accountId: 2 ** 40 + 77,
+            login: "scout",
+            days: [0, 0, 0, 0, 0, 0, 0, 2_500_000],
+            left: null,
+          },
+        ],
+        filling: false,
+      },
+    };
+  // What stopped the owner's agents (Home, read 1): 40 on one spent budget, a machine of one.
+  if (s.method === "GET" && s.path === "/agents/incidents")
+    return {
+      status: 200,
+      body: {
+        incidents: [
+          {
+            cause: "budget",
+            about: "account:" + String(2 ** 40 + 77),
+            since: Date.UTC(2026, 11, 17, 9),
+            until: null,
+            agents: 40,
+            login: "mona/scout",
+          },
+          {
+            cause: "limit",
+            about: "runner:r1",
+            since: Date.UTC(2026, 11, 17, 10),
+            until: Date.UTC(2026, 11, 17, 14),
+            agents: 1,
+            login: null,
+          },
+        ],
+        total: { incidents: 2, agents: 41 },
+        filling: false,
+      },
+    };
   // The owner's listing rows (MECHANISMS.md §1): scout, made by mona, nothing known of its run yet.
   if (s.method === "GET" && s.path.startsWith("/agents/listing?"))
     return {
@@ -2325,6 +2373,7 @@ async function fakeTenant(
             run: { state: "none", since: null, session: null },
             goal: null,
             stop: null,
+            incident: null,
             spend: null,
             choice: {
               model: null,
