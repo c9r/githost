@@ -1,7 +1,9 @@
 // An agent's goal (docs/api/accounts.md, "An agent's goal"), walked by a person, the lead they made
 // and the worker it made: set with no session, read by each, claimed by the worker with its evidence,
 // heard by the lead, called not yet and then done, and the lead's call overruled by the person.
-import type { Helpers } from "./types.ts";
+import { GoalCheck } from "../../plugins/githost/hooks/register.ts";
+import { session } from "../../plugins/githost/test/live.ts";
+import { obj, type Helpers } from "./types.ts";
 
 interface Goal {
   goal: {
@@ -173,6 +175,132 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq((await call("DELETE", G, as(person.token))).status, 204, "cleared");
       eq((await read(worker.token)).goal, null, "none now");
+    },
+  );
+
+  await check(
+    "goal: at a turn's end, the plugin goes on once with nothing pending, and rests while it waits on someone",
+    async () => {
+      const owner = await mk("goal-owner", "user");
+      const made = await ok<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...as(owner.token), body: { name: `notes-${R}`, auto_init: true } },
+      );
+      const repo = `/api/v3/repos/${made.full_name}`;
+      const agent = await ok<{ login: string; token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          ...as(owner.token),
+          body: {
+            name: `goal-scribe-${R}`,
+            grant: {
+              permissions: {
+                metadata: "read",
+                contents: "write",
+                issues: "write",
+                pull_requests: "write",
+              },
+              repositories: "all",
+            },
+          },
+        },
+      );
+      const s = await session(t.BASE, agent.token);
+      const seen: Record<string, unknown>[] = [];
+      const tool = async (name: string, args: Record<string, unknown>) => {
+        const r = await s.client.callTool({ name, arguments: args });
+        if (r.isError === true)
+          throw new Error(`${name}: ${JSON.stringify(r.content)}`);
+        const answer = obj(r.structuredContent, name);
+        seen.push({ tool: name, args, answer });
+        return answer;
+      };
+      const plugin = new GoalCheck(
+        (args) => tool("turn_end", args),
+        (args) => tool("turn_rest", args),
+      );
+      const stop = (reopened = false) =>
+        plugin.stopping({ background: false }, reopened);
+      const waiting = async () => (await tool("turn_end", {})).waiting;
+      const waitsOn = (what: unknown[]) =>
+        t.until(
+          waiting,
+          (w) => JSON.stringify(w) === JSON.stringify(what),
+          `waiting on ${JSON.stringify(what)}`,
+        );
+      try {
+        eq((await tool("session", {})).agent, true, "an agent, not started");
+        eq(await stop(), undefined, "no goal: it stops");
+        await ok("PUT", `/api/v3/users/${agent.login}/goal`, {
+          ...as(owner.token),
+          body: { sentence: "Index the field notes" },
+        });
+
+        // Nothing pending: once more, then it rests.
+        const words = (await stop()) ?? "";
+        expect(words.includes("Index the field notes"), `nudged: ${words}`);
+        eq(await stop(true), undefined, "nudged once, then it rests");
+
+        // It asks someone on an issue: it waits until they answer.
+        const issue = await ok<{ number: number }>("POST", `${repo}/issues`, {
+          ...as(owner.token),
+          body: { title: "Which page first?" },
+        });
+        const comments = `${repo}/issues/${issue.number}/comments`;
+        await ok("POST", comments, {
+          ...as(agent.token),
+          body: { body: `@${owner.name} which page first?` },
+        });
+        await waitsOn([{ on: "mention", person: true }]);
+        eq(await stop(), undefined, "asked someone: it rests");
+        await ok("POST", comments, {
+          ...as(owner.token),
+          body: { body: "The first." },
+        });
+        await waitsOn([]);
+
+        // It asks for a review: it waits until that's given.
+        await ok("POST", `${repo}/files`, {
+          ...as(agent.token),
+          body: {
+            branch: "index",
+            base: "main",
+            expect: null,
+            message: "Index",
+            edits: [{ path: "index.md", content: "# Index\n" }],
+          },
+        });
+        const pull = await ok<{ number: number }>("POST", `${repo}/pulls`, {
+          ...as(agent.token),
+          body: { title: "Index", head: "index", base: "main" },
+        });
+        await ok("POST", `${repo}/pulls/${pull.number}/requested_reviewers`, {
+          ...as(agent.token),
+          body: { reviewers: [owner.name] },
+        });
+        await waitsOn([{ on: "review", person: true }]);
+        eq(await stop(), undefined, "a review pending: it rests");
+        await ok("PUT", `${repo}/pulls/${pull.number}/merge`, as(owner.token));
+        await waitsOn([]);
+        expect((await stop()) !== undefined, "merged: nothing pending again");
+        const rests = seen
+          .filter((c) => c.tool === "turn_rest")
+          .map((c) => obj(c.args))
+          .map((a) => [a.as, a.on ?? []]);
+        eq(
+          rests,
+          [
+            ["idle", []],
+            ["waiting", ["mention"]],
+            ["waiting", ["review"]],
+          ],
+          "each rest, with what it waited on",
+        );
+      } finally {
+        await s.client.close();
+      }
     },
   );
 }

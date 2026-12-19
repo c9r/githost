@@ -133,6 +133,8 @@ const WRITES = [
   "ack_delivery",
   "send",
   "report_usage",
+  "turn_end",
+  "turn_rest",
   "start_agent",
   "set_goal",
   "cancel_session",
