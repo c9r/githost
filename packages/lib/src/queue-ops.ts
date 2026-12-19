@@ -148,7 +148,10 @@ function failQueueMessage(
   hold: QueueHold,
 ): boolean {
   const { retry, now } = hold;
-  if (failure.attempts >= retry.attempts && failure.kind === "must-not-be-lost") {
+  if (
+    failure.attempts >= retry.attempts &&
+    failure.kind === "must-not-be-lost"
+  ) {
     QueueSql.postpone(sql, claimed, now + STUCK_HOLD_MS, failure.attempts);
     console.error(
       "STUCK " +

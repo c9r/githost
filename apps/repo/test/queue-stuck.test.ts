@@ -20,9 +20,24 @@ type Message =
 
 const RETRY: Queue.Retry = { attempts: 3, baseMs: 1_000, capMs: 1_000 };
 const POLICIES: Queue.Policies<Message> = {
-  "leaks/end": { kind: "must-not-be-lost", why: "a test's", cost: 1, retry: RETRY },
-  "notes/note": { kind: "may-be-dropped", why: "a test's", cost: 1, retry: RETRY },
-  "leaks/later": { kind: "must-not-be-lost", why: "a test's", cost: 1, retry: RETRY },
+  "leaks/end": {
+    kind: "must-not-be-lost",
+    why: "a test's",
+    cost: 1,
+    retry: RETRY,
+  },
+  "notes/note": {
+    kind: "may-be-dropped",
+    why: "a test's",
+    cost: 1,
+    retry: RETRY,
+  },
+  "leaks/later": {
+    kind: "must-not-be-lost",
+    why: "a test's",
+    cost: 1,
+    retry: RETRY,
+  },
 };
 
 async function withQueue(
@@ -70,7 +85,12 @@ async function drainAt(
 
 const rows = (context: Queue.Context) =>
   context.sql
-    .exec<{ type: string; scheduled: number; attempts: number; heldUntil: number | null }>(
+    .exec<{
+      type: string;
+      scheduled: number;
+      attempts: number;
+      heldUntil: number | null;
+    }>(
       "SELECT type, scheduled, attempts, heldUntil FROM actor_queue ORDER BY type",
     )
     .toArray();
@@ -82,14 +102,22 @@ describe("a must-not-be-lost message that fails every attempt", () => {
       const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         let now = Date.now() + HOUR_MS;
-        QueueSql.enqueue(context.sql, { type: "leaks/end", n: 1 } satisfies Message, {
-          priority: Queue.PRIORITY_FOREGROUND,
-          scheduled: now,
-        });
-        QueueSql.enqueue(context.sql, { type: "notes/note", n: 2 } satisfies Message, {
-          priority: Queue.PRIORITY_BACKGROUND,
-          scheduled: now,
-        });
+        QueueSql.enqueue(
+          context.sql,
+          { type: "leaks/end", n: 1 } satisfies Message,
+          {
+            priority: Queue.PRIORITY_FOREGROUND,
+            scheduled: now,
+          },
+        );
+        QueueSql.enqueue(
+          context.sql,
+          { type: "notes/note", n: 2 } satisfies Message,
+          {
+            priority: Queue.PRIORITY_BACKGROUND,
+            scheduled: now,
+          },
+        );
         const ran: string[] = [];
         let dropped = 0;
         // Its attempts, a second apart: held with its lane until the last.
@@ -100,18 +128,29 @@ describe("a must-not-be-lost message that fails every attempt", () => {
         expect(dropped).toBe(1);
         const stuck = now - 1_000 + QueueOps.STUCK_HOLD_MS;
         expect(rows(context)).toEqual([
-          { type: "leaks/end", scheduled: stuck, attempts: RETRY.attempts, heldUntil: null },
+          {
+            type: "leaks/end",
+            scheduled: stuck,
+            attempts: RETRY.attempts,
+            heldUntil: null,
+          },
         ]);
         const logged = errors.mock.calls.map((c) => String(c[0]));
         expect(logged.filter((l) => l.startsWith("STUCK"))).toHaveLength(1);
         expect(logged.filter((l) => l.startsWith("DROPPED"))).toHaveLength(1);
-        expect(logged.find((l) => l.startsWith("DROPPED"))).toContain("notes/note");
+        expect(logged.find((l) => l.startsWith("DROPPED"))).toContain(
+          "notes/note",
+        );
 
         // Its lane is free: a lane-mate runs at once.
-        QueueSql.enqueue(context.sql, { type: "leaks/later", n: 3 } satisfies Message, {
-          priority: Queue.PRIORITY_FOREGROUND,
-          scheduled: now,
-        });
+        QueueSql.enqueue(
+          context.sql,
+          { type: "leaks/later", n: 3 } satisfies Message,
+          {
+            priority: Queue.PRIORITY_FOREGROUND,
+            scheduled: now,
+          },
+        );
         await drainAt(context, now, ran, true);
         expect(ran).toEqual(["leaks/later 3"]);
 
@@ -143,10 +182,14 @@ describe("a must-not-be-lost message that fails every attempt", () => {
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
       try {
         const now = Date.now() + HOUR_MS;
-        QueueSql.enqueue(context.sql, { type: "leaks/end", n: 1 } satisfies Message, {
-          priority: Queue.PRIORITY_FOREGROUND,
-          scheduled: now,
-        });
+        QueueSql.enqueue(
+          context.sql,
+          { type: "leaks/end", n: 1 } satisfies Message,
+          {
+            priority: Queue.PRIORITY_FOREGROUND,
+            scheduled: now,
+          },
+        );
         // As if each invocation had died on it: its attempts all written, none ended.
         context.sql.exec("UPDATE actor_queue SET attempts = ?", RETRY.attempts);
         const drained = await drainAt(context, now, [], true, true);
