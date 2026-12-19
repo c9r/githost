@@ -972,6 +972,34 @@ function crossRefsPort(env: Env): CrossRefsPort.Port {
       await res.body?.cancel();
       return "told";
     },
+    async dropSubLink(to, end, from) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "sub-issue-link", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const res = await env.RepoDomain.getByName(storageKey(to.repoId)).fetch(
+        "https://repo/issues/" + String(to.number) + "/sub-issue-link",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            end,
+            repo_id: from.repoId,
+            number: from.number,
+          }),
+        },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+      return "told";
+    },
   };
 }
 

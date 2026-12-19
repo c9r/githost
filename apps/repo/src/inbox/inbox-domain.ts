@@ -596,6 +596,11 @@ class InboxDomain extends DurableObject<Env> {
         return this.channel(context, request, scope);
       case "slots": {
         const now = context.ports.now();
+        if (key === "GET /deliveries/waiting")
+          return json({
+            delivery: SlotsOps.waiting(context, now, scope),
+            ...withheldBy(scope),
+          });
         if (key === "POST /deliveries/take") {
           const turn = url.searchParams.get("turn") === "1";
           // A take is a listen too: an agent that stops taking is woken for what waits. One beside a

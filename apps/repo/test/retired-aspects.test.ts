@@ -32,6 +32,7 @@ const EVER = [
   "imports",
   "issue-counts",
   "issue-dependencies",
+  "issue-links",
   "issues",
   "job-cause",
   "merge",

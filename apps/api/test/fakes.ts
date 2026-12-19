@@ -1337,6 +1337,7 @@ function fakeAccount(s: Sent): Answer {
       body: {
         accountId: Number(s.name.replace(/^\D+/, "")),
         revokedAt: 1_700_000_000_000,
+        withoutOwner: null,
       } satisfies Agents.Revoked,
     };
   if (s.method === "POST" && s.path === "/retire")
@@ -2245,6 +2246,19 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         members: 0,
       } satisfies Reach.Team,
     };
+  // An owner named by a site administrator, where none can act.
+  const namedOwner = /^\/reach\/owners\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && namedOwner !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(namedOwner[1]),
+        role: "owner",
+        state: "active",
+      } satisfies Reach.Member,
+    };
+  if (s.method === "POST" && s.path === "/reach/owners/tell")
+    return { status: 204, body: null };
   // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
   const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && put !== null)
@@ -2446,6 +2460,7 @@ async function fakeTenant(
             readyForYou: false,
             statusWithheld: true,
             goalWithheld: false,
+            mayCall: false,
             creatorLeft: false,
           },
         ],
@@ -3487,10 +3502,14 @@ async function fakeRepo(
   return await fakeLog(s, log);
 }
 
-/** A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found. */
+/**
+ * A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found,
+ * and so is every hook route to a caller who sends no seal (the repository isn't public).
+ */
 function fakeWebhooks(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0] ?? "";
   if (!path.startsWith("/webhooks")) return undefined;
+  if (s.authorization === null) return NOT_FOUND;
   const asked: unknown = s.body;
   const url = field(asked, "url");
   const hook: Webhooks.Val = {
@@ -4581,8 +4600,9 @@ function fakeIssues(s: Sent): Answer | undefined {
       status: 200,
       body: {
         items: [{ ...issue, number: 2, parent: 1 }],
+        order: [{ repoId: null, number: 2 }],
         next: null,
-      } satisfies Repo.Page<Issues.Val>,
+      } satisfies Issues.SubIssuePage,
     };
   if (
     /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
@@ -5069,6 +5089,13 @@ function directoryRows(
         created_at: 1,
       }));
   }
+  // Organizations with no owner who can act (org-owners.ts): one, while another hasn't told its owners.
+  if (sql.includes("EXISTS (SELECT 1 FROM org_owners x"))
+    return [{ id: 501, login: "acceptance" }];
+  if (sql.includes("org_owners_told WHERE at IS NULL) AS complete"))
+    return [{ complete: 0 }];
+  if (sql.includes("FROM org_owners_told WHERE at IS NULL ORDER BY random()"))
+    return [{ id: 501 }];
   // The site administrators by login (siteAdminsBetween), from the start: `siteAdmins`' accounts.
   if (sql.includes("WHERE a.site_admin = 1 AND a.login_lc > ?")) {
     const n = Number(params.at(-1));

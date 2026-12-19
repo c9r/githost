@@ -22,6 +22,8 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
   const u = new URL(back, "http://page");
   u.searchParams.delete("done");
   u.searchParams.delete("failed");
+  // What it did is said in the fork's card (ForkStanding), not above the page.
+  u.searchParams.set("at", "sync");
   const here = u.pathname + u.search;
   if (locals.me === null)
     return redirect(`/signin?next=${encodeURIComponent(here)}`, 303);
