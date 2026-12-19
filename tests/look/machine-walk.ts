@@ -114,6 +114,8 @@ function host(at: string): http.Server {
       let body = Buffer.concat(chunks);
       if (url === "/stand-in/next") {
         res.end(JSON.stringify({ sleep }));
+        // Asleep, its codespace is down: a wake has to start it again, slowly, as a Container does.
+        if (sleep) door?.kill();
         sleep = false;
         return;
       }
