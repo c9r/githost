@@ -41,8 +41,11 @@ const OBJECT_ROWS: Readonly<Record<string, ObjectRows>> = {
 /** Rows and statements. */
 export interface Rows {
   readonly read: number;
+  /** Rows written, FTS5's shadow-table rows among them (lib row-meter.ts). */
   readonly written: number;
   readonly statements: number;
+  /** How many of `written` FTS5 wrote to its own tables, which no cursor reports; 0 where none. */
+  readonly fts?: number;
 }
 
 /** One invocation's rows, as its span reports them. */
@@ -58,8 +61,46 @@ export interface Use extends Rows {
   readonly parts: Readonly<Record<string, Part>>;
   /** Its costliest statements (text cut short), with their rows: where to look when a use grows. */
   readonly top: readonly (Rows & { readonly sql: string })[];
+  /** Its statements whose plans sort, group or scan a table without an index (lib query-plan.ts). */
+  readonly plans: readonly Plan[];
   /** The trace's start, ms. */
   readonly start: number;
+}
+
+/** A statement a plan flags: its text (one line, cut short) and what it does without an index. */
+export interface Plan {
+  readonly sql: string;
+  /** `sort` (an ORDER BY no index gives), `group` (GROUP BY or DISTINCT), `scan` (a table read whole). */
+  readonly kinds: readonly string[];
+}
+
+/**
+ * Each statement the round ran whose plan sorts, groups or scans without an index, one key per class,
+ * kind and statement: `<class> <kind>: <sql>`, sorted.
+ */
+export function planKeys(uses: readonly Use[]): string[] {
+  const keys = new Set<string>();
+  for (const u of uses)
+    for (const p of u.plans)
+      for (const k of p.kinds) keys.add(`${u.class} ${k}: ${p.sql}`);
+  return [...keys].sort();
+}
+
+/**
+ * The round's flagged statements against the list (rows-plans.json), which only shrinks: `fresh`
+ * ones aren't on it and fail; `unseen` ones are on it and the round didn't run them, which is a
+ * line to delete once the statement is gone or indexed (the round may just not have reached it).
+ */
+export function planProblems(
+  found: readonly string[],
+  listed: readonly string[],
+): { fresh: string[]; unseen: string[] } {
+  const now = new Set(found);
+  const was = new Set(listed);
+  return {
+    fresh: found.filter((k) => !was.has(k)),
+    unseen: listed.filter((k) => !now.has(k)),
+  };
 }
 
 /** A part of a use: its rows over `runs` runs (messages of one type), and what each run is held to. */
@@ -335,7 +376,7 @@ export function formatFinding(f: Finding): string {
     head,
     ...f.top.map(
       (t) =>
-        `    ${sign}${String(t.read)} R ${sign}${String(t.written)} W ${t.sql}`,
+        `    ${sign}${String(t.read)} R ${sign}${String(t.written)} W${(t.fts ?? 0) > 0 ? ` (${sign}${String(t.fts)} FTS5)` : ""} ${t.sql}`,
     ),
   ].join("\n");
 }
@@ -472,20 +513,32 @@ const ATTRIBUTES = [
   "read",
   "written",
   "statements",
+  "fts",
   "parts",
   "top",
+  "plans",
 ] as const;
 
 const SQL = `
 SELECT start_ms AS start, ${ATTRIBUTES.map((a) => `json_extract(attributes, '$."rows.${a}"') AS "${a}"`).join(", ")}
-FROM spans WHERE name = 'rows' ORDER BY start_ms`;
+FROM spans WHERE name = 'rows' AND start_ms >= ? ORDER BY start_ms`;
 
-/** Every `rows` span on the counting serve at `base`, in order; `since` (trace ms) drops earlier ones. */
+/**
+ * The most rows the serve's trace query answers (Miniflare's collector MAX_QUERY_ROWS): it stops there
+ * and says nothing, so an answer that long may be cut short.
+ */
+const TRACE_ROWS = 10_000;
+
+/**
+ * Every `rows` span on the counting serve at `base` from `since` (trace ms) on, in order. Throws when
+ * the trace answers TRACE_ROWS of them: the rest were cut off, and a use missing from a cut answer
+ * would pass unmeasured.
+ */
 export async function readRows(base: string, since = 0): Promise<Use[]> {
   const res = await fetch(base + COUNT_QUERY, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sql: SQL }),
+    body: JSON.stringify({ sql: SQL, params: [since] }),
   });
   const body: unknown = await res.json();
   const result: unknown = field(body, "result");
@@ -495,12 +548,15 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
     throw new Error(
       `the serve's trace answered ${String(res.status)}: ${JSON.stringify(body).slice(0, 300)} (is it a counting serve, GITHOST_COUNT_SUBREQUESTS=1?)`,
     );
+  if (rows.length >= TRACE_ROWS)
+    throw new Error(
+      `the serve's trace answered ${String(rows.length)} rows spans from ${String(since)} on, as many as it gives: later ones were cut off. Read a narrower window (readRows's since).`,
+    );
   const at = (name: string): number => columns.indexOf(name);
   const uses: Use[] = [];
   for (const row of rows) {
     if (!Array.isArray(row)) continue;
     const start = Number(row[at("start")]);
-    if (start < since) continue;
     const str = (k: string): string | undefined => {
       const v: unknown = row[at(k)];
       return typeof v === "string" ? v : undefined;
@@ -519,8 +575,10 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
       read: num("read"),
       written: num("written"),
       statements: num("statements"),
+      fts: num("fts"),
       parts: parts === undefined ? {} : partsOf(JSON.parse(parts)),
       top: topOf(str("top")),
+      plans: plansOf(str("plans")),
       start,
     });
   }
@@ -632,6 +690,24 @@ function partsOf(v: unknown): Record<string, Part> {
   return out;
 }
 
+function plansOf(text: string | undefined): Plan[] {
+  if (text === undefined) return [];
+  const v: unknown = JSON.parse(text);
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((p: unknown) => {
+    const sql = field(p, "sql");
+    const kinds = field(p, "kinds");
+    return typeof sql === "string" && Array.isArray(kinds)
+      ? [
+          {
+            sql,
+            kinds: kinds.filter((k): k is string => typeof k === "string"),
+          },
+        ]
+      : [];
+  });
+}
+
 function topOf(text: string | undefined): (Rows & { sql: string })[] {
   if (text === undefined) return [];
   const v: unknown = JSON.parse(text);
@@ -647,6 +723,7 @@ function topOf(text: string | undefined): (Rows & { sql: string })[] {
       read: n("read"),
       written: n("written"),
       statements: n("statements"),
+      fts: n("fts"),
     };
   });
 }

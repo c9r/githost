@@ -14,6 +14,7 @@ import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
 import modelChoice0001 from "../../migrations/model-choice/0001-model-choice.sql";
 import ran0001 from "../../migrations/ran/0001-ran.sql";
+import modelLimit0001 from "../../migrations/model-limit/0001-prepare-limit.sql";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
@@ -28,8 +29,12 @@ import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
 import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
+import woken0001 from "../../migrations/session-woken/0001-woken-from.sql";
 import from0001 from "../../migrations/session-from/0001-initial.sql";
 import causes0001 from "../../migrations/session-causes/0001-failed-causes.sql";
+import codespace0001 from "../../migrations/session-codespace/0001-machine.sql";
+import { isAgentSize, type AgentSize } from "@githost/lib/agent-size";
+import { isMachineState, type MachineState } from "@githost/lib/machine-state";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -64,6 +69,8 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
   // Columns of SessionState: an aspect of its own, after the table it adds to.
   { aspect: "session-stopped", version: 1, name: "stopped", sql: stopped0001 },
+  // A column of Session, its own aspect likewise.
+  { aspect: "session-woken", version: 1, name: "woken-from", sql: woken0001 },
   // Columns of Session: an aspect of its own, after the table it adds to.
   {
     aspect: "model-choice",
@@ -72,6 +79,20 @@ const sessionMigrations: readonly Migration[] = [
     sql: modelChoice0001,
   },
   { aspect: "ran", version: 1, name: "ran", sql: ran0001 },
+  // Columns of SessionState: an aspect of its own, after the table it adds to.
+  {
+    aspect: "session-codespace",
+    version: 1,
+    name: "machine",
+    sql: codespace0001,
+  },
+  // Columns of SessionPrepare: an aspect of its own, after the table it adds to.
+  {
+    aspect: "model-limit",
+    version: 1,
+    name: "prepare-limit",
+    sql: modelLimit0001,
+  },
 ];
 
 /**
@@ -98,7 +119,7 @@ const fromMigrations: readonly Migration[] = [
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, wokenFrom, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
   "remoteControlUrl, activity, activitySince, activityAt, metered, " +
   "model, effort, modelFrom, effortFrom, ranModel, ranEffort";
 
@@ -335,7 +356,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -656,20 +677,22 @@ function markUnheard(sql: SqlStorage, ref: Session.Ref, now: number): boolean {
   );
 }
 
-/** Something woke it: `by` at `now` ("Woken by …"), or null, no one's act. True when the live session took it. */
+/** Something woke it: `by` at `now` ("Woken by …"), or null, no one's act, with what they wrote, if it was that. True when the live session took it. */
 function markWoken(
   sql: SqlStorage,
   ref: Session.Ref,
   by: number | null,
   now: number,
+  from: Inbound.WakeFrom | null = null,
 ): boolean {
   return (
     sql
       .exec(
-        "UPDATE Session SET wokenBy = ?, wokenAt = ? WHERE accountId = ? AND id = ? " +
+        "UPDATE Session SET wokenBy = ?, wokenAt = ?, wokenFrom = ? WHERE accountId = ? AND id = ? " +
           "AND state IN ('running', 'asleep') RETURNING id",
         by,
         now,
+        from === null ? null : JSON.stringify(from),
         ref.accountId,
         ref.id,
       )
@@ -824,6 +847,11 @@ interface SessionPrepare {
   readonly job: string | undefined;
   /** A recast asked at this time, whose line and wake follow its guide; undefined for a start. */
   readonly recast: { readonly at: number; readonly was: string } | undefined;
+  /**
+   * What the agent that started it may start agents on (its grant's `models` and `effort`), for what
+   * the start is filled in with; undefined where nothing limits it, as for a person's start.
+   */
+  readonly limit?: Session.ModelLimit | undefined;
   readonly askedAt: number;
   readonly giveUpAt: number;
 }
@@ -838,6 +866,8 @@ type SessionPrepareRow = {
   readonly job: string | null;
   readonly recastAt: number | null;
   readonly recastWas: string | null;
+  readonly limitModels: string | null;
+  readonly limitEffort: string | null;
   readonly askedAt: number;
   readonly giveUpAt: number;
 };
@@ -850,7 +880,7 @@ function selectPrepare(
   const row = sql
     .exec<SessionPrepareRow>(
       "SELECT session, byId, byLogin, byOwner, role, program, job, recastAt, recastWas, " +
-        "askedAt, giveUpAt " +
+        "limitModels, limitEffort, askedAt, giveUpAt " +
         "FROM SessionPrepare WHERE accountId = ? AND session = ?",
       ref.accountId,
       ref.id,
@@ -871,6 +901,16 @@ function selectPrepare(
       row.recastAt === null
         ? undefined
         : { at: row.recastAt, was: row.recastWas ?? "" },
+    limit:
+      row.limitModels === null && row.limitEffort === null
+        ? undefined
+        : {
+            models:
+              row.limitModels === null
+                ? null
+                : (JSON.parse(row.limitModels) as string[]),
+            effort: row.limitEffort,
+          },
     askedAt: row.askedAt,
     giveUpAt: row.giveUpAt,
   };
@@ -884,11 +924,13 @@ function upsertPrepare(
 ): void {
   sql.exec(
     "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, byOwner, role, program, " +
-      "job, recastAt, recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "job, recastAt, recastWas, limitModels, limitEffort, askedAt, giveUpAt) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
       "ON CONFLICT (accountId, session) DO UPDATE SET byId = excluded.byId, byLogin = excluded.byLogin, " +
       "byOwner = excluded.byOwner, " +
       "role = excluded.role, program = excluded.program, job = excluded.job, " +
-      "recastAt = excluded.recastAt, recastWas = excluded.recastWas, askedAt = excluded.askedAt, " +
+      "recastAt = excluded.recastAt, recastWas = excluded.recastWas, " +
+      "limitModels = excluded.limitModels, limitEffort = excluded.limitEffort, askedAt = excluded.askedAt, " +
       "giveUpAt = excluded.giveUpAt",
     ref.accountId,
     ref.id,
@@ -900,6 +942,10 @@ function upsertPrepare(
     p.job ?? null,
     p.recast?.at ?? null,
     p.recast?.was ?? null,
+    p.limit?.models === null || p.limit?.models === undefined
+      ? null
+      : JSON.stringify(p.limit.models),
+    p.limit?.effort ?? null,
     p.askedAt,
     p.giveUpAt,
   );
@@ -1289,6 +1335,144 @@ export type {
   SessionPruned as Pruned,
 };
 export type { SessionPrepare as Prepare };
+
+// ---- The agent's machine (program#394, GitHub's Codespaces REST)
+
+/** SessionState's machine columns, and what its home was last told of them. */
+type MachineRow = {
+  readonly machineSize: string | null;
+  readonly machineState: string | null;
+  readonly machineSince: number | null;
+  readonly machineIdleMinutes: number | null;
+  readonly machineRepoId: number | null;
+  readonly machineTold: string | null;
+};
+
+function machineOfRow(row: MachineRow | undefined): Session.Machine {
+  return {
+    size: isAgentSize(row?.machineSize) ? row.machineSize : null,
+    state: isMachineState(row?.machineState) ? row.machineState : null,
+    since: row?.machineSince ?? null,
+    idleMinutes: row?.machineIdleMinutes ?? null,
+    repoId: row?.machineRepoId ?? null,
+  };
+}
+
+/**
+ * At the agent: its machine as kept, and as its home was last told it (JSON; null: never told). Undefined
+ * while it has no SessionState row. One read.
+ */
+function selectMachineTold(
+  sql: SqlStorage,
+  accountId: number,
+):
+  | { readonly machine: Session.Machine; readonly told: string | null }
+  | undefined {
+  const row = sql
+    .exec<MachineRow>(
+      "SELECT machineSize, machineState, machineSince, machineIdleMinutes, machineRepoId, machineTold " +
+        "FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { machine: machineOfRow(row), told: row.machineTold };
+}
+
+/** At the agent: its container's size as its last start left it, and its state as last told. */
+function selectMachine(sql: SqlStorage, accountId: number): Session.Machine {
+  return selectMachineTold(sql, accountId)?.machine ?? machineOfRow(undefined);
+}
+
+/** At the agent: the repository its machine's last start was for (null: a goal in words). True when it changed. */
+function setMachineRepo(
+  sql: SqlStorage,
+  accountId: number,
+  repoId: number | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineRepoId = ? WHERE accountId = ? AND machineRepoId IS NOT ? " +
+          "RETURNING accountId",
+        repoId,
+        accountId,
+        repoId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * At the agent: its machine as its home was last told it is `told` (JSON); true when that's news, and
+ * it's written. Its home hears each change once.
+ */
+function setMachineTold(
+  sql: SqlStorage,
+  accountId: number,
+  told: string,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineTold = ? WHERE accountId = ? AND machineTold IS NOT ? " +
+          "RETURNING accountId",
+        told,
+        accountId,
+        told,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** At the agent: a start left it a machine of `size`, or none (null: a start on a computer). True when it changed. */
+function setMachineSize(
+  sql: SqlStorage,
+  accountId: number,
+  size: AgentSize | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineSize = ? WHERE accountId = ? AND machineSize IS NOT ? " +
+          "RETURNING accountId",
+        size,
+        accountId,
+        size,
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * At the agent: its machine's state as of `since`, and what its home is told of it (`told`, JSON), in one
+ * write of the row the caller has read (selectMachineTold).
+ */
+function setMachineState(
+  sql: SqlStorage,
+  accountId: number,
+  state: MachineState,
+  since: number,
+  idleMinutes: number | null,
+  told: string,
+): void {
+  sql
+    .exec(
+      "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ?, machineTold = ? " +
+        "WHERE accountId = ? RETURNING accountId",
+      state,
+      since,
+      idleMinutes,
+      told,
+      accountId,
+    )
+    .toArray();
+}
+
 export {
   selectLastMetered,
   setActivity,
@@ -1349,4 +1533,10 @@ export {
   setWaitsUntil,
   upsertGuide,
   writeCompact,
+  selectMachine,
+  selectMachineTold,
+  setMachineRepo,
+  setMachineSize,
+  setMachineTold,
+  setMachineState,
 };

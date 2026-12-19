@@ -69,7 +69,8 @@ const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_rev
 const needMore = reviewBlock.find((b) => b.reason === "approval required");
 // Shown in their own rows: approvals (above), draft and conflict (below). Everything else from
 // the rule gets a row of its own: required checks, behind, and any rule this page doesn't know yet.
-const others = blockers.filter((b) => !["required_pull_request_reviews", "draft", "conflict"].includes(b.rule));
+// A deleted fork's head has its own row (head_not_copied), which says the same.
+const others = blockers.filter((b) => !["required_pull_request_reviews", "draft", "conflict", "head_gone"].includes(b.rule));
 // Where a check's name leads: its job (a workflow's), its details URL, its status's target; else the Checks box.
 const safe = (u: string | null | undefined) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, checkHref(repo, c)]));
@@ -312,7 +313,7 @@ const reviewHead = q === null && !met && !pull.draft && !conflict && !failing &&
       {pull.head_not_copied && (
         <li class="also" data-head-not-copied>
           <span class="disc" aria-hidden="true"><Icon name="info" /></span>
-          <div class="mb-row"><span class="mb-row-t">Only in the fork</span><span class="mb-row-d">{pull.head_not_copied}</span></div>
+          <div class="mb-row"><span class="mb-row-t">{pull.head.gone ? "Gone with the fork" : "Only in the fork"}</span><span class="mb-row-d">{pull.head_not_copied}</span></div>
         </li>
       )}
       {/* Informational, the same kind of fact as a conflict (what else touches this before it

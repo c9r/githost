@@ -18,18 +18,18 @@ place in a repository. In time a folder's board becomes one of these (`gh issue 
 The REST endpoints at [docs.github.com/en/rest/projects](https://docs.github.com/en/rest/projects), each
 under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 
-| Endpoint                                                                                         |                                                                                                  |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `GET …/projectsV2`                                                                               | The owner's projects, newest first. Private ones only to the owner's people. `q` matches titles. |
-| `GET …/projectsV2/{number}`                                                                      | A project.                                                                                       |
-| `GET`, `POST …/projectsV2/{number}/fields`                                                       | Its fields; add a text, number, date, single select or iteration field.                          |
-| `GET …/projectsV2/{number}/fields/{field_id}`                                                    | A field.                                                                                         |
+| Endpoint                                                                                         |                                                                                                                           |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `GET …/projectsV2`                                                                               | The owner's projects, newest first. Private ones only to the owner's people. `q` matches titles.                          |
+| `GET …/projectsV2/{number}`                                                                      | A project.                                                                                                                |
+| `GET`, `POST …/projectsV2/{number}/fields`                                                       | Its fields; add a text, number, date, single select or iteration field.                                                   |
+| `GET …/projectsV2/{number}/fields/{field_id}`                                                    | A field.                                                                                                                  |
 | `GET`, `POST …/projectsV2/{number}/items`                                                        | A page of its items (`fields`, `per_page`, `after`, `q=is:archived` for the archived ones); add an issue or pull request. |
-| `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}`                                   | An item; set its field values; remove it.                                                        |
-| `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                     |
-| `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                              |
-| `GET …/projectsV2/{number}/views/{view_number}/items`                                            | A page of a view's items, its filter applied, in its order.                                      |
-| `GET …/projectsV2/{number}/views`, `GET`, `PATCH`, `DELETE …/views/{view_number}`                | githost's: its views in order; a view; change one (POST's body, each key optional); delete one.  |
+| `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}`                                   | An item; set its field values; remove it.                                                                                 |
+| `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                                              |
+| `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                                                       |
+| `GET …/projectsV2/{number}/views/{view_number}/items`                                            | A page of a view's items, its filter applied, in its order.                                                               |
+| `GET …/projectsV2/{number}/views`, `GET`, `PATCH`, `DELETE …/views/{view_number}`                | githost's: its views in order; a view; change one (POST's body, each key optional); delete one.                           |
 
 Where githost differs:
 
@@ -117,6 +117,8 @@ Where githost differs:
 
 - `items(query:)` isn't served yet: filtering comes with views.
 - Multi-select fields, team links and a draft's assignees aren't served yet.
+- An iteration field's full history of completed iterations isn't listed yet: `completedIterations`
+  shows the last 3, plus any that an item names.
 - `projectsV2` lists by number, newest first, whatever `orderBy` asks.
 - An issue's or pull request's `projectItems` (what `gh issue view` and `gh pr view` show) comes from
   its repository, which keeps the projects it's in and each item's Status. So it answers each item's

@@ -126,11 +126,11 @@ export async function projectActions({
   // list's page, setting an item, a field or a draft added, a view saved) where the action costs
   // less; where it costs more today, what it cost and a fifth, with §4's figure as its `design`,
   // which every run lists. An action §4 doesn't price (a batch add) is held the same way. What it
-  // cost is the rows suite's own measurement (GitHub, 2026-12-19), on the grown repository after
-  // every round: by then the round has added a date field each pass and three issues each batch,
-  // so an item has more values to read than in rows-actions.ts's fresh Project (setting one reads
-  // 61 rows in the suite, 38 in rows-actions.ts). A Project has at most MAX_FIELDS (50) fields, so
-  // that stops. An MCP call's whole cost also includes the person's standing at the Tenant and the
+  // cost is the rows suite's own measurement (GitHub, 2026-12-19, after the Project's wake reads
+  // its fields, options, iterations and views once each), on the grown repository after every
+  // round: by then the round has added a date field each pass and three issues each batch, so an
+  // item has more values to read than in rows-actions.ts's fresh Project. A Project has at most
+  // MAX_FIELDS (50) fields, so that stops. An MCP call's whole cost also includes the person's standing at the Tenant and the
   // rate charge at the Account, about 7 rows read.
   const LIST = { read: 100, written: 0 };
   // §4 prices setting an item per value: 20 and 1 for each of its values, 70 at MAX_FIELDS (50).
@@ -138,6 +138,9 @@ export async function projectActions({
   const ADD_FIELD = { read: 40, written: 6 };
   const ADD_DRAFT = { read: 30, written: 15 };
   const SAVE_VIEW = { read: 20, written: 8 };
+  // §4 prices a draft added, and a view saved, through MCP whole: the act and the 7 rows every Project
+  // act pays besides (the person's standing at the Tenant, the rate charge), at most 40 read.
+  const MCP_WHOLE = 40;
   return [
     {
       name: "projects: MCP projects, a person's",
@@ -170,8 +173,7 @@ export async function projectActions({
     },
     {
       name: "projects: MCP project_set_item, archived, then brought back",
-      rows: { read: 221, written: 12 },
-      design: { read: 2 * SET_ITEM.read, written: 2 * SET_ITEM.written },
+      rows: { read: 2 * SET_ITEM.read, written: 2 * SET_ITEM.written },
       act: async () => {
         await tool(me, "project_set_item", { ...at, item, archived: true });
         return tool(me, "project_set_item", { ...at, item, archived: false });
@@ -189,7 +191,7 @@ export async function projectActions({
     },
     {
       name: "projects: MCP project_add_item, three of a repository's issues at once",
-      rows: { read: 191, written: 27 },
+      rows: { read: 107, written: 27 },
       act: () =>
         tool(me, "project_add_item", {
           ...at,
@@ -199,8 +201,7 @@ export async function projectActions({
     },
     {
       name: "projects: MCP project_add_field, a date",
-      rows: { read: 113, written: 6 },
-      design: ADD_FIELD,
+      rows: ADD_FIELD,
       act: () => {
         dateFields++;
         return tool(me, "project_add_field", {
@@ -212,8 +213,7 @@ export async function projectActions({
     },
     {
       name: "projects: MCP project_save_view (group, sort, sums, moved first)",
-      rows: { read: 92, written: 8 },
-      design: SAVE_VIEW,
+      rows: { read: MCP_WHOLE, written: SAVE_VIEW.written },
       act: () =>
         tool(me, "project_save_view", {
           ...at,
@@ -226,8 +226,7 @@ export async function projectActions({
     },
     {
       name: "projects: MCP project_add_item, a draft",
-      rows: { read: 148, written: 15 },
-      design: ADD_DRAFT,
+      rows: { read: MCP_WHOLE, written: ADD_DRAFT.written },
       act: () => tool(me, "project_add_item", { ...at, title: "Another" }),
     },
     {
