@@ -156,14 +156,14 @@ const newIteration = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/
           {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><span class="rm-check" aria-hidden="true">{f.fieldId === settings.targetField && <Icon name="check" />}</span>{f.name}</a></li>)}
         </ul>
         {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet.</p>}
-        {can.write && (
+        {can.write && can.files !== true && (
           <form method="post" action={action} class="rm-newfield">
             <input type="hidden" name="op" value="field" />
             <label class="small">New date field<input class="input" type="text" name="name" autocomplete="off" required maxlength="100" /></label>
             <button class="btn btn-sm">Add</button>
           </form>
         )}
-        {can.write && <a class="menu-item rm-newiter" href={newIteration}><Icon name="plus" />New iteration field…</a>}
+        {can.write && can.files !== true && <a class="menu-item rm-newiter" href={newIteration}><Icon name="plus" />New iteration field…</a>}
       </Menu>
       <Menu label="Markers" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <ul class="menu-list">
@@ -368,12 +368,15 @@ const newIteration = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/
     const r = row.item;
     const d = daysOf(r.start, r.target);
     const ok = edit;
-    const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) =>
-      f.dataType === "ITERATION" ? (
+    // Each field also posts what it held as drawn (was:<fieldId>), so the write names only what changed.
+    const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) => <>
+      <input type="hidden" name={`was:${f.fieldId}`} value={valueOf(v)} />
+      {f.dataType === "ITERATION" ? (
         <label>{label}<select name={name} disabled={!ok}><option value="">None</option>{(f.iteration?.iterations ?? []).map((it) => <option value={it.id} selected={valueOf(v) === it.id}>{it.title} · {rangeLabel(dayOf(it.startDate), dayOf(it.startDate) + it.duration - 1, thisYear)}</option>)}</select></label>
       ) : (
         <label>{label}<input type="date" name={name} value={valueOf(v)} disabled={!ok} data-date={name} /></label>
-      );
+      )}
+    </>;
     return (
       <div popover id={pop(r)} class="rm-pop" data-item={r.itemId}>
         <form method="post" action={action} class="rm-pop-in" data-dates={r.itemId}>

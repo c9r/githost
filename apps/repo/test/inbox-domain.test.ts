@@ -54,6 +54,7 @@ import { noGrant } from "../src/tenant/reach/reach-grant.ts";
 import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = ACCOUNTS;
 
@@ -1705,7 +1706,7 @@ describe("a Repo's stream of notifications", () => {
       events,
     });
 
-  it("applies in order, acks a resend again without applying it twice, and answers a gap", async () => {
+  it("applies in order, acks a resend again without applying it twice, and applies past a gap", async () => {
     const name = await fresh("person");
     expect(await send(name, [item(1), item(2)])).toEqual({
       acked: 2,
@@ -1715,14 +1716,16 @@ describe("a Repo's stream of notifications", () => {
       acked: 3,
       refused: [],
     });
-    expect(await send(name, [item(6)])).toEqual({ resendFrom: 4 });
+    // A Repo numbers its items by its log, so a stream's seqs increase with gaps.
+    expect(await send(name, [item(6)])).toEqual({ acked: 6, refused: [] });
+    expect(await send(name, [item(5)])).toEqual({ acked: 6, refused: [] });
     await settle(name);
     const list = await threadsOf(name, "person");
     expect(
       list.threads
         .map((t) => t.subject.number)
         .sort((x, y) => (x ?? 0) - (y ?? 0)),
-    ).toEqual([21, 22, 23]);
+    ).toEqual([21, 22, 23, 26]);
   });
 
   it("refuses an event that isn't a delivery and acks past it", async () => {
@@ -2603,6 +2606,54 @@ describe("threads: settling, counts and reads", () => {
     expect(held.flat().filter((k) => k.startsWith("wrote:"))).toEqual([
       "wrote:comment:13",
     ]);
+  });
+
+  it("rings for a run that waits for approval, once for all its workflows, and stops once it's approved, read or not", async () => {
+    const name = await fresh("stranger");
+    const runs = (v: number, facets: Record<string, [string, string]>) =>
+      delivery(8, {
+        event: "a" + String(v),
+        reason: "approval_requested",
+        at: v * 1000,
+        state: {
+          v,
+          was: Object.fromEntries(
+            Object.entries(facets).map(([k, [was]]) => ["approval:" + k, was]),
+          ),
+          now: Object.fromEntries(
+            Object.entries(facets).map(([k, [, now]]) => [
+              "approval:" + k,
+              now,
+            ]),
+          ),
+        },
+      });
+    await deliver(name, runs(1, { ci: ["", "h1"] }));
+    await deliver(name, runs(2, { lint: ["", "h1"] }));
+    await settle(name);
+    const [t1] = (await threadsOf(name, "stranger")).threads;
+    expect(t1).toMatchObject({ reason: "approval_requested" });
+    expect(t1?.change?.items).toEqual([{ kind: "approval_requested" }]);
+    expect(await unread(name, "stranger")).toBe(1);
+    // One approved, the other still waits; both, and it waits for no one.
+    await deliver(name, runs(3, { ci: ["h1", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    await deliver(name, runs(4, { lint: ["h1", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+    // A newer push asks again; read, its approval by someone else is no news.
+    await deliver(name, runs(5, { ci: ["", "h2"] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    await ok(name, "POST", "/subjects/read", as("stranger"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 8, path: null },
+      ],
+    });
+    await deliver(name, runs(6, { ci: ["h2", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
   });
 
   describe("words edited or deleted after they were told", () => {
@@ -5224,6 +5275,62 @@ describe("who's asking", () => {
     expect(fake.wakes.some((m) => "from" in m)).toBe(false);
   });
 
+  it("says in a wake what its owner or someone in its chain last addressed to it, and nothing else", async () => {
+    const asked = (): unknown => {
+      const w = fake.wakes.findLast((m) => m.kind === "wake");
+      return w?.kind === "wake" ? w.asked : "no wake";
+    };
+    const bot = (accountId: number): Inbox.ActorRef => ({
+      accountId,
+      kind: "Bot",
+      ownerId: A.person,
+    });
+    const owner: Inbox.ActorRef = {
+      accountId: A.person,
+      kind: "User",
+      ownerId: null,
+    };
+    const stranger: Inbox.ActorRef = { ...owner, accountId: A.stranger };
+    const beside = A.agent + 7;
+    const name = await gone();
+    // Each of these wakes a sleeper, and none undoes a cancel: a stranger, let in by a budget that
+    // covers the agent; an agent beside it; its own build.
+    fake.covered = true;
+    await deliver(name, delivery(1, { event: "s1", actor: stranger }));
+    await settle(name);
+    expect(asked()).toBeUndefined();
+    await deliver(name, delivery(2, { event: "b1", actor: bot(beside) }));
+    await deliver(
+      name,
+      delivery(4, { event: "c1", reason: "ci_activity", actor: owner }),
+    );
+    await settle(name, 2 * 60_000);
+    expect(asked()).toBeUndefined();
+
+    // A stranger who joins a line of its owner's that's still settling makes it no newer.
+    const first = delivery(3, { event: "p1", actor: owner });
+    await deliver(name, first);
+    await deliver(name, {
+      ...delivery(3, { event: "s2", actor: stranger }),
+      at: first.at + 500,
+    });
+    await settle(name, 2 * 60_000);
+    expect(asked()).toEqual({ by: A.person, at: first.at });
+
+    // An agent above it counts.
+    fake.wakes = [];
+    const led = await gone();
+    await chainOf(led, {
+      owner: A.person,
+      chain: [beside, A.person],
+      version: 2,
+    });
+    const told = delivery(1, { event: "l1", actor: bot(beside) });
+    await deliver(led, told);
+    await settle(led);
+    expect(asked()).toEqual({ by: beside, at: told.at });
+  });
+
   describe("with no budget covering the agent", () => {
     const given = (role: Role | null, agent: Role | null = "read"): void => {
       fake.covered = false;
@@ -5670,12 +5777,8 @@ describe("what an agent's line says changed", () => {
   ): Promise<Inbox.Delivery[]> {
     return withCollab((access) => {
       change(access);
-      return access.context.sql
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-          "inbox:" + String(A.agent) + "%",
-        )
-        .toArray()
+      return ReplicationOps.pending(access.context)
+        .filter((r) => r.dest === "inbox:" + String(A.agent))
         .flatMap((r) => {
           const item: unknown = JSON.parse(r.event);
           if (

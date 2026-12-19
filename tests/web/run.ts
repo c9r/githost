@@ -427,6 +427,29 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
+    /** A raw body posted as a page's script sends one, such as a file the upload page streams ahead of its commit. */
+    async send(path: string, body: Uint8Array): Promise<Page> {
+      const res = await fetch(BASE + path, {
+        method: "POST",
+        body: new Uint8Array(body).buffer,
+        headers: {
+          origin: BASE,
+          "cf-connecting-ip": address,
+          "content-type": "application/octet-stream",
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
+        redirect: "manual",
+      });
+      budget.record("POST", path, res, cookie);
+      store(res);
+      return {
+        status: res.status,
+        location: res.headers.get("location"),
+        setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
+        html: await res.text(),
+      };
+    },
   };
 }
 
@@ -2766,7 +2789,18 @@ jobs:
   // The runs the Actions checks and the subrequests check read. A check that needs them awaits
   // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
   const seedCi = once(async () => {
-    const main = must(commits[0], "atlas's first commit").oid;
+    // main as it is now, which the dispatched runs check out: an earlier check (an issue's or a pull's,
+    // when a filtered run puts it first) may have moved it since the seed read `commits`.
+    const main = must(
+      (
+        await api<{ sha: string }[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/commits?sha=main&per_page=1",
+          { auth: `Bearer ${ada.token}` },
+        )
+      )[0],
+      "atlas's main",
+    ).sha;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
       await api("POST", `${V3}/actions/workflows/${file}/dispatches`, {
@@ -4902,6 +4936,69 @@ jobs:
   );
 
   await check(
+    "pushes in a row to a pull request's head are one line in its conversation, with Compare; a force push is its own; axe-clean",
+    async () => {
+      const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
+        body: { name: "pushes", writers: ["builder"], readers: [] },
+      });
+      const r = url.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const w = join(tmp, "pushes");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      writeFileSync(join(w, "a.txt"), "zero\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "Zero");
+      await git(w, "push", "-q", r, "main", "main:work");
+      await git(w, "switch", "-q", "-c", "work");
+      writeFileSync(join(w, "a.txt"), "one\n");
+      await git(w, "commit", "-qam", "One");
+      await git(w, "push", "-q", r, "work");
+      const pr = await api<Pull>(
+        "POST",
+        "/api/v3/repos/acceptance/pushes/pulls",
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { title: "Count to three", head: "work", base: "main" },
+        },
+      );
+      const tips: string[] = [];
+      for (const n of ["two", "three", "four"]) {
+        writeFileSync(join(w, "a.txt"), `${n}\n`);
+        await git(w, "commit", "-qam", n);
+        await git(w, "push", "-q", r, "work");
+        tips.push((await git(w, "rev-parse", "HEAD")).trim());
+      }
+      await git(w, "reset", "-q", "--hard", "HEAD~1");
+      writeFileSync(join(w, "a.txt"), "three, again\n");
+      await git(w, "commit", "-qam", "Three again");
+      await git(w, "push", "-q", "-f", r, "work");
+      const at = `/acceptance/pushes/pull/${String(pr.number)}`;
+      const page = await until(
+        () => b.get(at),
+        (x) => x.html.includes("force-pushed"),
+        "the pushes in its conversation",
+      );
+      const first = tips[0]!;
+      const last = tips[2]!;
+      expect(
+        page.html.includes("pushed 3 times") &&
+          page.html.includes(last.slice(0, 7)) &&
+          !page.html.includes(`commit/${first}`),
+        "three pushes in a row are one line, up to the last",
+      );
+      expect(
+        /href="[^"]*\/compare\?base=[0-9a-f]{40}&amp;head=[0-9a-f]{40}"[^>]*>Compare</.test(
+          page.html,
+        ),
+        "the line compares the head before the first push with the last",
+      );
+      await audit(at, page.html);
+    },
+  );
+
+  await check(
     "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       await seedMq();
@@ -5892,6 +5989,18 @@ jobs:
     "Create a file: from Add file, in a folder typed into its name; a name that's taken keeps the text",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the edit check before may not have made `editing` with PAIR.md. If it
+      // has, this push isn't a fast-forward and is refused, and its branch stands.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+        writeFileSync(join(w, "PAIR.md"), "one\ntwo\n");
+        await git(w, "add", "PAIR.md");
+        await git(w, "commit", "-qm", "A file whose name is taken");
+        await git(w, "push", "-q", remote, "HEAD:refs/heads/editing").catch(
+          () => undefined,
+        );
+      }
       const here = `${R}/edit?ref=editing&new=1`;
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(
@@ -5931,6 +6040,16 @@ jobs:
     "Upload files: one commit into the folder shown; a file someone changed since the page opened isn't replaced unseen",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the checks before haven't made `editing` with notes/hello.md.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+        mkdirSync(join(w, "notes"), { recursive: true });
+        writeFileSync(join(w, "notes", "hello.md"), "Hello.\n");
+        await git(w, "add", "notes/hello.md");
+        await git(w, "commit", "-qm", "A note to upload beside");
+        await git(w, "push", "-q", "-f", remote, "HEAD:refs/heads/editing");
+      }
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(tree.html.includes("Upload files"), "the files don't offer it");
       const here = `${R}/upload?ref=editing&path=${encodeURIComponent("notes")}`;
@@ -6004,6 +6123,39 @@ jobs:
       expect(
         r.status === 200 && r.html.includes("more than 1 MiB"),
         `too large: ${r.status} ${r.location}`,
+      );
+      // Larger than that, as the page's script sends it (#286): the file streamed on its own first,
+      // its worst case, then the commit naming it.
+      const large = new Uint8Array(2 << 20).map((_, i) => i % 251);
+      const sent = await b.send(`${R}/upload/file?ref=editing`, large);
+      const up = (sent.status === 201 ? JSON.parse(sent.html) : {}) as {
+        id?: string;
+        size?: number;
+      };
+      expect(
+        typeof up.id === "string" && up.size === large.length,
+        `sent ahead: ${sent.status} ${sent.html.slice(0, 200)}`,
+      );
+      const staged = new FormData();
+      staged.set("opened", opened(r.html));
+      staged.set("summary", "");
+      staged.set("description", "");
+      staged.set("target", "direct");
+      staged.set(
+        "staged",
+        JSON.stringify([{ name: "large.bin", id: up.id, size: large.length }]),
+      );
+      r = await b.post(here, staged);
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `staged: ${r.status} ${r.location}`,
+      );
+      await git(w, "fetch", "-q", remote, "editing");
+      expect(
+        (
+          await git(w, "ls-tree", "-l", "FETCH_HEAD", "notes/large.bin")
+        ).includes(` ${String(large.length)}\t`),
+        "the staged file isn't the bytes sent",
       );
     },
   );
@@ -8035,67 +8187,69 @@ jobs:
     },
   );
 
+  // The repository whose launch/ folder is a project with a board: the board's check and the watches' read it.
+  const bw = join(tmp, "brd");
+  let bremote = "";
+  const brd = once(async () => {
+    const { url: burl } = await api<{ url: string }>(
+      "POST",
+      "/acceptance/repos",
+      { body: { name: "brd", writers: ["builder"], readers: [] } },
+    );
+    bremote = burl.replace(
+      "://",
+      `://builder:${encodeURIComponent(builder.token)}@`,
+    );
+    await git(tmp, "init", "-q", "-b", "main", bw);
+    for (const d of [".githost", "launch/issues", "launch/web/issues"])
+      mkdirSync(join(bw, d), { recursive: true });
+    writeFileSync(
+      join(bw, ".githost", "config"),
+      "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+    );
+    writeFileSync(join(bw, "STATUS.md"), "# Status\n\nOne launch.\n");
+    writeFileSync(join(bw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
+    writeFileSync(join(bw, "launch", "web", "STATUS.md"), "# Web\n\nPages.\n");
+    writeFileSync(
+      join(bw, "launch", "issues", "README.md"),
+      "# Launch issues\n\nWhat stands between us and the launch.\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "issues", "tiles.md"),
+      "---\nstate: doing\nrank: 1\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "issues", "copy.md"),
+      "---\nstate: todo\nrank: 2\n---\n# Write the launch copy\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "issues", "old.md"),
+      "---\nstate: done\n---\n# Pick a date\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "web", "issues", "nav.md"),
+      "---\nstate: todo\nrank: 1\nassignees: [builder]\n---\n# Fix the nav\n",
+    );
+    await git(bw, "add", ".");
+    await git(bw, "commit", "-qm", "File four issues");
+    await git(bw, "push", "-q", bremote, "main");
+    // A git push is indexed by the record pass, after the push returns: the board reads
+    // pending until the pass has built the pushed commit. Once it hasn't, every read below
+    // (the page, the project's record) is of that pass: nothing else writes to brd meanwhile.
+    await until(
+      () =>
+        api<{ pending: boolean; status: unknown }>(
+          "GET",
+          "/api/repos/acceptance/brd/record?project=launch",
+        ),
+      (s) => !s.pending && s.status !== null,
+      "the board built from the push",
+    );
+  });
   await check(
     "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and Assigned to you lists yours",
     async () => {
-      const { url: burl } = await api<{ url: string }>(
-        "POST",
-        "/acceptance/repos",
-        { body: { name: "brd", writers: ["builder"], readers: [] } },
-      );
-      const bremote = burl.replace(
-        "://",
-        `://builder:${encodeURIComponent(builder.token)}@`,
-      );
-      const bw = join(tmp, "brd");
-      await git(tmp, "init", "-q", "-b", "main", bw);
-      for (const d of [".githost", "launch/issues", "launch/web/issues"])
-        mkdirSync(join(bw, d), { recursive: true });
-      writeFileSync(
-        join(bw, ".githost", "config"),
-        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
-      );
-      writeFileSync(join(bw, "STATUS.md"), "# Status\n\nOne launch.\n");
-      writeFileSync(join(bw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
-      writeFileSync(
-        join(bw, "launch", "web", "STATUS.md"),
-        "# Web\n\nPages.\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "README.md"),
-        "# Launch issues\n\nWhat stands between us and the launch.\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "tiles.md"),
-        "---\nstate: doing\nrank: 1\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "copy.md"),
-        "---\nstate: todo\nrank: 2\n---\n# Write the launch copy\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "old.md"),
-        "---\nstate: done\n---\n# Pick a date\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "web", "issues", "nav.md"),
-        "---\nstate: todo\nrank: 1\nassignees: [builder]\n---\n# Fix the nav\n",
-      );
-      await git(bw, "add", ".");
-      await git(bw, "commit", "-qm", "File four issues");
-      await git(bw, "push", "-q", bremote, "main");
-      // A git push is indexed by the record pass, after the push returns: the board reads
-      // pending until the pass has built the pushed commit. Once it hasn't, every read below
-      // (the page, the project's record) is of that pass: nothing else writes to brd meanwhile.
-      await until(
-        () =>
-          api<{ pending: boolean; status: unknown }>(
-            "GET",
-            "/api/repos/acceptance/brd/record?project=launch",
-          ),
-        (s) => !s.pending && s.status !== null,
-        "the board built from the push",
-      );
+      await brd();
       const page = "/acceptance/brd/projects/launch";
       const r = await b.get(page);
       expect(r.status === 200, `the board: ${r.status}`);
@@ -8989,6 +9143,7 @@ jobs:
   await check(
     "Watch: a toggle on a folder, file and project page whose glob comes from the page; Settings › Watching lists it with Unwatch",
     async () => {
+      await brd();
       const folder = "/acceptance/brd/tree?path=launch";
       const pressed = (html: string) =>
         /aria-pressed="(true|false)"[^>]*title="(?:Hear when|Watching)/.exec(
@@ -9082,6 +9237,7 @@ jobs:
           },
         },
       );
+      await brd();
       await api("PUT", "/api/v3/repos/acceptance/brd/subscription", {
         ...as,
         body: { ignored: true },
@@ -9709,7 +9865,11 @@ jobs:
         await api("POST", "/api/admin/signin/invites", {
           body: { email: `person${i}@example.com` },
         });
-      for (const path of ["/settings/sign-in", "/settings/instance/sign-in"]) {
+      for (const path of [
+        "/settings/sign-in",
+        "/settings/instance/sign-in",
+        "/settings/instance/organizations",
+      ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         const v = await audit(path, r.html);
@@ -10905,6 +11065,40 @@ jobs:
         "the form doesn't offer ada-bot",
       );
       await audited(`${page}?give=1`, giving.html);
+      expect(
+        (await get(`${page}?give=1&to=ada%2Fada-bot`)).html.includes(
+          '<option value="ada/ada-bot" selected',
+        ),
+        "Give it opened for ada-bot doesn't choose her",
+      );
+      // Opened from an agent's page: Save a key says who it's for, and the save opens that key's Give it
+      // with the agent filled in. Saving alone gives it to nobody.
+      const forBot = await get(`${list}/new?agent=ada%2Fada-bot`);
+      expect(
+        forBot.html.includes('name="for" value="ada/ada-bot"') &&
+          text(forBot.html).includes("whether ada/ada-bot may use it"),
+        "Save a key from an agent's page doesn't name the agent",
+      );
+      const savedFor = await post(`${list}/new`, {
+        ...form,
+        name: "TIDEWATER_KEY_2",
+        hosts: "api.tidewater.example",
+        for: "ada/ada-bot",
+      });
+      const forTo = new URL(savedFor.location ?? "/", "http://x").searchParams;
+      expect(
+        savedFor.status === 303 &&
+          forTo.get("give") === "1" &&
+          forTo.get("to") === "ada/ada-bot",
+        `save for an agent: ${savedFor.status} ${String(savedFor.location)}`,
+      );
+      const forGone = await post((savedFor.location ?? "").split("?")[0]!, {
+        action: "remove",
+      });
+      expect(
+        forGone.status === 303,
+        `removing TIDEWATER_KEY_2: ${forGone.status}`,
+      );
       // A session opened with a token its person made signed in may give, as she may herself
       // (keys-store/12's rule); a token made by an agent or from another token may not, which
       // Repo's own tests pin.
@@ -13430,7 +13624,7 @@ jobs:
         `${rest}/items/${sketch}?fields=${target.id}`,
       );
       expect(
-        shows(redated.html, "Set Target") &&
+        shows(redated.html, "Set Target to Feb 1, 2027 on") &&
           JSON.stringify(dated).includes("2027-02-01"),
         `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
       );
@@ -15354,6 +15548,59 @@ jobs:
       inBudget(list, unnamed);
       v = await audit(list, unnamed.html);
       expect(v.length === 0, v.join("\n    "));
+      // A template: New project offers it, is:template finds it, and one made from it has its draft.
+      const pattern = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${alpha}){id}}}`);
+      const patternId = JSON.stringify(pattern.organization.projectV2.id);
+      await gql(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${patternId},title:"Write the release notes"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{markProjectV2AsTemplate(input:{projectId:${patternId}}){projectV2{id}}}`,
+      );
+      const offering = await b.get(list);
+      const chosen = must(
+        /<option value="(\d+)"[^>]*>alpha tasks</.exec(offering.html)?.[1],
+        "New project's choice of the template",
+      );
+      inBudget(list, offering);
+      v = await audit(list, offering.html);
+      expect(v.length === 0, v.join("\n    "));
+      const onlyTemplates = await b.get(
+        `${list}?query=is%3Aopen+is%3Atemplate`,
+      );
+      expect(
+        titles(onlyTemplates.html).join() === "alpha tasks" &&
+          shows(rows(onlyTemplates.html), "Template"),
+        `is:template lists ${titles(onlyTemplates.html).join(", ")}`,
+      );
+      const from = await b.post(list, {
+        op: "create",
+        title: "June release",
+        template: chosen,
+      });
+      inBudget(list, from);
+      const fromAt = must(from.location ?? undefined, "where the copy went");
+      const release = await b.get(`${fromAt}/views/1`);
+      expect(
+        from.status === 303 &&
+          shows(release.html, "June release") &&
+          shows(release.html, "Write the release notes"),
+        `a Project made from a template: ${from.status} ${from.location}, ${release.status}`,
+      );
+      const refusedCopy = await b.post(list, {
+        op: "create",
+        title: "Kept title",
+        template: "999999999",
+      });
+      expect(
+        refusedCopy.status === 200 &&
+          shows(refusedCopy.html, "Not created.") &&
+          refusedCopy.html.includes('value="Kept title"'),
+        `a template that's gone: ${refusedCopy.status}`,
+      );
+      inBudget(list, refusedCopy);
       // An org with none: the empty state alone.
       const empty = await b.get("/orgs/pl-empty/projects");
       expect(

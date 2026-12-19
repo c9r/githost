@@ -92,6 +92,7 @@ import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -239,6 +240,7 @@ async function repository(
           }),
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
+        approvers: () => Promise.resolve([]),
         owns: async () => false,
         issueTypes: async () => [],
       },
@@ -342,6 +344,14 @@ async function sql<T>(
     domain(repoId),
     (_: RepoDomain, state: DurableObjectState) => f(state.storage.sql),
   );
+}
+
+/** What the repository's destinations have yet to be sent (ReplicationOps.pending), in seq order. */
+async function pending(repoId: number): Promise<ReplicationOps.Pending[]> {
+  return runInDurableObject(domain(repoId), (d: RepoDomain) => {
+    const context = d.initContext();
+    return context === undefined ? [] : ReplicationOps.pending(context);
+  });
 }
 
 /**
@@ -1471,16 +1481,10 @@ describe("RepoService POST /git/receive", () => {
     ).toBe(1);
     // Tags made need no word; tags moved or deleted do, once for them all: their earlier events
     // name what they pointed at (feed_replaced).
-    const told = () =>
-      sql(
-        r.repoId,
-        (s) =>
-          s
-            .exec<{ n: number }>(
-              "SELECT count(*) AS n FROM replication_out WHERE event LIKE '%repo/tags-replaced%'",
-            )
-            .one().n,
-      );
+    const told = async () =>
+      (await pending(r.repoId)).filter((p) =>
+        p.event.includes("repo/tags-replaced"),
+      ).length;
     expect(await told()).toBe(0);
     // And the pusher hears until when the old commits are served, and where to end that: once.
     expect(
@@ -1842,16 +1846,13 @@ describe("RepoService POST /git/receive", () => {
           "SELECT pushed_at AS pushedAt FROM repo",
         )
         .one().pushedAt,
-      // What the payer's Tenant is sent for the push: the facts with pushedAt and that the default
-      // branch has no finished checks (from the ref write), then the feed row.
-      replicated: s
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 3",
-        )
-        .toArray()
-        .map((r): unknown => JSON.parse(r.event))
-        .reverse(),
     }));
+    // What the payer's Tenant is sent for the push: the facts with pushedAt and that the default
+    // branch has no finished checks (from the ref write), then the feed row.
+    const replicated = (await pending(r.repoId))
+      .filter((p) => p.dest.startsWith("tenant:"))
+      .slice(-3)
+      .map((p): unknown => JSON.parse(p.event));
     expect(after).toEqual({
       main: A,
       packs: [[call.head.key, 3, { bottom: [], heads: [A] }]],
@@ -1866,11 +1867,10 @@ describe("RepoService POST /git/receive", () => {
       ],
       events: after.events,
       pushedAt: after.pushedAt,
-      replicated: after.replicated,
     });
     expect(after.events).toContain("refs.pushed");
     expect(after.pushedAt).toBeGreaterThan(0);
-    expect(after.replicated).toMatchObject([
+    expect(replicated).toMatchObject([
       {
         type: "repo/facts",
         repoId: r.repoId,

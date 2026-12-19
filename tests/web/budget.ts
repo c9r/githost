@@ -87,7 +87,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/tree/[...path].ts": 5,
   "[owner]/[repo]/edit.astro": 10, // the repository (2), then the branch's tip and the file (2); a post saves instead (1) and asks who else did when the edits overlap (1); a preview renders (≤3); plus the shell's fixed calls
   "[owner]/[repo]/upload.astro": 12, // the repository (2), then the branch's tip and the folder (2); a post reads the folder as it was opened (1) and commits (1), and only when it's refused the tip and folder again (2) and who changed the file meanwhile (1); plus the shell's fixed calls
-  "[owner]/[repo]/upload/file.ts": 3, // one file before the upload page's commit: the repository (2, its id), then RepoService's upload (1), which streams it to its pack
+  "[owner]/[repo]/upload/file.ts": 5, // a file the upload page sends ahead of its commit: the repository (2), then RepoService streaming it to storage (1), plus the shell's 2
   "[owner]/[repo]/agents.astro": 8, // the repository (2), what agents said and their merged pull requests (2), the names (1), what the words point to (1), plus the shell's 2
   "[owner]/[repo]/branches.astro": 12, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name; a new branch's post +2 (the source's tip, the ref), with the lists again when it's refused
   "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
@@ -111,9 +111,10 @@ export const CEILINGS: Record<string, number> = {
   // and, for a writer, the owner's Projects Link a project offers (1): 8 whatever the number linked.
   // A link that's refused draws the page after its write (+1); one that's made redirects first. New
   // project makes the Project at the owner's Tenant (1) and links it (1), then redirects to it before
-  // any read (6); refused, the page after the make (+1). The
+  // any read (6); refused, the page after the make (+1). An organization's templates, for New project
+  // (1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
-  "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/projects/index.astro": 10,
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, what agents said they're on about it (1) and their names (1, when
@@ -208,9 +209,9 @@ export const CEILINGS: Record<string, number> = {
   // the GET's ceiling: drawing it there would add the page (and a Load more's cell) to the write.
   // An owner's Projects (lib/projects/project-lists.ts): the shell's 2, the owner (an organization's
   // profile 3, a person's login 1), then the page with both counts (1), whatever the number of
-  // Projects. New project makes it at the owner's Tenant (+1) and redirects. An owner of the other
+  // Projects, and an organization's templates for New project (1). New project makes it at the owner's Tenant (+1) and redirects. An owner of the other
   // kind redirects after one more lookup.
-  "orgs/[org]/projects/index.astro": 7,
+  "orgs/[org]/projects/index.astro": 8,
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 9,
@@ -291,6 +292,10 @@ export const CEILINGS: Record<string, number> = {
   // Sign-in (src/signin/): the shell's 2, the instance's settings and who its invites and links
   // name; a new sign-in link is made, then shown on the page itself (+1).
   "settings/instance/sign-in.astro": 6,
+  // The shell's 2 and the sign-in info, auth's word that they administer, and the list; a name
+  // refused (auth, the directory, the Tenant: 3) draws the list again. While some organizations haven't
+  // told their owners, the list asks four of them and is read again (+6).
+  "settings/instance/organizations.astro": 14,
   // The shell's 2, the person's identities, the enabled providers.
   "settings/sign-in.astro": 4,
   "settings/index.astro": 2,

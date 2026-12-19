@@ -65,6 +65,7 @@ type Shape =
  */
 const JSON_SHAPES: Readonly<Record<string, Readonly<Record<string, Shape>>>> = {
   acts: { chain: "accounts" },
+  ci_runs: { approvers: "accounts" },
   repo_events: { payload: "walk", mentions: "accounts" },
   issue_events: { data: "walk" },
   issue_comments: { reach: "keyed" },
@@ -194,6 +195,15 @@ function remapRow(
     if (at("visibility") >= 0) out[at("visibility")] = null;
     // Another repository's issue, by the old instance's id for it.
     if (at("first") >= 0) out[at("first")] = null;
+  }
+  // What an event sent was the source's to send, under its payer: never this repository's.
+  if (table === "repo_events") {
+    for (const [column, none] of [
+      ["sends", null],
+      ["tenant_id", 0],
+      ["epoch", 0],
+    ] as const)
+      if (at(column) >= 0) out[at(column)] = none;
   }
   // An archive made while events still kept words doesn't bring them back.
   const said = at(

@@ -11,10 +11,12 @@
     "wiki/1",
     "wiki-index/1",
     "wiki-index/2",
+    "wiki-index/3",
     "acts/1",
     "events/1",
     "events/2",
     "events/3",
+    "events/4",
     "refs/1",
     "refs/2",
     "refs/3",
@@ -58,8 +60,11 @@
     "issues/20",
     "issues/21",
     "issues/22",
+    "issues/23",
+    "issues/24",
     "issue-counts/1",
     "issue-dependencies/1",
+    "issue-dependencies/2",
     "issue-links/1",
     "issue-links/2",
     "issue-via/1",
@@ -154,6 +159,8 @@
     "stored/1",
     "replication/1",
     "replication/2",
+    "replication/3",
+    "replication/4",
     "packs/1",
     "packs/2",
     "packs/3",
@@ -218,6 +225,7 @@
     "repo-retention/1",
     "mirror/1",
     "secret-scanning/1",
-    "review-via/1"
+    "review-via/1",
+    "approvers/1"
   ]
 }

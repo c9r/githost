@@ -575,7 +575,19 @@ function planOf(
           ? undefined
           : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
-      if (
+      // A linked pull request is its head alone: anything more is the pull's own, read by its id.
+      if (need !== undefined && !w.have.has(need) && w.have.has("linkedPull"))
+        errors.push(
+          err(
+            "UNPROCESSABLE",
+            "A Project item's linked pull request answers its id, number, title, url and state here; ask for `" +
+              name +
+              "` with `node(id:)`.",
+            f,
+            fieldPath,
+          ),
+        );
+      else if (
         need !== undefined &&
         !w.have.has(need) &&
         (within === undefined || w.have.has(within))

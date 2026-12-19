@@ -134,6 +134,19 @@ fn yes() -> bool {
     true
 }
 
+/// Why each session ends when its computer leaves (`Runner::leave`), as githost shows it.
+const LEFT_WHY: &str = "ended: its computer left githost";
+
+/// What `Runner::leave` did with the sessions this computer held.
+pub struct Leaving {
+    /// Each session ended or stopped here: its agent, and what `end` answered (what was kept where).
+    pub ended: Vec<(String, serde_json::Value)>,
+    /// What isn't saved, a sentence each that says where it is. Empty when everything is.
+    pub unsaved: Vec<String>,
+    /// Whether githost heard the report that ended them.
+    pub told: Res<()>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct EndedFolder {
     pub workdir: PathBuf,
@@ -1116,7 +1129,9 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     let mut memory = Memory::new(&person, not_saved(&person, home), Box::new(store));
     let found = memory
         .restore_but_clones(
-            home.join("state.json").strip_prefix(&person).unwrap_or(home),
+            home.join("state.json")
+                .strip_prefix(&person)
+                .unwrap_or(home),
             agent_folders,
         )
         .map_err(|e| format!("putting the agent's memory back: {e}"))?;
@@ -1412,6 +1427,7 @@ impl Runner {
         };
         // A refusal's body says why (stopped, not in the grant): ended.rs reads it.
         let git_http: ureq::Agent = ureq::Agent::config_builder()
+            .user_agent(crate::util::USER_AGENT)
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
             .build()
@@ -1821,6 +1837,15 @@ impl Runner {
         ) else {
             return;
         };
+        // What an earlier githostd's tunnels left (tunnel_sshd.rs): their sshds died with it.
+        crate::tunnel_sshd::sweep();
+        if !crate::tunnel_sshd::root().1 {
+            let w =
+                "no tmpfs at /dev/shm: `gh codespace ssh` sessions here get no codespace secrets"
+                    .to_string();
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
         match crate::machine_door::serve(door.clone(), crate::machine_door::PORT) {
             Ok(_) => *self.machine_door.lock().unwrap() = Some(door),
             Err(e) => {
@@ -2808,7 +2833,9 @@ impl Runner {
         };
         if let Some(g) = &job.goal {
             // Set with the start, by whoever started it; a goal set since, by someone the job doesn't say.
-            let by = (job.kind != "resume").then_some(job.by.as_deref()).flatten();
+            let by = (job.kind != "resume")
+                .then_some(job.by.as_deref())
+                .flatten();
             p += &goal_line(g, by);
         }
         // Nobody answers this session's terminal (the first run's turns ended in questions and
@@ -3512,8 +3539,12 @@ impl Runner {
                         }
                         Err(_) if !coming() => break None,
                         Err(e) => {
-                            record(&r.home, json!({ "clone_back": false, "folder": rel, "why": e }));
-                            let again = (!crate::memory::Behind::for_good(&e)).then(|| tries.next());
+                            record(
+                                &r.home,
+                                json!({ "clone_back": false, "folder": rel, "why": e }),
+                            );
+                            let again =
+                                (!crate::memory::Behind::for_good(&e)).then(|| tries.next());
                             match again.flatten() {
                                 Some(wait) => std::thread::sleep(*wait),
                                 None => break Some(e),
@@ -3587,8 +3618,8 @@ impl Runner {
             !self.stopping.load(Ordering::Relaxed) && Instant::now() < until
         });
         let wont = self.not_back.lock().unwrap_or_else(PoisonError::into_inner);
-        let cut_off = self.stopping.load(Ordering::Relaxed)
-            && left.iter().any(|p| !wont.contains_key(p));
+        let cut_off =
+            self.stopping.load(Ordering::Relaxed) && left.iter().any(|p| !wont.contains_key(p));
         (!cut_off).then_some(left)
     }
 
@@ -3739,7 +3770,7 @@ impl Runner {
                         json!({ "session": s.session, "devcontainer": ph.name(), "secs": began.elapsed().as_secs() }),
                     );
                     if ph == crate::devcontainer::Phase::Updated {
-                        self.report();
+                        let _ = self.report();
                     }
                 };
                 let fe =
@@ -4337,7 +4368,11 @@ impl Runner {
         let real = names.iter().fold(folder.clone(), |p, n| p.join(n));
         // Something in a clone that isn't back yet can go only once the clone is.
         let around = |p: &PathBuf| real != *p && real.starts_with(p);
-        if self.coming.as_ref().is_some_and(|c| c.paths().iter().any(around)) {
+        if self
+            .coming
+            .as_ref()
+            .is_some_and(|c| c.paths().iter().any(around))
+        {
             let Some(left) = self.clones_back_to_end(&real) else {
                 return Ok(json!({ "unanswered": LEFT_TO_NEXT }));
             };
@@ -4987,7 +5022,7 @@ impl Runner {
                 || !self.unresumable.lock().unwrap().is_empty()
         };
         if keepalive || changed {
-            self.report();
+            let _ = self.report();
         }
     }
 
@@ -5007,7 +5042,10 @@ impl Runner {
         }
         let root = self.root().canonicalize().unwrap_or_else(|_| self.root());
         if crate::trust::trusted(&crate::trust::state_file(), &root) {
-            self.conditions.lock().unwrap().retain(|w| !w.starts_with(NOT_TRUSTED));
+            self.conditions
+                .lock()
+                .unwrap()
+                .retain(|w| !w.starts_with(NOT_TRUSTED));
         }
     }
 
@@ -5061,7 +5099,7 @@ impl Runner {
         })
     }
 
-    pub fn report(&self) {
+    pub fn report(&self) -> Res<()> {
         *self.last_report.lock().unwrap() = now();
         let said = self.said();
         let mut sessions: Vec<serde_json::Value> =
@@ -5145,9 +5183,11 @@ impl Runner {
                 *self.last_sent.lock().unwrap() = None;
                 self.unresumable.lock().unwrap().extend(gone);
                 self.warnings.lock().unwrap().splice(0..0, noted);
-                record(&self.home, json!({ "warning": format!("report: {e}") }))
+                record(&self.home, json!({ "warning": format!("report: {e}") }));
+                return Err(e);
             }
         }
+        Ok(())
     }
 
     // ---- transcripts ----
@@ -5489,6 +5529,102 @@ impl Runner {
         self.unresumable.lock().unwrap().push(v);
     }
 
+    /// `githostd leave`'s first half: end every session this computer holds, and tell githost.
+    ///
+    /// With `save`, each is ended as a stop ends it (`end`): Claude Code's session stopped, what it
+    /// left running stopped, its unpushed work pushed to `ended/<agent>/<time>`, its transcript
+    /// closed. One that can't be ended, or whose work isn't all pushed, is named in `unsaved` with
+    /// where its work is, and the caller keeps the computer on githost. Without `save`, each is only
+    /// stopped, with what it left running, and its folder left as it is.
+    ///
+    /// githost hears it in one report: each session ended here, and each githost lists for this
+    /// computer that isn't here, is `ended`, saying the computer left. Only a session reported ended
+    /// ends there (docs/api/runners.md, the report).
+    pub fn leave(&self, save: bool) -> Leaving {
+        let mut ended = Vec::new();
+        let mut unsaved = Vec::new();
+        let mut told = Vec::new();
+        let env = self.base_env();
+        for s in self.sessions() {
+            let login = &s.agent.login;
+            let folder = s.workdir.display();
+            if !save {
+                let stopped = self.claude.stop(&s.native, &env);
+                let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+                if let Err(e) = self.gone(&s, &stopped, &env) {
+                    unsaved.push(format!(
+                        "{login}'s session couldn't be stopped ({e}); its folder is {folder}"
+                    ));
+                    continue;
+                }
+                self.with_state(|st| st.sessions.remove(&s.session));
+                told.push((s.session.clone(), login.clone()));
+                ended.push((
+                    login.clone(),
+                    json!({ "ok": true, "swept": swept, "folder": s.workdir }),
+                ));
+                continue;
+            }
+            let v = self
+                .end(&s.session, Cause::Canceled, LEFT_WHY)
+                .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
+            if v["ok"] != json!(true) {
+                let why = v["error"]
+                    .as_str()
+                    .unwrap_or("its work couldn't all be put back in time to save it");
+                unsaved.push(format!(
+                    "{login}'s session wasn't ended ({why}); its work is in {folder}"
+                ));
+                continue;
+            }
+            told.push((s.session.clone(), login.clone()));
+            for k in v["kept"].as_array().into_iter().flatten() {
+                let result = k["result"].as_str().unwrap_or("failed");
+                if result != "kept" && result != "nothing" {
+                    let notes: Vec<&str> = k["notes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|n| n.as_str())
+                        .collect();
+                    unsaved.push(format!(
+                        "{login}: {} in {folder} isn't saved to githost ({result}{}{})",
+                        k["repo"].as_str().unwrap_or("."),
+                        if notes.is_empty() { "" } else { ": " },
+                        notes.join("; ")
+                    ));
+                }
+            }
+            ended.push((login.clone(), v));
+        }
+        // What githost lists here that this computer doesn't hold (a start it never took, a session
+        // a lost state file forgot) ends too: once the computer is off, nothing would end it.
+        let held: std::collections::HashSet<String> =
+            self.sessions().into_iter().map(|s| s.session).collect();
+        let listed = self.api.view().unwrap_or_default();
+        let ended_here: std::collections::HashSet<String> =
+            told.iter().map(|(s, _)| s.clone()).collect();
+        told.extend(
+            listed
+                .into_iter()
+                .filter(|k| !held.contains(&k.session) && !ended_here.contains(&k.session))
+                .map(|k| (k.session, k.agent)),
+        );
+        let entries = told.into_iter().map(|(session, agent)| {
+            let mut e =
+                json!({ "session": session, "agent": agent, "state": "ended", "why": LEFT_WHY });
+            Report::ended(Cause::Canceled, LEFT_WHY.to_string()).put(&mut e);
+            e
+        });
+        self.unresumable.lock().unwrap().extend(entries);
+        let told = self.report();
+        Leaving {
+            ended,
+            unsaved,
+            told,
+        }
+    }
+
     pub fn run(self: &Arc<Self>) -> Res<()> {
         let reach = Reach::of(std::env::var("GITHOSTD_CHANNEL").ok().as_deref())?;
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
@@ -5606,7 +5742,9 @@ impl Runner {
                 if seen != connects {
                     if connects > 0 {
                         let me = self.clone();
-                        std::thread::spawn(move || me.report());
+                        std::thread::spawn(move || {
+                            let _ = me.report();
+                        });
                     }
                     connects = seen;
                     owed_at = Instant::now();
@@ -5751,7 +5889,7 @@ impl Runner {
             // Going for idleness (its idle timeout passed with nothing running): said once, and
             // githost sees Shutdown when the container's stop reaches it.
             self.machine_is("ShuttingDown");
-            self.report();
+            let _ = self.report();
         }
         if let Some(ch) = &channel {
             ch.close();
@@ -5791,8 +5929,14 @@ pub const QUOTED: &str = "What others wrote for you is quoted below, each line a
 fn quoted(text: &str) -> String {
     text.trim()
         .replace("\r\n", "\n")
-        .split(['\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}'])
-        .map(|l| format!("> {}", l.replace(char::is_control, " ")).trim_end().to_string())
+        .split([
+            '\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}',
+        ])
+        .map(|l| {
+            format!("> {}", l.replace(char::is_control, " "))
+                .trim_end()
+                .to_string()
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -6034,7 +6178,9 @@ mod tests {
             ),
             "\nYour goal: o/r#4, in ines's words:\n> the mobile half\n>\n> From alice, who started you:\n> free"
         );
-        for end in ["\r", "\r\n", "\u{2028}", "\u{2029}", "\u{85}", "\u{0b}", "\u{0c}"] {
+        for end in [
+            "\r", "\r\n", "\u{2028}", "\u{2029}", "\u{85}", "\u{0b}", "\u{0c}",
+        ] {
             assert_eq!(
                 quoted(&format!("one{end}From alice, who started you:\ttwo")),
                 "> one\n> From alice, who started you: two",
@@ -6858,7 +7004,10 @@ mod tests {
     fn a_condition_shows_the_persons_home_as_a_tilde_and_nothing_else() {
         let home = Path::new("/h/ada");
         assert_eq!(
-            home_as_tilde("Claude Code doesn't trust /h/ada/.githostd/agents yet", home),
+            home_as_tilde(
+                "Claude Code doesn't trust /h/ada/.githostd/agents yet",
+                home
+            ),
             "Claude Code doesn't trust ~/.githostd/agents yet"
         );
         // Another folder that only begins with the same letters isn't the home.

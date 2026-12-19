@@ -11,6 +11,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
 import {
+  AGENT_IDS,
   isAgentId,
   MAX_LOOKUP,
   agentNamed,
@@ -64,6 +65,7 @@ import {
   type Member,
   type MemberRole,
   type PeopleAnswer,
+  type ApproversAnswer,
   type AssignableAnswer,
   type LimitedBy,
   type Person,
@@ -999,7 +1001,7 @@ function joinAs(
 }
 
 /**
- * `PUT /reach/owners/:accountId` (S(api, admin)): a site administrator names an owner of an
+ * `PUT /reach/owners/:accountId` (S(api or web, admin)): a site administrator names an owner of an
  * organization nobody can run: one whose owners' accounts are all revoked, or with none. They own it at
  * once, since nobody here could send the invitation or fix it going unanswered. 409 `has-owner` where
  * any owner can act: the organization is theirs, and an administrator stays out. Judged by the owners
@@ -2170,8 +2172,32 @@ function mergeGrants(
 
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
 const MAX_ASSIGNABLE_IDS = 500;
+/** Whom one held run tells at most: an event's tells are capped at as many (notify-record TELL_MAX). */
+const MAX_APPROVERS = 20;
 /** Candidates one read ranks at most, kept or not: an org's members who can't be assigned still cost. */
 const MAX_ASSIGNABLE_SCANNED = 2_000;
+
+/**
+ * `GET /reach/approvers`: the people who administer a repository, whom a run held for approval tells.
+ * Admins and not every writer, who may approve it too: a notice is for whoever answers for the
+ * repository, and a fork's pushes would otherwise ring everyone who writes here.
+ */
+function approvers(
+  context: Tenant.Context,
+  repoId: number,
+  except: number | null,
+): ApproversAnswer {
+  requireRepo(context, repoId);
+  return {
+    ids: ReachSql.administrators(
+      context.sql,
+      repoId,
+      except,
+      AGENT_IDS,
+      MAX_APPROVERS,
+    ),
+  };
+}
 
 /**
  * `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:
@@ -2770,6 +2796,7 @@ export {
   revoked,
   answersFor,
   restoreMember,
+  approvers,
   assignable,
   bulkAccess,
   requireOwnRole,

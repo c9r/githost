@@ -51,6 +51,7 @@ function fakes(
       jobs: NO_JOBS,
       planner: NO_PLANNER,
       tenant: {
+        approvers: () => Promise.resolve([]),
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async (_t, q) => {
           calls.push("role " + String(q.accountId));

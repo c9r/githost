@@ -196,7 +196,7 @@ const INBOX_FIXTURES = {
     match: [],
   } satisfies Fixture<Stream.Body, Stream.Answer>,
   repoStreamsPastAGap: {
-    name: "Repo streams past a gap: resend from the next seq",
+    name: "Repo streams past a gap: applied, since a Repo's seqs increase with gaps (its log's)",
     method: "POST",
     route: "/replication/deliver",
     path: "/replication/deliver",
@@ -214,7 +214,7 @@ const INBOX_FIXTURES = {
       ],
     },
     status: 200,
-    answer: { resendFrom: 1 },
+    answer: { acked: 5, refused: [] },
     match: [],
   } satisfies Fixture<Stream.Body, Stream.Answer>,
   repoFeedsAnOpenDecision: {

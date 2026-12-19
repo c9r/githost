@@ -4,6 +4,8 @@
 // tells this one, and a repository turned private dropping its ends with other owners a page at a time.
 import { describe, expect, it } from "vitest";
 import * as IssuesDepsAway from "../src/issues/issues-deps-away.ts";
+import { ISSUES_ROUTES } from "../src/issues/issues-routes.ts";
+import { declared } from "./rows-of.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -12,6 +14,7 @@ import {
   PERSON,
   T0,
   acting,
+  eventTypes,
   thrown,
   withCollab,
 } from "./fixtures/collab-world.ts";
@@ -361,6 +364,48 @@ describe("dependencies with issues in other repositories", () => {
     });
   });
 
+  it("records each end's own events, the other issue by number and repository only, a told removal with no actor", async () => {
+    const out = await withCollab((access) => {
+      const a = open(access, "a");
+      const other = { repoId: OTHER, number: 5 };
+      IssuesDepsAway.addAway(
+        access,
+        owner,
+        a,
+        { side: "blocked_by", other, open: true, otherOwner: false },
+        T0 + 1,
+      );
+      IssuesDepsAway.dropAway(access, "told", a, "blocked_by", other, T0 + 2);
+      const rows = IssuesSql.selectEvents(
+        access.context.sql,
+        access.context.entity.repoId,
+        a,
+        0,
+        50,
+      ).items;
+      return {
+        types: eventTypes(access).filter((t) => t.includes("blocked_by")),
+        timeline: rows
+          .filter((e) => e.data.event.startsWith("blocked_by"))
+          .map((e) => ({ data: e.data, actor: e.actor === null })),
+      };
+    });
+    expect(out.types).toEqual([
+      "issues.blocked_by_added",
+      "issues.blocked_by_removed",
+    ]);
+    expect(out.timeline).toEqual([
+      {
+        data: { event: "blocked_by_added", issue: 5, repoId: OTHER },
+        actor: false,
+      },
+      {
+        data: { event: "blocked_by_removed", issue: 5, repoId: OTHER },
+        actor: true,
+      },
+    ]);
+  });
+
   it("tells the other end again when this issue changed between the two writes", async () => {
     const out = await withCollab((access) => {
       const b = open(access, "b");
@@ -508,5 +553,133 @@ describe("dependencies with issues in other repositories", () => {
       b: { blockedBy: 0, blocking: 1, totalBlockedBy: 0, totalBlocking: 1 },
     });
     expect(out.kept).toBe(1);
+  });
+});
+
+/** The rows `fn` reads and writes in this object's SQL, counted from each statement's cursor. */
+function rowsIn(
+  access: Repo.ContextAccess,
+  fn: () => unknown,
+): { read: number; written: number } {
+  const proto = Object.getPrototypeOf(access.context.sql) as object;
+  const exec: unknown = Reflect.get(proto, "exec");
+  if (typeof exec !== "function") throw new Error("no SqlStorage.exec");
+  const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+  Reflect.set(proto, "exec", function (this: object, ...args: unknown[]) {
+    const c = Reflect.apply(exec, this, args) as {
+      rowsRead: number;
+      rowsWritten: number;
+    };
+    cursors.push(c);
+    return c;
+  });
+  try {
+    fn();
+  } finally {
+    Reflect.set(proto, "exec", exec);
+  }
+  return {
+    read: cursors.reduce((s, c) => s + c.rowsRead, 0),
+    written: cursors.reduce((s, c) => s + c.rowsWritten, 0),
+  };
+}
+
+describe("rows, within what each route and message declares", () => {
+  it("measures each end's writes", async () => {
+    const out = await withCollab((access) => {
+      const a = open(access, "a");
+      for (let n = 1; n <= 30; n++) open(access, "x" + String(n));
+      const other = { repoId: OTHER, number: 5 };
+      const add = rowsIn(access, () =>
+        IssuesDepsAway.addAway(
+          access,
+          owner,
+          a,
+          { side: "blocked_by", other, open: true, otherOwner: false },
+          T0 + 1,
+        ),
+      );
+      const drop = rowsIn(access, () =>
+        IssuesDepsAway.dropAway(access, owner, a, "blocked_by", other, T0 + 2),
+      );
+      IssuesDepsAway.addAway(
+        access,
+        owner,
+        a,
+        { side: "blocked_by", other, open: true, otherOwner: false },
+        T0 + 3,
+      );
+      const told = rowsIn(access, () =>
+        IssuesDepsAway.toldState(access, a, "blocked_by", other, false),
+      );
+      const toldDrop = rowsIn(access, () =>
+        IssuesDepsAway.dropAway(access, "told", a, "blocked_by", other, T0 + 4),
+      );
+      for (let n = 1; n <= 50; n++)
+        IssuesDepsAway.addAway(
+          access,
+          owner,
+          a,
+          {
+            side: "blocking",
+            other: { repoId: OTHER, number: n },
+            open: true,
+            otherOwner: true,
+          },
+          T0 + 5,
+        );
+      const state = rowsIn(access, () =>
+        IssuesDepsAway.stateStep(access, {
+          type: "issues/dep-state",
+          number: a,
+        }),
+      );
+      access.context.entity = {
+        ...access.context.entity,
+        visibility: "private",
+      };
+      const page = rowsIn(access, () => IssuesDepsAway.privateStep(access));
+      return { add, drop, told, toldDrop, state, page };
+    });
+    const within = (
+      used: { read: number; written: number },
+      ceiling: { read: number; written: number },
+    ) => used.read <= ceiling.read && used.written <= ceiling.written;
+    const route = (method: string, path: string) =>
+      declared(ISSUES_ROUTES, method, path);
+    expect(
+      within(
+        out.add,
+        route("PUT", "/issues/:number(\\d+)/dependencies-elsewhere"),
+      ),
+    ).toBe(true);
+    expect(
+      within(
+        out.drop,
+        route("DELETE", "/issues/:number(\\d+)/dependencies-elsewhere"),
+      ),
+    ).toBe(true);
+    expect(
+      within(out.told, route("POST", "/issues/:number(\\d+)/dependency-link")),
+    ).toBe(true);
+    expect(
+      within(
+        out.toldDrop,
+        route("POST", "/issues/:number(\\d+)/dependency-link"),
+      ),
+    ).toBe(true);
+    const policy = IssuesDepsAway.depsAwayPolicies;
+    expect(
+      within(
+        out.state,
+        policy["issues/dep-state"].rows ?? { read: 0, written: 0 },
+      ),
+    ).toBe(true);
+    expect(
+      within(
+        out.page,
+        policy["issues/deps-private"].rows ?? { read: 0, written: 0 },
+      ),
+    ).toBe(true);
   });
 });
