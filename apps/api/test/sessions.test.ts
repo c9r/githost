@@ -122,6 +122,24 @@ describe("REST v3 agent sessions", () => {
     expect(again.body).toMatchObject({ state: "starting", pending: [] });
   });
 
+  it("starts on githost's own container when asked by name, and refuses a runner that isn't one", async () => {
+    const w = world();
+    const r = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { runner: "githost" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
+      runner: "githost",
+    });
+    const bad = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { runner: "laptop" },
+    });
+    expect(bad.status).toBe(422);
+    expect(toAccount(w)).toEqual([["POST", "/session"]]);
+  });
+
   it("passes a size and an image on to the start", async () => {
     const w = world();
     const r = await call(w, "POST", AGENT, {
@@ -272,19 +290,15 @@ describe("REST v3 agent sessions", () => {
     expect(later.body).toMatchObject({ done: 5242880, of: 12582912 });
   });
 
-  it("downloads it with a link's key and no credential, the key auth's to check (program#390)", async () => {
+  it("opens the download to no one without a credential, whatever key the URL carries", async () => {
     const w = world();
     const r = await call(
       w,
       "GET",
       `${AGENT}/${SESSION}/transcript.jsonl?key=k-1`,
     );
-    expect(r.status).toBe(200);
-    expect(r.body).toBe('{"type":"user"}\n{"type":"assistant"}\n');
-    expect(toAccount(w).at(-1)).toEqual([
-      "GET",
-      `/transcripts/${SESSION}/whole?key=k-1`,
-    ]);
+    expect(r.status).toBe(401);
+    expect(toAccount(w)).toEqual([]);
   });
 
   it("takes the agent's usage report in main's terms, as auth's", async () => {

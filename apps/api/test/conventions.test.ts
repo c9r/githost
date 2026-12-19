@@ -112,6 +112,7 @@ describe("an error", () => {
       "DELETE",
       "GET",
       "HEAD",
+      "PATCH",
     ]);
     expect(allowedAt("/api/v3/repos/o/r/contents/a/b.txt")).toEqual([
       "DELETE",

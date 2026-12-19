@@ -10,21 +10,23 @@ import type * as Account from "@githost/auth/account";
 import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
-import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
+import {
+  namedByIds,
+  repoAndLogins,
+  reposByIds,
+  type Named,
+} from "@githost/directory/read";
 import { permissionsOfToken, type Principal } from "@githost/lib/claims";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { HttpError } from "@githost/lib/http-error";
-import {
-  COLLAB_PURPOSE,
-  collab,
-  isResult,
-  iso,
-  loginOf,
-  pageOf,
-  resolve,
-} from "./collab-kit.ts";
+import { COLLAB_PURPOSE, collab, iso, loginOf, pageOf } from "./collab-kit.ts";
 import * as SessionClient from "@githost/auth/session-client";
-import { AROUND_PURPOSES, around, aroundView } from "./around-kit.ts";
+import {
+  AROUND_NAMES,
+  AROUND_PURPOSES,
+  around,
+  aroundView,
+} from "./around-kit.ts";
 import {
   READ,
   badArguments,
@@ -94,24 +96,25 @@ async function goalIssue(
 ): Promise<Record<string, unknown> | undefined> {
   const slash = goal.repo.indexOf("/");
   if (slash <= 0) return undefined;
-  const names = await resolve(
-    ctx,
+  // Not `resolve`: the session is what the call is about, not its goal's repository.
+  const names = await repoAndLogins(
+    ctx.directory,
     goal.repo.slice(0, slash),
     goal.repo.slice(slash + 1),
     [],
   );
-  if (isResult(names)) return undefined;
+  const { repo } = names;
+  if (repo === undefined) return undefined;
   try {
     const issue = await ctx.call(
       "repo",
-      (token) =>
-        IssuesClient.get(collab(ctx, token), names.repo.id, goal.number),
+      (token) => IssuesClient.get(collab(ctx, token), repo.id, goal.number),
       purpose,
     );
     return {
       title: issue.title,
       state: issue.state,
-      url: pageOf(ctx, names, goal.number, issue.isPull),
+      url: pageOf(ctx, { ...names, repo }, goal.number, issue.isPull),
     };
   } catch {
     // Unreadable now: the goal is still the session's, named without its title.
@@ -199,9 +202,9 @@ const whoami: Tool = {
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
   otherPurposes: [COLLAB_PURPOSE, ...AROUND_PURPOSES],
-  // The Account's whoami, what those around it said and which of it the agent reads, the names, a
-  // fine-grained token's repositories, and a goal issue's repository and issue.
-  bound: 7,
+  // The Account's whoami, what those around it said, what its words name and which of it the agent
+  // reads, the names, a fine-grained token's repositories, and a goal issue's repository and issue.
+  bound: 7 + AROUND_NAMES,
   write: false,
   async handler(_a, ctx) {
     const [me, near] = await Promise.all([
@@ -251,16 +254,19 @@ const SESSION_PURPOSE = "session";
 
 /**
  * The session as the plugin reads it: whole in the structured content; in the text, the guide's
- * length in place of its text, so a 64 KB guide never meets the text's cap.
+ * length in place of its text, so a 64 KB guide never meets the text's cap. `agent`: whether the
+ * caller is one, with a session or without, as the goal check is only for an agent.
  */
 function sessionResult(
+  agent: boolean,
   session: Record<string, unknown> | null,
   text: number | null,
 ): ToolResult {
   const brief =
     session === null || text === null
-      ? { session }
+      ? { agent, session }
       : {
+          agent,
           session: {
             ...session,
             guide: {
@@ -272,7 +278,7 @@ function sessionResult(
         };
   return {
     content: [{ type: "text", text: JSON.stringify(brief) }],
-    structuredContent: { session },
+    structuredContent: { agent, session },
   };
 }
 
@@ -289,6 +295,7 @@ const session: Tool = {
   bound: 4,
   write: false,
   async handler(_a, ctx) {
+    const agent = ctx.principal.kind === "agent";
     let s: Session.View;
     try {
       s = await ctx.call("auth", (token) =>
@@ -300,10 +307,10 @@ const session: Tool = {
     } catch (error) {
       // No session at all: none is live.
       if (error instanceof HttpError && error.status === 404)
-        return sessionResult(null, null);
+        return sessionResult(agent, null, null);
       throw error;
     }
-    if (s.endedAt !== null) return sessionResult(null, null);
+    if (s.endedAt !== null) return sessionResult(agent, null, null);
     const named = await namedByIds(ctx.directory, [
       s.startedBy,
       s.goalSetBy,
@@ -331,7 +338,11 @@ const session: Tool = {
       const read = await goalIssue(ctx, goal, COLLAB_PURPOSE);
       if (read !== undefined) view.goal = { ...goal, ...read };
     }
-    return sessionResult(view, s.guide === null ? null : s.guide.text.length);
+    return sessionResult(
+      agent,
+      view,
+      s.guide === null ? null : s.guide.text.length,
+    );
   },
 };
 

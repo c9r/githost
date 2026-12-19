@@ -47,7 +47,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 6,
     summary:
-      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
+      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, numbers (these alone, at most 100), sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
+    rows: { read: 30, written: 0 },
   },
   {
     aspect: "issues",
@@ -57,6 +58,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Possible duplicates (?title=&except=): {items}, at most 5 of the newest 500 open issues and pull requests, those whose titles share the most telling words with `title`, best match first, leaving out number `except`. The numbered issue files are among them for a caller who may read the contents.",
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "issues",
@@ -67,6 +69,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "Open an issue (issues:write). Where the repository keeps issues as files and the caller may commit to the default branch, an issue file in `project`'s folder (the repository's own when left out), by one commit of theirs; a milestone is a 422 there. Else a numbered issue: labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val, whose `file` names the file.",
+    rows: { read: 80, written: 39 },
   },
   {
     aspect: "issues",
@@ -84,6 +87,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 5,
     summary:
       "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`, their bodies within Issues.TIMELINE_BYTES, the tail first), and the label and milestone pickers (the first 100 and totals).",
+    rows: { read: 60, written: 6 },
   },
   {
     aspect: "issues",
@@ -266,11 +270,56 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues that block it, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocking",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues it blocks, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{issue_id}: that issue blocks this one (triage), this one after (201). Both are this repository's issues, never a pull request or an issue file, nor one issue twice; at most Issues.MAX_DEPENDENCIES each way. 422 otherwise.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{add?, remove?}, lists of issue numbers: those taken off and those put on as what blocks this one (triage), all or none, this one after. POST and DELETE's rules.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "That issue no longer blocks this one (triage), this one after. 404 if it doesn't block it.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/:number(\\d+)/family",
     accepts: read,
     subrequests: 3,
     summary:
-      "The issue's parent and its sub-issues in their order, each as a link shows it (Issues.Family: number, title, state): GraphQL's parent and subIssues in one read. An issue file has neither here.",
+      "The issue's parent, its sub-issues in their order, and what blocks it and what it blocks (at most Issues.MAX_DEPENDENCIES each, the latest linked first), each as a link shows it (Issues.Family: number, title, state): GraphQL's parent, subIssues, blockedBy and blocking in one read. An issue file has none here.",
   },
   {
     aspect: "issues",
@@ -297,6 +346,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 13,
     summary:
       "Comment (issues:write; pulls:write for a pull request). A locked conversation takes comments from write access up. 201 with CommentVal. On an issue file, a comment file beside it.",
+    rows: { read: 90, written: 49 },
   },
   {
     aspect: "issues",
@@ -408,7 +458,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the repository's labels, by name; `q` narrows to names containing it (a picker past its first 100), with the total.",
+      "A page of the repository's labels, by name, or by when each was made (?sort=name|created&direction=asc|desc); `q` narrows to names containing it (a picker past its first 100), with the total.",
   },
   {
     aspect: "issues",

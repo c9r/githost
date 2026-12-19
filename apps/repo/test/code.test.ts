@@ -1008,7 +1008,7 @@ describe("RepoService /code", () => {
     ]);
   });
 
-  it("sends the engine at most MAX_TIPS branches, the first by name, and answers the true total, truncated", async () => {
+  it("sends the engine at most MAX_TIPS branches, the default and the latest pushed, and answers the true total and how many it listed", async () => {
     const many = Array.from(
       { length: MAX_TIPS + 1 },
       (_, i) =>
@@ -1028,6 +1028,16 @@ describe("RepoService /code", () => {
         },
       }),
     );
+    await runInDurableObject(
+      stub(3190),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO ref_log (ref, old, new, act, at) VALUES ('refs/heads/b05000', ?, ?, 0, 1)",
+          MAIN,
+          DEV,
+        );
+      },
+    );
     const out = await codeClient.read(access(owner, serviceEngine([])), {
       repo: { owner: "acme", name: "wide" },
       action: "branches",
@@ -1035,15 +1045,14 @@ describe("RepoService /code", () => {
     });
     expect(out).toMatchObject({
       ok: true,
-      value: { total: MAX_TIPS + 2, truncated: true },
+      value: { total: MAX_TIPS + 2, listed: MAX_TIPS },
     });
     const tips = calls[0]?.params["tips"];
     expect(Array.isArray(tips) ? tips.length : -1).toBe(MAX_TIPS);
-    // The first by name: b00000 … b04999; main and b05000 are past the cut.
-    expect(Array.isArray(tips) ? tips.at(-1) : null).toEqual([
-      "refs/heads/b04999",
-      DEV,
-    ]);
+    // main and the last pushed, b05000, are kept, though both come past the cut by name.
+    expect(tips).toContainEqual(["refs/heads/main", MAIN]);
+    expect(tips).toContainEqual(["refs/heads/b05000", DEV]);
+    expect(tips).not.toContainEqual(["refs/heads/b04999", DEV]);
   });
 
   it("routes markdown with the repository's name for its references", async () => {

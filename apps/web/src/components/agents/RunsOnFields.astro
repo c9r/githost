@@ -3,7 +3,8 @@
  * The model and effort an agent's next session runs on, in a form: one line that says what it gets,
  * and Change opens the two selects (program design picture new-agent.html) and a field for a model the
  * list doesn't have. They post `model` and `effort`, "" for leaving that one as it is, and
- * `model-name` (lib/runs-on.ts postedRunsOn). Works without JavaScript.
+ * `model-name` (lib/runs-on.ts postedRunsOn). Works without JavaScript; with it, the line says what's
+ * picked as it's picked.
  *
  * @example <RunsOnFields id="start" next={nextRunsOn(chosen, sessions[0], madeByAgent)} />
  */
@@ -32,8 +33,8 @@ const changed = sent !== null && (sent.model !== "" || sent.effort !== "" || sen
 const someChosen = next.model.chosen || next.effort.chosen;
 const fromRole = next.model.role || next.effort.role;
 ---
-<details class="ro" open={open || changed}>
-  <summary>Model: {runsOnWords(next)} <span class="ro-c">Change</span></summary>
+<details class="ro" data-ro open={open || changed}>
+  <summary>Model: <span data-ro-said>{runsOnWords(next)}</span> <span class="ro-c">Change</span></summary>
   <div class="ro-f">
     <div class="field">
       <label for={`${id}-model`}>Model</label>
@@ -55,6 +56,24 @@ const fromRole = next.model.role || next.effort.role;
     <span class="hint" id={`${id}-name-hint`}>As Claude Code names it. It’s used instead of the one above.</span>
   </div>
 </details>
+
+<script>
+  import { pickedWords } from "../../lib/runs-on";
+
+  for (const ro of document.querySelectorAll<HTMLElement>("details[data-ro]")) {
+    const said = ro.querySelector<HTMLElement>("[data-ro-said]");
+    const model = ro.querySelector<HTMLSelectElement>('select[name="model"]');
+    const effort = ro.querySelector<HTMLSelectElement>('select[name="effort"]');
+    const named = ro.querySelector<HTMLInputElement>('input[name="model-name"]');
+    if (said === null || model === null || effort === null || named === null) continue;
+    const pick = (s: HTMLSelectElement) => ({ value: s.value, label: s.selectedOptions[0]?.text ?? "" });
+    const say = () => {
+      said.textContent = pickedWords(pick(model), pick(effort), named.value.trim());
+    };
+    // Only once something is picked: until then the server's words stand.
+    ro.addEventListener("input", say);
+  }
+</script>
 
 <style>
   .ro > summary { cursor: pointer; list-style: none; font-size: var(--text-sm); }

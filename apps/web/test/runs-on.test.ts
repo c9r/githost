@@ -9,6 +9,7 @@ import {
   nextRunsOn,
   postedRunsOn,
   runsOnWords,
+  pickedWords,
 } from "../src/lib/runs-on.ts";
 
 const none = { model: null, effort: null };
@@ -86,7 +87,7 @@ void test("a form takes a choice back, and a model typed by name goes before the
   );
   assert.match(
     postedRunsOn(form({ "model-name": "--print" })).wrong ?? "",
-    /^model is/,
+    /^That isn't a model's name/,
   );
 });
 
@@ -105,7 +106,30 @@ void test("a value from its role's file is said to be read again at the start", 
 void test("a word that reads as a flag is refused in words", () => {
   assert.match(
     postedRunsOn(form({ model: "--print" })).wrong ?? "",
-    /^model is/,
+    /^That isn't a model's name/,
   );
-  assert.match(postedRunsOn(form({ effort: "-x" })).wrong ?? "", /^effort is/);
+  assert.match(
+    postedRunsOn(form({ effort: "-x" })).wrong ?? "",
+    /^That isn't an effort level/,
+  );
+});
+
+void test("the line says what's picked: an option's label, a model typed by name, and a choice taken back", () => {
+  const haiku = { value: "claude-haiku-5-5", label: "Haiku 5.5" };
+  const low = { value: "low", label: "low" };
+  const none = { value: UNCHOSEN, label: "No choice" };
+  assert.equal(pickedWords(haiku, low, ""), "Haiku 5.5, low effort");
+  assert.equal(pickedWords(haiku, low, "next-1"), "next-1, low effort");
+  assert.equal(
+    pickedWords(none, none, ""),
+    "model not chosen, effort not chosen",
+  );
+  assert.equal(
+    pickedWords(
+      { value: "", label: "Its creator’s" },
+      { value: "", label: "Its creator’s" },
+      "",
+    ),
+    "Its creator’s, its creator’s effort",
+  );
 });

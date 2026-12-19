@@ -124,3 +124,106 @@ void test("an invitation taken up reads as accepted only where its own act ended
     "mona gave themselves Read on geo/orbit",
   );
 });
+
+/** harbor's log, as a signed-in owner read it: an agent made, given its grant, suspended, retired. */
+const onAgent = {
+  who: { kind: "account", id: AGENT },
+  on: { kind: "agent", id: AGENT },
+} as const;
+const GRANT = {
+  scopes: { contents: "write", issues: "write", pull_requests: "write" },
+  repos: [1, 2, 3],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: false,
+};
+
+void test("an agent's grant is said in words, never as it's stored", () => {
+  const given = rowOf(
+    "geo",
+    listed({ ...onAgent, what: "grant", after: { grant: GRANT } }),
+  );
+  strictEqual(given.sentence, "mona set what geo/atlas may do");
+  deepStrictEqual(given.changes, [
+    {
+      name: "Permissions",
+      before: "—",
+      after: "write contents, issues, pull requests",
+    },
+    { name: "Repositories", before: "—", after: "3 repositories" },
+  ]);
+  const changed = rowOf(
+    "geo",
+    listed({
+      ...onAgent,
+      what: "grant",
+      before: { grant: GRANT },
+      after: {
+        grant: {
+          ...GRANT,
+          scopes: { contents: "write", issues: "read" },
+          repos: [1, 2, 4],
+          refs: ["refs/heads/atlas/*"],
+        },
+      },
+    }),
+  );
+  deepStrictEqual(changed.changes, [
+    {
+      name: "Permissions",
+      before: "write contents, issues, pull requests",
+      after: "write contents; read issues",
+    },
+    {
+      name: "Repositories",
+      before: "3 repositories",
+      after: "3 repositories (1 added, 1 taken off)",
+    },
+    { name: "Branches", before: "all", after: "atlas/*" },
+  ]);
+  const lifted = rowOf(
+    "geo",
+    listed({
+      ...onAgent,
+      what: "grant",
+      before: { grant: GRANT },
+      after: { grant: null },
+    }),
+  );
+  doesNotMatch(JSON.stringify(lifted.changes), /scopes/);
+});
+
+void test("an agent suspended, retired, restored or moved is a sentence with no numbers under it", () => {
+  const row = (entry: Partial<Audit.Entry>) =>
+    rowOf("geo", listed({ ...onAgent, ...entry }));
+  const mark = { at: 1_797_650_285_345, by: 101, rank: "owner" };
+  const suspended = row({ what: "stop", after: mark });
+  strictEqual(suspended.sentence, "mona suspended geo/atlas");
+  deepStrictEqual(suspended.changes, []);
+  strictEqual(
+    row({ what: "stop", before: mark }).sentence,
+    "mona lifted geo/atlas’s suspension",
+  );
+  const state = { creator: 101, revokedAt: null, retiredAt: null };
+  const retired = row({
+    what: "agent",
+    before: state,
+    after: { ...state, retiredAt: 2_000 },
+  });
+  strictEqual(retired.sentence, "mona retired geo/atlas");
+  deepStrictEqual(retired.changes, []);
+  strictEqual(
+    row({
+      what: "agent",
+      before: { ...state, revokedAt: 2_000 },
+      after: state,
+    }).sentence,
+    "mona restored geo/atlas",
+  );
+  strictEqual(
+    row({ what: "creator", before: { creator: 5 }, after: { creator: 101 } })
+      .sentence,
+    "mona moved geo/atlas under mona",
+  );
+});

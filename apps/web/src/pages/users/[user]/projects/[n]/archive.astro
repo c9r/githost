@@ -1,0 +1,17 @@
+---
+// The archived items of a person's Project (target URL `/users/<user>/projects/<n>/archive`), GitHub's
+// Archive: searched, and brought back by a writer (lib/projects/project-archive.ts). Its forms post
+// here and redirect back.
+import ProjectArchive from "../../../../../components/projects/ProjectArchive.astro";
+import { archivePage, archiveWrite } from "../../../../../lib/projects/project-archive";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await archiveWrite(Astro.locals.services, route, Astro.url, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await archivePage(Astro.locals.services, route, Astro.url);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectArchive page={page} url={Astro.url} />

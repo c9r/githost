@@ -179,19 +179,7 @@ async function deleteCredentials(
  * full credential: a narrow one doesn't see the account's other tokens.
  */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
-  AccountOps.requireNotSession(access);
-  AccountOps.requireFullCredential(access);
-  await AccountOps.requireSelfOwnerOrAdmin(access);
-  const { context } = access;
-  const page = CredentialSql.list(
-    context.sql,
-    context.entity.accountId,
-    Date.now(),
-  );
-  return AccountOps.json({
-    tokens: page.tokens.filter((t) => t.kind === "p").map(CredentialOps.viewOf),
-    more: page.more,
-  });
+  return AccountOps.json(await CredentialOps.tokensOf(access));
 }
 
 /**
