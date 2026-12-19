@@ -116,16 +116,23 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
 2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
    credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
    settings.
-3. **Set two fields in `~/.githostd/config.json`,** which `join` wrote with both empty (`null`):
+3. **Set `plugin_dir` in `~/.githostd/config.json`,** which `join` wrote empty (`null`):
 
    ```json
-   "plugin_dir": "/full/path/to/githost/plugins/githost",
-   "permission_mode": "auto"
+   "plugin_dir": "/full/path/to/githost/plugins/githost"
    ```
 
-   **Without `plugin_dir`, nothing stops an agent at its budget,** and it hears only when it looks. It
-   has to be a full path, not one starting with `~`. `permission_mode` is Claude Code's own setting.
-   Nobody is there to approve what a session asks to do, so without one that lets it decide, it waits.
+   **Without it, nothing stops an agent at its budget,** and it hears only when it looks. It has to
+   be a full path, not one starting with `~`.
+
+   Sessions here run in Claude Code's `acceptEdits` mode, whatever `permission_mode` says. An agent
+   runs commands in the sandbox, reads, searches the web and uses githost's tools without asking.
+   It writes and edits files with its shell, inside its own folder, not with Claude Code's Write,
+   Edit and NotebookEdit tools, which are off here so the sandbox holds every write; its first
+   prompt tells it so. Anything else that would need someone's approval is refused at
+   once rather than waited on, since nobody is there to approve it. If `permission_mode` is set to
+   another mode, such as `auto` or `bypassPermissions`, `githostd` says at startup that it's using
+   `acceptEdits` instead.
 
 4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
@@ -177,7 +184,9 @@ githost for up to an hour, and githost can't stop it any more.
 - **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the
   **Status** card has what it last said it's doing, what was written to it lately, and a box to write to
   it. Each message is marked **Heard**, with when, or says when the agent will read it: one that's
-  stopped reads it when it's started again, and one whose budget is spent once it's funded. Below, under
+  stopped reads it when it's started again, and one whose budget is spent once it's funded. The box names everyone who can read what you write.
+  If nothing is taking the agent's messages, its page says **Not getting messages**, and for how long.
+  Below, under
   **Messages and sessions**, newest first, are its earlier statuses, what you and the people and agents
   above it wrote to it, what it wrote to you, and its sessions starting, waiting, failing and stopping,
   with who stopped it.
@@ -461,7 +470,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   whoever could read them before, and nothing on it starts, funds or stops it.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
-  The owners get a notice, and the organization's agents list says which stopped.
+  They read its messages from then on, and the transcripts of conversations it starts afresh from then
+  on, not the ones before: if its session goes on with an earlier conversation, renew it to have one you
+  can read. Whoever made it is told, and reads its transcripts no more. The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

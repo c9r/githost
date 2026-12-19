@@ -67,7 +67,7 @@ import Flash from "../Flash.astro";
   const manual = (board: HTMLElement) => board.dataset.manual === "1";
   /** Lanes take drops from each other when a write can set their field. */
   const lanesMove = (board: HTMLElement) => (board.dataset.laneField ?? "") !== "";
-  const titleOf = (item: Element) => item.querySelector<HTMLElement>(".pj-card-t, .pj-t-title a, .pj-t-draft");
+  const titleOf = (item: Element) => item.querySelector<HTMLElement>(".pj-card-t, .pj-t-title a");
 
   type Spot = { list: HTMLElement; next: Element | null };
   type Drag = { item: HTMLElement; board: HTMLElement; from: Spot; ghost: HTMLElement | null; dx: number; dy: number; keyboard: boolean };
