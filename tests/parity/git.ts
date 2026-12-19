@@ -4736,7 +4736,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:735",
+    system: "apps/repo/src/commits/commits-ops.ts:729",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -5018,7 +5018,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:306",
     check: "POST archived-refs/restore needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:320",
+    system: "apps/repo/src/refs/refs-ops.ts:326",
     anchor: 'await can(access, "contents:write");',
     status: "same",
     how: "[G-rest-143] Checked at the Repo. A non-writer learns nothing about whether a tip is kept.",
@@ -5041,7 +5041,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:234",
     check:
       "restore: archive must parse as a kept name and exactly equal a kept row's name, else 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:440",
+    system: "apps/repo/src/refs/refs-ops.ts:446",
     anchor: "(restore.name === undefined || keptName(found) === restore.name)",
     status: "same",
     how: "[G-rest-145] rest restoreArchived sends the archive's whole name, and the Repo compares it with the kept row's own name (refs.ts keptName: ref, time and seq); any other name for that seq is 404, as main's. The default target is the kept row's ref.",
@@ -5065,7 +5065,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:248",
     check:
       "restore to a ref other than the kept one: the ref must not exist, else 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:310",
+    system: "apps/repo/src/refs/refs-ops.ts:316",
     anchor: "throw new HttpError({",
     status: "same",
     how: "[G-rest-147] ",
@@ -5077,7 +5077,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:252",
     check:
       "restore pushCheck: contents:write on the target with old/create (ref scopes, lock, PR requirement)",
-    system: "apps/repo/src/refs/refs-ops.ts:455",
+    system: "apps/repo/src/refs/refs-ops.ts:461",
     anchor: 'const answer = await can(access, "contents:write", {',
     status: "same",
     how: "[G-rest-148] ",
@@ -5101,7 +5101,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:290",
     check:
       "restore is judged by the push hooks: a non-admin restoring the default branch to a tip whose .githost/ registration differs is refused.",
-    system: "apps/repo/src/refs/refs-ops.ts:482",
+    system: "apps/repo/src/refs/refs-ops.ts:488",
     anchor: "const hooks = await judged(access, {",
     status: "different",
     how: "[G-rest-150] restoreKept judges the kept tip as a push of it by the caller, its paths read by the engine; 422, and the verdict recorded in the restore's transaction (commitWrite). A tip whose .githost/ differs isn't an admin's to restore: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -5113,7 +5113,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:292",
     check:
       "restore compare-and-swap: a ref that moved during the restore gives 409.",
-    system: "apps/repo/src/refs/refs-ops.ts:500",
+    system: "apps/repo/src/refs/refs-ops.ts:506",
     anchor: "if (now2 !== (current?.oid ?? ZERO_OID))",
     status: "same",
     how: "[G-rest-151] ",
