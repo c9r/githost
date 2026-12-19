@@ -10,7 +10,8 @@
 //   every table, and that no aspect leaves the migrations;
 // - any migration: packages/rest's suite, which runs its queries on the directory's real schema;
 // - crates/: clippy over the workspace, and the touched crates' own tests.
-// What the config decides (config/check.ts) runs only when config changed.
+// What the config decides (config/check.ts) runs when config changed, or when a changed file imports the directory's
+// modules, whose one-writer rule it holds (a read of directory/d1 from packages/rest reached main past every check).
 //
 // What it can't see: a test that reaches a changed route over HTTP and doesn't import it, and the suites that
 // serve githost. Every suite runs on main (`gate.ts --all`), which finds those; a red there is fixed on main.
@@ -187,7 +188,17 @@ if (changed.some((f) => f.endsWith(".sql")))
     "./packages/rest",
     "test",
   );
+/** Whether a changed file imports one of the directory's modules, by name or by path into the package. */
+const readsDirectory = changed.some(
+  (f) =>
+    /\.(?:ts|tsx|astro)$/.test(f) &&
+    existsSync(f) &&
+    /@githost\/directory\/|packages\/directory\/src\//.test(
+      readFileSync(f, "utf8"),
+    ),
+);
 if (
+  readsDirectory ||
   changed.some((f) =>
     /^(?:config\/|apps\/[^/]+\/(?:resources|cloudflare\.config|wrangler\.config)\.ts$)/.test(
       f,
