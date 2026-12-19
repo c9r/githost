@@ -244,8 +244,8 @@ function fieldsOf(
 // (projects-domain.ts): a new one, as after a restart, starts with nothing kept.
 
 interface Kept {
-  fields?: readonly Projects.FieldVal[];
-  views?: readonly Projects.ViewVal[];
+  fields: readonly Projects.FieldVal[] | undefined;
+  views: readonly Projects.ViewVal[] | undefined;
 }
 
 const kept = new WeakMap<SqlStorage, Kept>();
@@ -253,15 +253,41 @@ const kept = new WeakMap<SqlStorage, Kept>();
 function keptOf(sql: SqlStorage): Kept {
   const k = kept.get(sql);
   if (k !== undefined) return k;
-  const made: Kept = {};
+  const made: Kept = { fields: undefined, views: undefined };
   kept.set(sql, made);
   return made;
 }
 
-/** A field, its options or iterations changed: the fields, and the views that name them, are read again. */
+/** A field's removal: the fields, and the views that name them, are read again. */
 const fieldsChanged = (sql: SqlStorage): void => {
   kept.delete(sql);
 };
+
+/**
+ * Field `fieldId` made or changed: what's kept takes it as the table now holds it (one field's
+ * rows, not every field's), last if it's new. The views are read again: they name fields.
+ */
+function fieldChanged(sql: SqlStorage, fieldId: number): void {
+  const k = kept.get(sql);
+  if (k === undefined) return;
+  k.views = undefined;
+  if (k.fields === undefined) return;
+  const [now] = fieldsOf(
+    sql,
+    sql
+      .exec<FieldRow>("SELECT * FROM fields WHERE field_id = ?", fieldId)
+      .toArray(),
+  );
+  if (now === undefined) {
+    k.fields = undefined;
+    return;
+  }
+  const at = k.fields.findIndex((f) => f.fieldId === fieldId);
+  k.fields =
+    at === -1
+      ? [...k.fields, now]
+      : k.fields.map((f, i) => (i === at ? now : f));
+}
 
 /** A view changed: the views are read again. */
 const viewsChanged = (sql: SqlStorage): void => {
@@ -334,9 +360,9 @@ function insertField(
     )
     .toArray();
   if (row === undefined) throw new Error("field insert returned no row");
-  fieldsChanged(sql);
-  setOptions(sql, row.field_id, f.options);
-  if (f.iteration !== null) setIterations(sql, row.field_id, f.iteration);
+  writeOptions(sql, row.field_id, f.options);
+  if (f.iteration !== null) writeIterations(sql, row.field_id, f.iteration);
+  fieldChanged(sql, row.field_id);
   return row.field_id;
 }
 
@@ -353,7 +379,7 @@ function renameField(
     at,
     fieldId,
   );
-  fieldsChanged(sql);
+  fieldChanged(sql, fieldId);
 }
 
 /** A single select's options, replaced: values naming an option no longer there are cleared. */
@@ -362,7 +388,15 @@ function setOptions(
   fieldId: number,
   options: readonly Projects.FieldOption[],
 ): void {
-  fieldsChanged(sql);
+  writeOptions(sql, fieldId, options);
+  fieldChanged(sql, fieldId);
+}
+
+function writeOptions(
+  sql: SqlStorage,
+  fieldId: number,
+  options: readonly Projects.FieldOption[],
+): void {
   sql.exec("DELETE FROM field_options WHERE field_id = ?", fieldId);
   options.forEach((o, i) =>
     sql.exec(
@@ -388,7 +422,15 @@ function setIterations(
   fieldId: number,
   c: Projects.IterationConfig,
 ): void {
-  fieldsChanged(sql);
+  writeIterations(sql, fieldId, c);
+  fieldChanged(sql, fieldId);
+}
+
+function writeIterations(
+  sql: SqlStorage,
+  fieldId: number,
+  c: Projects.IterationConfig,
+): void {
   sql.exec(
     "UPDATE fields SET config = ? WHERE field_id = ?",
     JSON.stringify({ startDay: c.startDay, duration: c.duration }),
@@ -413,7 +455,7 @@ function setIterations(
 
 function touchField(sql: SqlStorage, fieldId: number, at: number): void {
   sql.exec("UPDATE fields SET updated_at = ? WHERE field_id = ?", at, fieldId);
-  fieldsChanged(sql);
+  fieldChanged(sql, fieldId);
 }
 
 /** A field and its values go; the fields after it move up. */
