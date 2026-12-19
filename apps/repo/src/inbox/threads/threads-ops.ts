@@ -216,6 +216,10 @@ function message(
     ownerId: sender.owner,
     // Who answers for the sender may ask whether it was read (SlotsOps.messageState).
     ...(sender.kind === "agent" ? { above: [...sender.chain] } : {}),
+    // A person's message through a program says so (githost#112).
+    ...(sender.kind !== "agent" && sender.via !== undefined
+      ? { via: sender.via }
+      : {}),
   };
   context.storage.transactionSync(() => {
     deliverIn(
@@ -252,6 +256,9 @@ function message(
         id: sender.id,
         kind: sender.kind,
         home: sender.owner ?? sender.id,
+        ...(sender.kind !== "agent" && sender.via !== undefined
+          ? { via: sender.via }
+          : {}),
       },
       to: { id: context.entity.accountId, home: how.home },
       text: m.text,

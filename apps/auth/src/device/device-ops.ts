@@ -4,6 +4,7 @@
 // that isn't live and pending is only ever "no such code". Approving makes the token here, on this
 // person's Account, and holds it sealed in the grant until the client's poll takes it.
 import { HttpError } from "@githost/lib/http-error";
+import { MAX_TOKEN_NAME } from "@githost/lib/claims";
 import { query, reads, write } from "@githost/directory/d1";
 import type * as Account from "../account/account.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
@@ -110,7 +111,10 @@ async function approve(
   const day = new Date(now).toISOString().slice(0, 10);
   const from =
     row.requested_place !== "" ? row.requested_place : row.requested_ip;
-  const name = ("gh, approved " + day + ", asked from " + from).slice(0, 200);
+  const name = ("gh, approved " + day + ", asked from " + from).slice(
+    0,
+    MAX_TOKEN_NAME,
+  );
   const made = await CredentialOps.createDeviceToken(
     context,
     credential,
