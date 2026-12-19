@@ -5305,8 +5305,10 @@ async function wakeCanceled(
   ]);
   if (by === null || by === undefined) return none;
   try {
-    if (by.rank === "agent")
-      await AgentsOps.requireStartsAgents(access, by, now);
+    const limit =
+      by.rank === "agent"
+        ? limitOf(await AgentsOps.requireStartsAgents(access, by, now))
+        : undefined;
     // After the awaits: started, suspended or retired meanwhile, it's left as it is.
     if (goesOnAfter(context, asked)?.id !== canceled.id) return none;
     const started = await startAs(
@@ -5320,7 +5322,7 @@ async function wakeCanceled(
         fresh: false,
         resume: true,
       },
-      { mark: undefined, budget },
+      { mark: undefined, budget, limit },
       null,
       now,
       undefined,
