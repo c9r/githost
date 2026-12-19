@@ -1215,6 +1215,8 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           paths: ["docs/"],
           expires_at: "2099-01-01T00:00:00.000Z",
           make_repositories: false,
+          models: null,
+          max_effort: null,
         },
         chosen: null,
       },

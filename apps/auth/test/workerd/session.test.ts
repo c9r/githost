@@ -2720,6 +2720,91 @@ describe("goal and role", () => {
       });
     });
 
+    it("filled in past what the agent that started it may give, it fails saying so, and queues nothing (#236)", async () => {
+      await world();
+      const asked = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        startBody(),
+      );
+      expect(asked.status).toBe(202);
+      // As if an agent capped to Sonnet 5.5 and high had started it: nothing chosen, so it's filled in.
+      await inAccount(AGENT, (c) =>
+        c.sql.exec(
+          "UPDATE SessionPrepare SET limitModels = ?, limitEffort = ?",
+          JSON.stringify(["claude-sonnet-5-5"]),
+          "high",
+        ),
+      );
+      await runDurableObjectAlarm(stubOf("agent"));
+      expect(await newest()).toMatchObject({
+        id: text(asked.body, "id"),
+        state: "ended",
+        endedWhy: matching(
+          /^failed: .*model: claude-opus-5-5 \(yours: Sonnet 5\.5 \(claude-sonnet-5-5\)\)$/,
+        ),
+      });
+      expect(await jobs()).toEqual([]);
+      // Within it, the same start goes.
+      await inAccount(AGENT, (c) => c.sql.exec("DELETE FROM SessionPrepare"));
+      await roleNames({ model: "claude-sonnet-5-5", effort: "high" });
+      const again = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        startBody({ role: role("lead") }),
+      );
+      expect(again.status).toBe(202);
+      await inAccount(AGENT, (c) =>
+        c.sql.exec(
+          "UPDATE SessionPrepare SET limitModels = ?, limitEffort = ?",
+          JSON.stringify(["claude-sonnet-5-5"]),
+          "high",
+        ),
+      );
+      await runDurableObjectAlarm(stubOf("agent"));
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+    });
+
+    it("tells its home what its grant lets it start agents on, as the grant changes", async () => {
+      await world();
+      const told = async (): Promise<unknown[]> => {
+        await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+        return (
+          await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+        ).flatMap((s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/model");
+        });
+      };
+      const grantNow = async () =>
+        await call(AGENT, await seal("person"), "GET", "/grant", null);
+      const put = async (grant: object) =>
+        await call(AGENT, await seal("person"), "PUT", "/grant", {
+          grant,
+          version: field((await grantNow()).body, "version"),
+        });
+      const base = field((await grantNow()).body, "grant");
+      const capped = {
+        ...(base as object),
+        models: ["claude-haiku-5-5"],
+        effort: "low",
+      };
+      expect((await put(capped)).status).toBe(200);
+      expect(await told()).toMatchObject([
+        { modelsAllowed: ["claude-haiku-5-5"], effortMax: "low" },
+      ]);
+      // A change that leaves them as they are doesn't tell it again.
+      expect((await put({ ...capped, refs: ["refs/heads/main"] })).status).toBe(
+        200,
+      );
+      expect(await told()).toHaveLength(1);
+    });
+
     it("what isn't a harness's word is refused in the answer, naming what is; a stranger chooses nothing", async () => {
       await world();
       for (const bad of [

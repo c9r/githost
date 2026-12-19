@@ -325,6 +325,15 @@ interface SessionStartBody {
   readonly effort?: string | null | undefined;
 }
 
+/**
+ * What an agent may start agents on, from its grant (#236): model names matched exactly, and the most
+ * effort; null in either: any.
+ */
+interface SessionModelLimit {
+  readonly models: readonly string[] | null;
+  readonly effort: string | null;
+}
+
 /** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
 interface SessionModelBody {
   readonly model?: string | null | undefined;
@@ -1225,6 +1234,7 @@ export type {
   SessionPending as Pending,
   SessionGoalBody as GoalBody,
   SessionModelBody as ModelBody,
+  SessionModelLimit as ModelLimit,
   SessionRoleBody as RoleBody,
   SessionLine as Line,
   SessionUndoBody as UndoBody,
