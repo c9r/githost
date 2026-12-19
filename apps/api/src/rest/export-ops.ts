@@ -273,7 +273,7 @@ async function answerExport(
       await recordBackupExport(
         call.env,
         { adminId: backup.adminId, token: backup.token },
-        manifest.repo.id,
+        { repository: manifest.repo.id },
         caller,
       );
     return json(manifest, 201);
@@ -371,4 +371,4 @@ async function restoreRoute(
   return json(await res.json(), res.status);
 }
 
-export { exportRoute, restoreRoute };
+export { digested, exportRoute, restoreRoute };

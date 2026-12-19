@@ -29,15 +29,15 @@ const merged = (rows: RecordActivity[]) =>
 <ul class="change-people">
   {[...people].map(([, mine]) => (
     <li class="change-person">
-      <IdentityMark name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} size={20} />
+      <IdentityMark name={whoName(mine[0].author)} kind={mine[0].author.kind} size={20} />
       {mine.length === 1 && !mine[0].merge ? (
         <p class="change-body change-one">
           <a href={commitPath(repo, mine[0].sha)}>{mine[0].subject || short(mine[0].sha)}</a>
-          <span class="small muted"> · <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} /> · <Time at={Date.parse(mine[0].date)} />{where(mine[0].branch) && <> · on {where(mine[0].branch)}</>}</span>
+          <span class="small muted"> · <Who name={whoName(mine[0].author)} kind={mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} /> · <Time at={Date.parse(mine[0].date)} />{where(mine[0].branch) && <> · on {where(mine[0].branch)}</>}</span>
         </p>
       ) : (
       <div class="change-body">
-      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />
+      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />
       <ul class="change-rows">
         {mine.filter((r) => !r.merge).map((r) => (
           <li>

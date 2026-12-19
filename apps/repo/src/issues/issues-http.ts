@@ -1012,13 +1012,15 @@ async function routeIssues(
       );
     }
     case "PATCH /issues/comments/:commentId(\\d+)": {
-      const { body, mentions } = Parse.parseText(await readBody(request));
+      const { body, bodyWas, mentions } = Parse.parseText(
+        await readBody(request),
+      );
       const acting = await writerOrJob(access, "issues:write");
       return json(
         IssuesOps.editComment(
           access,
           acting,
-          { commentId: commentId(), body, mentions },
+          { commentId: commentId(), body, bodyWas, mentions },
           now,
         ),
       );

@@ -153,6 +153,21 @@ describe("REST v3 agent sessions", () => {
     });
   });
 
+  it("passes a model and an effort on to a start and a renew, null with them, and refuses what isn't a name", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const bad = await call(w, "POST", AGENT, { auth, body: { effort: 3 } });
+    expect(bad.status).toBe(422);
+    const body = { model: null, effort: "high" };
+    for (const path of [AGENT, `${AGENT}/${SESSION}/renew`]) {
+      const r = await call(w, "POST", path, { auth, body });
+      expect(r.status, JSON.stringify(r.body)).toBe(202);
+    }
+    expect(
+      w.sent.filter((s) => s.path === "/session" && s.method === "POST"),
+    ).toMatchObject([{ body }, { body }]);
+  });
+
   it("passes remote_control on to the start, and refuses one that isn't true or false", async () => {
     const w = world();
     const bad = await call(w, "POST", AGENT, {

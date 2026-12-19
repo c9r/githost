@@ -13,6 +13,9 @@ import type { Tokens } from "../lib/diff";
 interface Props { tokens?: Tokens | null; text: string }
 const { tokens, text } = Astro.props;
 const LONG = 28;
+// The token kinds content.css colors: a span for any other kind (punctuation, plain names) would be
+// weight with no look, and on a long diff those spans were most of the page.
+const STYLED = new Set(["t-a", "t-c", "t-d", "t-f", "t-g", "t-h", "t-i", "t-k", "t-n", "t-s", "t-t"]);
 const toks: Tokens = tokens ?? [["", text]];
 // The length of the unbroken run each character of the line is in.
 const line = toks.map(([, t]) => t).join("");
@@ -44,5 +47,5 @@ const pieces = toks.map(([cls, t]) => {
   const tail = ps.length > 1 && ps.at(-1) === "";
   const inner = tail ? ps.slice(0, -1) : ps;
   const body = inner.map((p, i) => (i > 0 ? <><wbr />{p}</> : p));
-  return <>{cls ? <span class={cls}>{body}</span> : body}{tail && <wbr />}</>;
+  return <>{STYLED.has(cls) ? <span class={cls}>{body}</span> : body}{tail && <wbr />}</>;
 })}

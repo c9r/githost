@@ -27,6 +27,8 @@ const action: "restore" | "purge" | null = asking === "restore" || asking === "p
 const confirming = action !== null && Number.isSafeInteger(asked) ? { id: asked, action, typed: Astro.url.searchParams.get("typed") } : null;
 const restored = Astro.url.searchParams.get("restored");
 const purged = Astro.url.searchParams.get("purged");
+// The directory may list it a little longer, while its delete settles: it's gone, so it isn't shown.
+const rows = page.items.filter((r) => `${me.name}/${r.name}` !== purged);
 const note = flash(Astro.url);
 const settling = Astro.url.searchParams.get("settling") === "1";
 ---
@@ -37,7 +39,7 @@ const settling = Astro.url.searchParams.get("settling") === "1";
     {purged !== null && <Flash variant="success" title="Deleted for good." focus>{purged} is gone. Its storage no longer counts, and its name is free within moments.</Flash>}
     {settling && <Flash variant="attention" focus>It's still being deleted. Try again in a minute.</Flash>}
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-    <DeletedRepos owner={me.name} rows={page.items} here={here} confirming={confirming} />
+    <DeletedRepos owner={me.name} rows={rows} here={here} confirming={confirming} />
     <Pagination label="Pages of deleted repositories" previous={links.previous} following={links.next} />
   </div>
 </SettingsLayout>

@@ -31,6 +31,7 @@ type ReleaseRow = {
   readonly version: number;
   readonly createdAt: number;
   readonly publishedAt: number | null;
+  readonly latestAt: number | null;
 };
 
 type AssetRow = {
@@ -52,7 +53,7 @@ type AssetRow = {
 const RELEASE_COLUMNS =
   "release_id AS releaseId, repo_id AS repoId, tag, target, name, body, draft, prerelease, " +
   "author_id AS authorId, author_owner_id AS authorOwnerId, version, " +
-  "created_at AS createdAt, published_at AS publishedAt";
+  "created_at AS createdAt, published_at AS publishedAt, latest_at AS latestAt";
 
 const ASSET_COLUMNS =
   "asset_id AS assetId, repo_id AS repoId, release_id AS releaseId, name, label, " +
@@ -94,6 +95,7 @@ function fromReleaseRow(
     assets,
     createdAt: r.createdAt,
     publishedAt: r.publishedAt,
+    neverLatest: r.latestAt === -1,
   };
 }
 

@@ -102,7 +102,7 @@ const by = trouble?.kind === "chosen" ? trouble : null;
   {said !== null && statusLinks(said, links).length > 0 && <div class="sr-links"><StatusLinks said={said} links={links} within={within} /></div>}
 </li>
 <style>
-  .said-row { display: grid; grid-template-columns: 12.25rem minmax(0, 1fr) 19.25rem; gap: var(--space-5); padding: 1.125rem var(--space-5); scroll-margin-top: var(--space-5); }
+  .said-row { display: grid; grid-template-columns: 12.25rem minmax(0, 1fr) 19.25rem; gap: var(--space-5); padding: 1.125rem var(--sheet-inset); scroll-margin-top: var(--space-5); }
   .said-row p { margin: 0; }
   .sr-who { display: flex; gap: 0.625rem; align-items: flex-start; min-width: 0; }
   .sr-id { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-meta); line-height: 1.4; }

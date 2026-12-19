@@ -36,7 +36,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
-import { JOB_USER } from "@githost/github-shapes/users";
+import { JOB_USER, MODS_USER } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -426,12 +426,14 @@ async function commitFiles(
       answer,
       req.edits.map((e) => e.path),
     );
-  // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
+  // A CI job's token commits as github-actions[bot], and a repository's mods as their own bot: the
+  // authors that are no account (acting.ts).
   const actor = authorOf(answer);
   const id = answer.subject.accountId;
+  const bot = answer.subject.kind === "mods" ? MODS_USER : JOB_USER;
   const login =
     id === null
-      ? JOB_USER.login
+      ? bot.login
       : (answer.subject.login ??
         (await context.ports.directory.logins([id])).get(id) ??
         fail(403, "forbidden", "a commit needs an account with a login"));
@@ -513,7 +515,7 @@ async function commitFiles(
       const now = Date.now();
       const who = identityOf(
         login,
-        id ?? JOB_USER.id,
+        id ?? bot.id,
         context.env.PUBLIC_ORIGIN,
         now,
       );
@@ -763,7 +765,7 @@ async function commitFiles(
       "conflict",
       "other pushes to " +
         req.branch +
-        " kept landing first, so nothing was committed; try again",
+        " kept arriving first, so nothing was committed; try again",
     );
   }
 }

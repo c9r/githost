@@ -27,6 +27,10 @@ jobs:
       GATE_BASE: ${{ github.event.before }}
       GITHOST_SKIP_PREBUILD: "1"
     steps:
+      # How busy the machine is, to choose its size by: the CPU counters now, then at Check's start and
+      # end (the last step reads them; /proc/stat counts every process on the machine).
+      - name: CPU at start
+        run: head -1 /proc/stat > "$RUNNER_TEMP/cpu-start"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -57,6 +61,8 @@ jobs:
           node -e 'import("./scripts/build.ts").then((b) => b.buildWasm())'
       - name: Check
         run: |
+          head -1 /proc/stat > "$RUNNER_TEMP/cpu-check"
+          trap 'head -1 /proc/stat > "$RUNNER_TEMP/cpu-end"' EXIT
           pnpm fmt:check
           node scripts/astro-types.ts
           pnpm typecheck & types=$!
@@ -67,3 +73,14 @@ jobs:
           wait $types || failed=1
           wait $lint || failed=1
           exit $failed
+      - name: CPU used
+        if: always()
+        run: |
+          [ -e "$RUNNER_TEMP/cpu-end" ] || head -1 /proc/stat > "$RUNNER_TEMP/cpu-end"
+          busy() { # % of all vCPUs busy between two /proc/stat cpu lines, and the seconds between
+            awk 'NR==1 { for (i = 2; i <= NF; i++) a += $i; ai = $5 + $6 }
+                 NR==2 { for (i = 2; i <= NF; i++) b += $i; bi = $5 + $6 }
+                 END { t = b - a; printf "%.0f%% busy over %.0f s", t ? 100 * (t - (bi - ai)) / t : 0, t / 100 / '"$(nproc)"' }' "$1" "$2"
+          }
+          peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+          echo "cpu: $(nproc) vCPUs; job $(busy "$RUNNER_TEMP/cpu-start" "$RUNNER_TEMP/cpu-end"); check $([ -e "$RUNNER_TEMP/cpu-check" ] && busy "$RUNNER_TEMP/cpu-check" "$RUNNER_TEMP/cpu-end" || echo "didn't start"); memory peak $((peak / 1048576)) MiB"

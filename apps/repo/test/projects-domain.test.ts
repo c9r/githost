@@ -15,8 +15,10 @@ import type * as Audit from "@githost/lib/audit";
 import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
+import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { declared, rowsOf } from "./rows-of.ts";
 import { testSeal } from "./seal.ts";
 
 const OWNER = 4801;
@@ -1348,6 +1350,113 @@ describe("its items follow their issues", () => {
         .toArray(),
     );
 
+  it("adds a repository's issues in one batch, each with the column's Status, and says which were here or unread", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Batch");
+    const repo = await makeRepo(OWNER);
+    const open = async (title: string) =>
+      (
+        await ok(
+          call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+            title,
+            body: "",
+          }),
+        )
+      ).number;
+    const [one, two, three] = [
+      await open("One"),
+      await open("Two"),
+      await open("Three"),
+    ];
+    const at = { repoId: repo.id, owner: "p4801", repo: repo.name };
+    const { item: first } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items", {
+        ...at,
+        number: one,
+      }),
+    );
+    const view = await ok(
+      call<Projects.ProjectView>(projectOf(p.id), owner, "GET", "/"),
+    );
+    const status = view.fieldVals.find((f) => f.name === "Status");
+    const doing = status?.options.find((o) => o.name === "In Progress");
+    if (status === undefined || doing === undefined)
+      throw new Error("no Status field");
+    const batch = await ok(
+      call<Projects.FramedItemsAdded>(
+        projectOf(p.id),
+        owner,
+        "POST",
+        "/items/batch",
+        {
+          ...at,
+          numbers: [one, two, three, 999, two],
+          values: [{ fieldId: status.fieldId, value: { optionId: doing.id } }],
+        },
+      ),
+    );
+    expect(
+      batch.added.map((i) =>
+        i.content.type === "Issue" ? i.content.facts.title : i.content.type,
+      ),
+    ).toEqual(["Two", "Three"]);
+    expect(
+      batch.added.every((i) =>
+        i.values.some(
+          (v) =>
+            v.fieldId === status.fieldId &&
+            v.kind === "option" &&
+            v.optionId === doing.id,
+        ),
+      ),
+    ).toBe(true);
+    expect(batch.already).toEqual([one]);
+    expect(batch.unreadable).toEqual([999]);
+    // Its Repo holds each membership with the Status it has; the one already here kept its own.
+    const held = await members(repo.id);
+    expect(
+      held
+        .filter((m) => m.project_id === p.id)
+        .map((m) => [m.number, m.status_name])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [one, null],
+      [two, "In Progress"],
+      [three, "In Progress"],
+    ]);
+    expect(
+      held.find((m) => m.number === one && m.project_id === p.id)?.item_id,
+    ).toBe(first.itemId);
+    // Someone who can't read the repository adds none of it, and learns nothing of what's there.
+    const theirs = await makeProject(STRANGER, "p4803", STRANGER, "Theirs");
+    const none = await ok(
+      call<Projects.FramedItemsAdded>(
+        projectOf(theirs.id),
+        await sealOf(STRANGER),
+        "POST",
+        "/items/batch",
+        { ...at, numbers: [one, 999], values: [] },
+      ),
+    );
+    expect([none.added, none.already, none.unreadable]).toEqual([
+      [],
+      [],
+      [one, 999],
+    ]);
+    // A value that doesn't fit refuses the whole batch, before anything is added.
+    const four = await open("Four");
+    expect(
+      (
+        await call(projectOf(p.id), owner, "POST", "/items/batch", {
+          ...at,
+          numbers: [four],
+          values: [{ fieldId: status.fieldId, value: { optionId: "nope" } }],
+        })
+      ).status,
+    ).toBe(422);
+    expect((await members(repo.id)).some((m) => m.number === four)).toBe(false);
+  });
+
   it("records the membership at the add, and a change reaches the item through the Repo's queue, closed → Done", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Follow");
@@ -1514,6 +1623,28 @@ describe("its items follow their issues", () => {
       total: 1,
       after: null,
     });
+    // Home's ask: which Projects a few issues are on, in one read; a number on none is left out.
+    const projectsOf = () =>
+      ok(
+        call<{ projects: { projectId: number; numbers: number[] }[] }>(
+          repoOf(repo.id),
+          owner,
+          "GET",
+          "/project-items/projects?numbers=" + String(opened.number) + ",9999",
+        ),
+      );
+    expect(await projectsOf()).toEqual({
+      projects: [{ projectId: p.id, numbers: [opened.number] }],
+    });
+    // Within the rows it declares, which don't grow with the Projects an issue is on.
+    const used = await rowsOf(repoOf(repo.id), projectsOf);
+    const most = declared(
+      PROJECT_ITEMS_ROUTES,
+      "GET",
+      "/project-items/projects",
+    );
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBeLessThanOrEqual(most.written);
 
     // Deleting the item ends the membership in the Repo.
     await ok(
@@ -1522,8 +1653,65 @@ describe("its items follow their issues", () => {
     expect(await members(repo.id)).toEqual([]);
   });
 
+  it("sends a parent's new title to its sub-issues' items, as the Parent issue column shows it", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Parents");
+    const repo = await makeRepo(OWNER);
+    const open = async (title: string) =>
+      (
+        await ok(
+          call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+            title,
+            body: "",
+          }),
+        )
+      ).number;
+    const parent = await open("Plan the harbor");
+    const child = await open("Paint the pier");
+    await ok(
+      call(
+        repoOf(repo.id),
+        owner,
+        "POST",
+        "/issues/" + String(parent) + "/sub_issues",
+        { sub_issue_id: child },
+      ),
+    );
+    await runDurableObjectAlarm(repoOf(repo.id));
+    const { item } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number: child,
+      }),
+    );
+    const parentTitle = async () => {
+      const now = await ok(
+        call<Projects.FramedItem>(
+          projectOf(p.id),
+          owner,
+          "GET",
+          "/items/" + String(item.itemId),
+        ),
+      );
+      if (now.item.content.type !== "Issue") throw new Error("not an issue");
+      return now.item.content.facts.parentTitle;
+    };
+    expect(await parentTitle()).toBe("Plan the harbor");
+    await ok(
+      call(repoOf(repo.id), owner, "PATCH", "/issues/" + String(parent), {
+        title: "Plan the new harbor",
+      }),
+    );
+    await runDurableObjectAlarm(repoOf(repo.id));
+    expect(await parentTitle()).toBe("Plan the new harbor");
+  });
+
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
     const owner = await sealOf(OWNER);
+    // The member reads the organization's Project as its member, whichever tests ran before this one.
+    await join(ORG, MEMBER).catch(() => undefined);
     const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
     const P = projectOf(p.id);
     const repo = await makeRepo(OWNER);

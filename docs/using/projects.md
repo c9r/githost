@@ -29,7 +29,13 @@ under **Link a project** unlinks it.
 Choose **Add item** at the foot of the table or of a board's column, and type one of these:
 
 - **An issue or pull request:** `acme/notes#12`, or its address pasted in. You need to be able to read it.
+  Or type `#` to choose: it lists the repositories you can read, then the chosen one's issues and pull
+  requests, narrowed as you type a name, part of a title or a number.
 - **Anything else** becomes a **draft**: a note in the Project that isn't in any repository yet.
+
+To add several at once, choose **Add from a repository…** under **Add item**. Pick the repository,
+search or filter its issues and pull requests, tick up to 50 and choose **Add selected items**. Added
+from a board's column or a group, they take its value.
 
 Click a draft to edit its title and text beside the view. When it's ready to be worked on,
 **Convert to issue** opens it as an issue in the repository you choose.
@@ -42,6 +48,10 @@ To have new work arrive by itself, open **Workflows** and, under **Auto-add to p
 from a repository**. Pick the repository, write a filter such as `is:issue label:bug`, and turn it on.
 Its issues and pull requests that match are added as they open or change. Ones already there are added
 the next time they change.
+
+To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
+`is:closed updated:<@today-2w` to start with, at once and then every few hours. They're kept in
+**Archived items**, where one you restore stays until the filter no longer matches it.
 
 ## Set its fields
 
@@ -79,7 +89,7 @@ has the rest:
 | **Layout** | Switch between a table, a board and a roadmap |
 | **Column by** | Pick the field that makes a board's columns, instead of Status |
 | **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand |
+| **Sort by** | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
 | **Slice by** | List a field's values beside the view, and click one to see only its items |
 | **Field sum** | Total a number field for each column or group |
 
@@ -173,7 +183,6 @@ change them.
 ## Not there yet
 
 - Adding a field of your own in the browser, other than a roadmap's dates.
-- Archiving items automatically.
 
 ## Related
 
