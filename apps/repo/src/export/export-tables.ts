@@ -326,6 +326,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the last scan's reachable set, an R2 object under the source's prefix: derived; a restore has none until its first scan, and until then reads every listed pack whole",
   commit_removals:
     "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
+  push_bypasses:
+    "push protection's placeholders and bypasses, each its pusher's for 3 hours at most: work in flight, which a restore drops (a pusher pushes again and takes a new one)",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
 
@@ -417,6 +419,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "derived: each open branch's paths, measured again by its pull request's next merge/compute",
   overlaps_backfill:
     "derived: whether this object queued its overlaps backfill",
+
+  // Whether the default branch passes: worked out from checks, which aren't carried.
+  default_checks: "derived: worked out again from the branch's next checks",
+  default_checks_links:
+    "derived: the issues that name a failure, while it lasts",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",

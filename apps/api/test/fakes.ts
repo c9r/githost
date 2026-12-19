@@ -1909,6 +1909,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     return {
       status: 200,
       body: {
+        asOf: 0,
+        unread: { names: [], ids: [] },
         found:
           (Array.isArray(ids) && ids.includes(501)) ||
           JSON.stringify(field(s.body, "names") ?? []).includes(
@@ -2843,6 +2845,7 @@ const REPO_VIEW: Repo.View = {
       hasProjects: false,
       hasWiki: false,
       archived: false,
+      secretScanningPushProtection: true,
       allowMergeCommit: true,
       allowSquashMerge: true,
       allowRebaseMerge: true,
@@ -2898,6 +2901,7 @@ function editedRepo(asked: unknown): Repo.Val {
       hasProjects: flag("hasProjects"),
       hasWiki: flag("hasWiki"),
       archived: flag("archived"),
+      secretScanningPushProtection: flag("secretScanningPushProtection"),
       allowMergeCommit: flag("allowMergeCommit"),
       allowSquashMerge: flag("allowSquashMerge"),
       allowRebaseMerge: flag("allowRebaseMerge"),
@@ -3083,6 +3087,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "On the carriers",
             issue: { number: 7 },
+            first: null,
             removed: null,
           },
         ],
@@ -3111,6 +3116,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "",
             issue: { number: 7 },
+            first: null,
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -4920,6 +4926,11 @@ function directoryRows(
     )
   )
     return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
+  // Every Project on the instance, for its backup (instanceProjects).
+  if (sql.includes("WHERE p.id > ? ORDER BY p.id LIMIT ?"))
+    return FAKE_PROJECT_ROWS.filter((p) => p.id > Number(params[0])).map(
+      (p) => ({ id: p.id, owner: p.login, number: p.number }),
+    );
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

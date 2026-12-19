@@ -108,14 +108,15 @@ function creatorAdminMigration(storage: DurableObjectStorage): void {
 }
 
 /**
- * After a request: an alarm, when a copy is waiting and none is due. One set for later is
- * auto-archive's (projects-domain.ts schedule), which a copy doesn't wait for, unless it's a retry.
+ * After a request: an alarm now, when a copy is waiting. One already set stays only while a failed
+ * send waits out its retry; any other is for later (auto-archive's, projects-domain.ts schedule, or
+ * an export's hold, projects-export.ts), which a copy doesn't wait for.
  */
 async function ensureSending(storage: DurableObjectStorage): Promise<void> {
   if (AuditSql.drained(storage.sql)) return;
-  const at = await storage.getAlarm();
   const now = Date.now();
-  if (at === null || (at > now && selectSendFailed(storage.sql) === 0))
+  const set = await storage.getAlarm();
+  if (set === null || (set > now && selectSendFailed(storage.sql) === 0))
     await storage.setAlarm(now);
 }
 

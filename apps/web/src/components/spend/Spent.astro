@@ -86,21 +86,25 @@ const linkOf = (i: IssueSpent) =>
   </section>
 )}
 <style>
-  /* A column that reads down, under the project's views, as wide as a letter. */
-  .sp-sec { max-width: 44rem; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  /* The sheet takes its column, as every box does; the words above it keep a reading measure. A row
+     is followed across by its line and its hover, as in our tables, not by a narrower sheet. */
+  .sp-sec { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .sp-sec > h2 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--tracking-tight); padding-inline: var(--head-inset); }
-  .sp-lede, .sp-sub, .sp-else { padding-inline: var(--head-inset); }
-  .sp-lede { margin: 0; color: var(--fg-muted); text-wrap: pretty; }
+  .sp-lede, .sp-sub { padding-inline: var(--head-inset); }
+  .sp-lede { margin: 0; max-width: 44rem; color: var(--fg-muted); text-wrap: pretty; }
   .sp-sum { color: var(--fg-default); }
   .sp-sum, .sp-amount { font-variant-numeric: tabular-nums; }
   .sp-amount { flex: none; font-size: var(--text-sm); color: var(--fg-muted); }
   .sp-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--card-pad); }
   .sp-card + .sp-card { border-top: 1px solid var(--border-muted); }
+  .sp-card:hover, .sp-else > li:hover { background: var(--bg-subtle); }
   .sp-card > .meta-line { margin: 0; }
   .sp-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
   .sp-shares, .sp-else { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
   /* After the reset above: the list lines up with its heading, as the page's words do. */
-  .sp-else { padding-inline: var(--head-inset); }
+  .sp-else { padding-inline: 0; gap: 0; }
+  .sp-else > li { padding: var(--space-2) var(--head-inset); }
+  .sp-else > li + li { border-top: 1px solid var(--border-muted); }
   .sp-sub { margin: 0; font-weight: var(--fw-medium); }
   /* Amounts at the right edge, in tabular figures, so a column of them reads down. */
   .sp-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); min-width: 0; }
