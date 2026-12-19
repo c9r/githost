@@ -7,8 +7,9 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import {
+  listedProjects,
+  NEWEST_NUMBER,
   projectByNumber,
-  ownerProjects,
 } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
@@ -199,11 +200,18 @@ describe("a Project", () => {
     expect(a.ownerType).toBe("User");
     const found = await projectByNumber(reads(env.directory), "P4801", 2);
     expect(found?.id).toBe(b.id);
-    const page = await ownerProjects(reads(env.directory), OWNER, {
-      query: "road",
-      first: 10,
-      before: undefined,
-    });
+    const page = await listedProjects(
+      reads(env.directory),
+      { owner: OWNER },
+      { viewerId: OWNER, insideOf: OWNER },
+      {
+        query: "road",
+        closed: undefined,
+        sort: NEWEST_NUMBER,
+        first: 10,
+        after: undefined,
+      },
+    );
     expect(page.projects.map((p) => p.title)).toEqual(["Roadmap"]);
   });
 

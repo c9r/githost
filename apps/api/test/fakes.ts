@@ -34,6 +34,10 @@ import type {
   reposByIdsQuery,
 } from "@githost/directory/read";
 import {
+  listedAnswer,
+  type ListedRow,
+} from "../../../packages/directory/test/fixtures/listed-fake.ts";
+import {
   getAuthClaims,
   importIssuerKeys,
   requireService,
@@ -2823,13 +2827,17 @@ async function fakeTenant(
         cursor: null,
       } satisfies Views.ReceivedAnswer,
     };
-  // The orgs the person's home reads from: acceptance, as a member.
+  // The orgs the person's home reads from: acceptance, as a member, and octo-org, only as a
+  // collaborator on one of its repositories (no member role), which no list of their orgs names.
   if (s.method === "GET" && s.path === "/views/sources")
     return {
       status: 200,
       body: {
-        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "member" }],
-        total: 1,
+        sources: [
+          { sourceId: 1, sig: null, epoch: 0, role: "member" },
+          { sourceId: 3, sig: null, epoch: 0, role: null },
+        ],
+        total: 2,
       } satisfies Views.SourcesAnswer,
     };
   // A Tenant's open invitations: the org's to hubot, and pin's (501) to hubot.
@@ -4856,6 +4864,45 @@ const FAKE_ORG_PROJECT_ROW = {
 } as const;
 const FAKE_PROJECT_ROWS = [FAKE_PROJECT_ROW, FAKE_ORG_PROJECT_ROW];
 
+/**
+ * What the lists of Projects read (listedProjects): the two above, and three more of mona's: one
+ * private and linked to acceptance/pin (501), one closed, one titled to sort first. Only the lists
+ * read these, so the rest of the suite sees the two.
+ */
+const FAKE_LISTED_ROWS: readonly ListedRow[] = [
+  { ...FAKE_PROJECT_ROW, repos: [] },
+  { ...FAKE_ORG_PROJECT_ROW, repos: [501] },
+  {
+    ...FAKE_PROJECT_ROW,
+    id: 9,
+    number: 2,
+    title: "Secret plans",
+    public: 0,
+    created_at: 2,
+    updated_at: 9,
+    repos: [501],
+  },
+  {
+    ...FAKE_PROJECT_ROW,
+    id: 10,
+    number: 3,
+    title: "Old road",
+    closed: 1,
+    created_at: 3,
+    updated_at: 3,
+    repos: [],
+  },
+  {
+    ...FAKE_PROJECT_ROW,
+    id: 11,
+    number: 4,
+    title: "Alpha",
+    created_at: 4,
+    updated_at: 4,
+    repos: [],
+  },
+];
+
 const WRITER_ID = DIRECTORY.agents[0].id;
 const READER_ID = DIRECTORY.agents[1].id;
 const SCOUT_ID = DIRECTORY.agents[2].id;
@@ -5022,14 +5069,13 @@ function directoryRows(
   // GitHub's Projects (project-reads.ts): mona's Project 7 and acceptance's 8, each number 1, by number and as a page.
   if (sql.includes("JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ?"))
     return FAKE_PROJECT_ROWS.filter((p) => p.login === lc(params[0]));
-  if (
-    sql.includes(
-      "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.owner_id = ?",
-    )
-  )
-    return FAKE_PROJECT_ROWS.filter((p) => p.owner_id === params[0]).map(
-      (p) => ({ ...p, total: 1 }),
-    );
+  const listed = listedAnswer(sql, params, FAKE_LISTED_ROWS);
+  if (listed !== undefined) return listed;
+  // REST's list of an owner's Projects finds the owner first (projects-ops getProjects).
+  if (sql === "SELECT id, type FROM accounts WHERE login_lc = ?")
+    return DIRECTORY.accounts
+      .filter((a) => a.login === lc(params[0]))
+      .map((a) => ({ id: a.id, type: a.type }));
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",

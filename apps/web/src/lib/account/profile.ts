@@ -13,6 +13,7 @@
 
 import * as AccountClient from "@githost/auth/account-client";
 import type * as AgentGoal from "@githost/auth/goal";
+import { parseGoal } from "../goal";
 import type * as Page from "@githost/auth/page";
 import * as PageClient from "@githost/auth/page-client";
 import type * as Agents from "@githost/auth/agents";
@@ -1013,7 +1014,12 @@ export async function agentProfile(
   const list = partOrNull(page.sessions);
   const budget = partOrNull(page.budget);
   const tokens = partOrNull(page.tokens);
-  const goal = partOrNull(page.goal)?.goal ?? null;
+  // A null sentence is one whose issue the viewer isn't told and which said only that issue: GoalLine
+  // reads an empty sentence with no issue as an issue they can't read.
+  const shown = partOrNull(page.goal)?.goal ?? null;
+  const goal = sentenceNamed(
+    shown === null ? null : { ...shown, sentence: shown.sentence ?? "" },
+  );
   const held = partOrNull(page.grant)?.grant ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
@@ -1628,4 +1634,22 @@ export async function agentAct(
       );
       return none;
   }
+}
+
+/**
+ * A goal whose sentence is an issue's reference ("harbor/host#6", or with words after it) and that
+ * has no issue of its own is read as that issue, with what's said after it for its sentence: the goal
+ * line names an issue only to a reader who reads its repository.
+ */
+function sentenceNamed<
+  G extends { sentence: string; issue: AgentGoal.Issue | null },
+>(goal: G | null): G | null {
+  if (goal === null || goal.issue !== null) return goal;
+  const named = parseGoal(goal.sentence);
+  if (named == null || !("repo" in named)) return goal;
+  const issue: AgentGoal.Issue =
+    "number" in named
+      ? { repository: named.repo, number: named.number }
+      : { repository: named.repo, path: named.path };
+  return { ...goal, issue, sentence: named.text ?? "" };
 }

@@ -367,8 +367,11 @@ class ActorNode {
   projectV2(a: NumberArgs): Promise<GraphqlProjects.ProjectNode> {
     return GraphqlProjects.ownerProject(this.ctx, this.a.login, a.number);
   }
-  /** Its Projects, newest first, those the caller may see: the directory's page (and its Tenant). */
-  projectsV2(a: PageArgs & { readonly query: string | null | undefined }) {
+  /**
+   * Its Projects, open and closed, those the caller may see, in `orderBy`'s order (newest number
+   * first by default): its Tenant, then the directory's page.
+   */
+  projectsV2(a: GraphqlProjects.ProjectsArgs) {
     return GraphqlProjects.ownerProjects(this.ctx, this.a.id, a);
   }
   /**
@@ -711,8 +714,11 @@ class RepositoryNode {
   databaseId(): number {
     return this.f.id;
   }
-  /** The Projects linked to it, those the caller may see: the directory's page (and its owner's Tenant). */
-  projectsV2(a: PageArgs & { readonly query: string | null | undefined }) {
+  /**
+   * The Projects linked to it, open and closed, those the caller may see, in `orderBy`'s order: its
+   * owner's Tenant, then the directory's page.
+   */
+  projectsV2(a: GraphqlProjects.ProjectsArgs) {
     return GraphqlProjects.repoProjects(
       this.ctx,
       { id: this.f.id, ownerId: this.f.owner.id },
