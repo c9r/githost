@@ -483,7 +483,14 @@ describe("POST /commits", () => {
         CommitsOps.commitFiles(w.access, owner(), {
           branch: "main",
           message: "Add\n",
-          edits: [{ path: "assets/big.txt", content: null, staged: staged.id }],
+          edits: [
+            {
+              path: "assets/big.txt",
+              content: null,
+              staged: staged.id,
+              base: null,
+            },
+          ],
         }),
       );
       CommitsStage.stored(ctx, owner(), staged.id, blob);
@@ -495,14 +502,26 @@ describe("POST /commits", () => {
       const c = await CommitsOps.commitFiles(w.access, owner(), {
         branch: "main",
         message: "Add assets/big.txt\n",
-        edits: [{ path: "assets/big.txt", content: null, staged: staged.id }],
+        edits: [
+          {
+            path: "assets/big.txt",
+            content: null,
+            staged: staged.id,
+            base: null,
+          },
+        ],
       });
       const twice = await refused(
         CommitsOps.commitFiles(w.access, owner(), {
           branch: "main",
           message: "Add it again\n",
           edits: [
-            { path: "assets/copy.txt", content: null, staged: staged.id },
+            {
+              path: "assets/copy.txt",
+              content: null,
+              staged: staged.id,
+              base: null,
+            },
           ],
         }),
       );
@@ -534,7 +553,7 @@ describe("POST /commits", () => {
         size: big.length,
       };
     });
-    expect(out.early.status).toBe(409);
+    expect(out.early).toMatchObject({ status: 409, type: "gone" });
     expect(out.again.status).toBe(409);
     expect(out.named).toBe(out.blob);
     expect(out.staged.bytes).toBe(blobPackBytes(out.size));
@@ -544,7 +563,7 @@ describe("POST /commits", () => {
     ]);
     expect(out.receives).toBe(0);
     expect(out.settles).toContain(out.staged.bytes);
-    expect(out.twice.status).toBe(409);
+    expect(out.twice).toMatchObject({ status: 409, type: "gone" });
     expect(out.tooBig.status).toBe(422);
   });
 
