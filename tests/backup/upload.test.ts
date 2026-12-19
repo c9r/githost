@@ -275,7 +275,7 @@ void test("a backup that doesn't verify sends nothing", async () => {
       upload(dir, "git.example.com", SHA, target, async () => [
         "tables/issues.jsonl has changed",
       ]),
-      /1 repositories don't verify, so nothing was uploaded/,
+      /1 repositories or Projects don't verify, so nothing was uploaded/,
     );
     assert.equal(b.seen.length, 0);
     await assert.rejects(
