@@ -204,6 +204,8 @@ function fakes(
         }),
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
@@ -691,6 +693,103 @@ describe("Repo shell", () => {
       await drain(r.stub);
     }
     expect(f.beacon.purged).toEqual([repoId, shown.repoId]);
+  });
+
+  it("tells its wiki before answering when it goes private, is archived or is deleted; fails closed when it can't (program#395)", async () => {
+    const f = fakes();
+    const told: { wikiId: number; visibility: string; state: string }[] = [];
+    const archivedTold: boolean[] = [];
+    const hasWikiTold: boolean[] = [];
+    let up = true;
+    const withWiki = async (
+      visibility: Repo.Visibility,
+    ): Promise<DurableObjectStub<RepoDomain>> => {
+      const { stub } = await repo(visibility, f);
+      await runInDurableObject(
+        stub,
+        (instance: RepoDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE repo SET wiki_id = 4242");
+          // The context carries the ports it was built with: rebuilt on the next call.
+          instance.context = undefined;
+          instance.ports = {
+            ...f.ports,
+            wikis: {
+              construct: () => Promise.reject(new Error("unused")),
+              sync: async (wikiId, s) => {
+                if (!up) throw new Error("the wiki is unreachable");
+                told.push({ wikiId, visibility: s.visibility, state: s.state });
+                archivedTold.push(s.archived);
+                hasWikiTold.push(s.hasWiki);
+              },
+            },
+          };
+        },
+      );
+      return stub;
+    };
+    const patch = (
+      stub: DurableObjectStub<RepoDomain>,
+      body: Repo.Edit,
+    ): Promise<Response> =>
+      as(OWNER).then((h) =>
+        stub.fetch("https://repo/", {
+          method: "PATCH",
+          headers: { ...h, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const queued = (stub: DurableObjectStub<RepoDomain>): Promise<number> =>
+      runInDurableObject(
+        stub,
+        (_i: RepoDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM actor_queue WHERE type = 'wiki/sync'",
+            )
+            .one().n,
+      );
+
+    // Public to private: the wiki heard it before the answer, with no queue run.
+    const a = await withWiki("public");
+    expect((await patch(a, { visibility: "private" })).status).toBe(200);
+    expect(told).toEqual([
+      { wikiId: 4242, visibility: "private", state: "live" },
+    ]);
+    // A description doesn't narrow anything: left to the queue.
+    expect((await patch(a, { description: "the same" })).status).toBe(200);
+    expect(told.length).toBe(1);
+
+    // Deleted: told before the 204.
+    const b = await withWiki("public");
+    const del = await b.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER),
+    });
+    expect(del.status).toBe(204);
+    expect(told.at(-1)).toMatchObject({ state: "deleted" });
+
+    // Unreachable: never "done". The edit holds, a 503 says ask again, and the queued sync retries.
+    up = false;
+    const c = await withWiki("public");
+    const res = await patch(c, { visibility: "private" });
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("5");
+    expect(await queued(c)).toBeGreaterThan(0);
+    up = true;
+    await drain(c);
+    expect(told.at(-1)).toEqual({
+      wikiId: 4242,
+      visibility: "private",
+      state: "live",
+    });
+    // Archived: told before the answer, so no page is saved or pushed once it's said to be.
+    const before = archivedTold.length;
+    expect((await patch(c, { settings: { archived: true } })).status).toBe(200);
+    expect(archivedTold.slice(before)).toEqual([true]);
+    // Its wiki turned off (has_wiki): told before the answer, as GitHub hides it at once.
+    const heard = hasWikiTold.length;
+    expect((await patch(c, { settings: { hasWiki: false } })).status).toBe(200);
+    expect(hasWikiTold.slice(heard)).toEqual([false]);
   });
 
   it("retries a refused purge, and stops once the beacon's max-age has done its work", async () => {

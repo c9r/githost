@@ -155,7 +155,7 @@ describe("REST v3 agent sessions", () => {
   it("acts on a named session only when it is the live one", async () => {
     const w = world();
     const other = "f".repeat(20);
-    for (const act of ["stop", "wake", "renew"]) {
+    for (const act of ["cancel", "wake", "renew"]) {
       const r = await call(w, "POST", `${AGENT}/${other}/${act}`, {
         auth: "Bearer " + w.accounts.person.token,
       });
@@ -168,10 +168,10 @@ describe("REST v3 agent sessions", () => {
     ]);
   });
 
-  it("stops, wakes, renews and sets the goal of the live session", async () => {
+  it("cancels, wakes, renews and sets the goal of the live session", async () => {
     const w = world();
     const auth = "Bearer " + w.accounts.person.token;
-    const stop = await call(w, "POST", `${AGENT}/${SESSION}/stop`, { auth });
+    const stop = await call(w, "POST", `${AGENT}/${SESSION}/cancel`, { auth });
     expect(stop.status).toBe(202);
     expect(stop.body).toEqual({ id: SESSION, state: "stopping" });
     const wake = await call(w, "POST", `${AGENT}/${SESSION}/wake`, { auth });
