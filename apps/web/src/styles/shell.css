@@ -748,6 +748,7 @@ html:has(.drawer[open]) {
    (checked by tests/ui/rule.ts); controls center on the row. */
 .repo-title-row > .repo-actions {
   align-self: center;
+  margin-left: auto;
 }
 .repo-title-row {
   display: flex;

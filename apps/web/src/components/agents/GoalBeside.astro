@@ -3,7 +3,9 @@
  * An agent's goal under its words in a list of what agents said (/agents, an organization's Agents
  * tab): one small grey line with a target, cut to fit, so the bold first sentences stay what the list
  * reads by. Pressing it opens the goal where it is: the whole sentence, who set it and when, the last
- * answer it had, and Change goal… for whoever may. With no goal, nothing.
+ * answer it had, and Change goal… for whoever may. With no goal, nothing; and nothing for a goal that's
+ * only the issue its words already name, which says no more than they do. One that's only an issue they
+ * don't name says the issue's title.
  *
  * When the agent says its goal is done, the question opens by itself, since it's the one time the goal
  * wants something from the reader, right under the words that say why: "Done", or "Not yet…" with a
@@ -19,7 +21,8 @@ import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import type { HeldGoal } from "../../lib/account/spoke-words";
 import type { GoalCalled } from "../../lib/account/goal-call";
-import { profilePath, sessionsPath } from "../../lib/format";
+import { accountPath, agentShown, profilePath, sessionsPath } from "../../lib/format";
+import { refKey, type RefsNow } from "../../lib/status-refs";
 
 interface Props {
   goal: HeldGoal;
@@ -35,28 +38,44 @@ interface Props {
   action: string;
   /** What came of an answer just given here; null where none was. */
   called: GoalCalled | null;
+  /** What the page's references point to now: a goal that's only an issue's name says its title. */
+  links: RefsNow;
+  /** The references its words name, by refKey: a goal that's only one of them says nothing more. */
+  named: ReadonlySet<string>;
 }
-const { goal: g, login, agentId, shown, viewer, mayChange, action, called } = Astro.props;
+const { goal: g, login, agentId, shown, viewer, mayChange, action, called, links, named: said } = Astro.props;
+const owner = login.slice(0, login.indexOf("/"));
+// A goal set as an issue alone has its name for a sentence, which says nothing: its title says what it's for.
+const issueOnly = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(g.sentence.trim());
+const issueKey = issueOnly === null ? null : refKey({ repo: issueOnly[1]!, number: Number(issueOnly[2]) });
+const title = issueKey === null ? null : (links.get(issueKey) ?? null)?.title ?? null;
+// A goal that's only the issue its words already name is said beside them: no line, unless it wants an answer.
+const quiet = issueKey !== null && said.has(issueKey) && g.state !== "says_done" && called === null;
+const sentence = title ?? g.sentence;
 const me = (who: string) => who.toLowerCase() === viewer;
+/** Someone by name, as the row names them: its owner's agents by their own names. */
+const nameOf = (who: string) => (who.includes("/") ? agentShown(who, owner) : who);
+const hrefOf = (who: string) => (who.includes("/") ? accountPath(who, "agent") : profilePath(who));
 const asks = g.state === "says_done" && g.mayCall;
 const mine = me(g.setBy);
 const call = g.lastCall;
-const title = g.state === "says_done" ? "It says its goal is done" : g.state === "done" ? "Its goal is done" : "Its goal";
-const Who = (login: string) => (me(login) ? "You" : login);
+const heading = g.state === "says_done" ? "It says its goal is done" : g.state === "done" ? "Its goal is done" : "Its goal";
+const Who = (login: string) => (me(login) ? "You" : nameOf(login));
 ---
+{!quiet && (
 <details class:list={["gl", { "gl-asks": asks }]} open={asks || called !== null}>
   <summary>
     <Icon name="target" />
-    <span class="gl-cut">{g.state === "says_done" ? "Says it's done: " : g.state === "done" ? "Done: " : ""}{g.sentence}</span>
-    <span class="gl-title">{title}</span>
+    <span class="gl-cut">{g.state === "says_done" ? "Says it's done: " : g.state === "done" ? "Done: " : ""}{sentence}</span>
+    <span class="gl-title">{heading}</span>
     <span class="sr-only">: {shown}'s goal</span>
   </summary>
   <div class="gl-open">
-    <p class="gl-sentence">{g.sentence}</p>
+    <p class="gl-sentence">{sentence}</p>
     {g.state === "done" && call?.verdict === "done" ? (
       <p class="gl-by">{Who(call.by)} said so <Time at={call.at} format="words" />. It finishes anything else it was given, then sleeps until somebody gives it more.</p>
     ) : (
-      <p class="gl-by">Set by {mine ? "you" : <a href={profilePath(g.setBy)}>{g.setBy}</a>} <Time at={g.setAt} format="words" />{g.state === "says_done" && g.claimedAt !== null && <>; it said it's done <Time at={g.claimedAt} format="words" /></>}.</p>
+      <p class="gl-by">Set by {mine ? "you" : <a href={hrefOf(g.setBy)}>{nameOf(g.setBy)}</a>} <Time at={g.setAt} format="words" />{g.state === "says_done" && g.claimedAt !== null && <>; it said it's done <Time at={g.claimedAt} format="words" /></>}.</p>
     )}
     {call?.verdict === "not_yet" && g.state !== "done" && <p class="gl-by">{Who(call.by)} said not yet <Time at={call.at} format="words" />: “{call.reason}”</p>}
     {called === "refused" && <p class="gl-note" role="status">That answer didn't go through: the goal may have changed, or it isn't yours to answer now.</p>}
@@ -65,7 +84,8 @@ const Who = (login: string) => (me(login) ? "You" : login);
         <input type="hidden" name="action" value="goal-call" />
         <input type="hidden" name="agent" value={agentId} />
         <input type="hidden" name="login" value={login} />
-        {!mine && <p class="gl-other">{g.setBy} set it, and hasn't answered yet. You can answer for them.</p>}
+        {g.version !== null && <input type="hidden" name="version" value={g.version} />}
+        {!mine && <p class="gl-other">{nameOf(g.setBy)} set it, and hasn't answered yet. You can answer for them.</p>}
         <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit" name="verdict" value="done" formnovalidate>Done<span class="sr-only">: {shown}'s goal</span></button>
         <details class="gl-not" open={called === "no-reason"}>
           <summary class="btn btn-sm">Not yet…</summary>
@@ -84,10 +104,13 @@ const Who = (login: string) => (me(login) ? "You" : login);
     )}
   </div>
 </details>
+)}
 <style>
   .gl { max-width: 40rem; margin-top: var(--space-2); font-size: var(--text-sm); line-height: 1.4; color: var(--fg-muted); }
   .gl > summary { display: flex; gap: var(--space-2); align-items: center; width: fit-content; max-width: 100%; min-height: 24px; cursor: pointer; list-style: none; }
   .gl > summary::-webkit-details-marker { display: none; }
+  /* The target is its mark: no disclosure triangle beside it. */
+  .gl > summary::before, .gl-not > summary::before { content: none; }
   .gl > summary > :global(.octicon) { flex: none; width: 14px; height: 14px; }
   .gl-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gl > summary:is(:hover, :focus-visible) .gl-cut { color: var(--fg-default); text-decoration: underline; text-underline-offset: 0.2em; }
