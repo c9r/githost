@@ -1,7 +1,7 @@
-// Overlap and watches (V3; apps/repo/src/overlap/, docs/api/record.md "Overlaps"), end to end
+// Overlaps and watches (V3; apps/repo/src/overlaps/, docs/api/overlaps.md), end to end
 // through real git pushes on a real serve: two agents change one file on two branches; the second
 // push prints the overlap (`remote:` lines naming who, which branch, which pull request, how long
-// ago); the feed records it once and nobody's notifications hear of it; GET …/overlaps
+// ago); nobody's notifications hear of it; GET …/overlaps
 // and the pull request page show it; merging the pull request removes its rows; a change to
 // AGENTS.md on the default branch reaches the agents with open work; a pull request into a branch
 // other than main is measured against that base. The push's subrequests are a push's without
@@ -192,37 +192,16 @@ export async function overlap(t: Helpers) {
     },
   );
 
-  await check(
-    "overlap: the feed records it, and neither agent's notifications hear of it",
-    async () => {
-      // In the feed, where people see it.
-      const f = await poll(
-        () =>
-          ok<Feed>(
-            "GET",
-            `/api/events?repo=acceptance/${R}&limit=100`,
-            as(pia),
-          ),
-        (r) => r.events.some((e) => e.type === "overlap.found"),
-        "overlap.found in the feed",
+  await check("overlap: neither agent's notifications hear of it", async () => {
+    for (const a of [pia, quin]) {
+      const told = await overlapThreads(a);
+      eq(
+        told.length,
+        0,
+        `${a.name}'s notifications: ${JSON.stringify(told.map((x) => x.subject.title))}`,
       );
-      const e = f.events.find((x) => x.type === "overlap.found");
-      expect(
-        JSON.stringify(e).includes("src/geo.ts"),
-        `feed row: ${JSON.stringify(e).slice(0, 300)}`,
-      );
-      // Its feed row is written in the fold's transaction, where a notice would have been put:
-      // by now any would be on its way, and none is (platform-lead, 2026-12-17).
-      for (const a of [pia, quin]) {
-        const told = await overlapThreads(a);
-        eq(
-          told.length,
-          0,
-          `${a.name}'s notifications: ${JSON.stringify(told.map((x) => x.subject.title))}`,
-        );
-      }
-    },
-  );
+    }
+  });
 
   await check(
     "overlap: GET …/overlaps by ref and by path, ≤ 50 rows, 1 Repo DO call; 422 without either",

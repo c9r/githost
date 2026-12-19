@@ -1307,7 +1307,7 @@ export interface CodeActions {
     };
   };
   /**
-   * The overlap index's measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
+   * The overlaps rows' measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
    * ≤ 25 pairs, the paths `theirs` changed since its merge base with `ours` that `ours` doesn't
    * already have the same way, ≤ `paths` of them. Null: the call's time ran out first (ask again);
    * `error`: the merge base is past compare's caps, or an object is missing.

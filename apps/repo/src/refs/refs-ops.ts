@@ -30,7 +30,6 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
@@ -252,9 +251,7 @@ function applyRefs(
     // A moved branch may ring its watchers (watches/ring, armed here; matching is the step's).
     if (r.ok && c !== undefined) {
       WatchesOps.refMoved(access, write, c, now);
-      // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
-      OverlapOps.refMoved(access, write, c, now);
-      // And its own row of open work (overlaps, §5): rewritten, dropped, or the sweep armed.
+      // Its own row of open work (overlaps, §5): rewritten, dropped, or the sweep armed.
       OverlapsOps.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues. An issue or

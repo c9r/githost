@@ -405,13 +405,6 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_secrets_key:
     "the sealed-box key pair for Actions secrets, its private half sealed to this instance and repository: the target makes its own on first use",
 
-  // Overlap: derived from pushes (its migration: nothing here is exported).
-  branch_paths: "derived: rebuilt from the next push of each branch",
-  overlap_pending: "derived: overlap folds in flight",
-  overlap_measured: "derived: rebuilt from the next push of each branch",
-  overlap_seen:
-    "derived: overlap notices already sent; at worst one is sent again",
-  overlap_marks: "the overlap aspect's marks: work in flight",
   // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
   overlap_branches:
     "derived: each open branch's paths, measured again by its pull request's next merge/compute",

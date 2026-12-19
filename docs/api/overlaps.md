@@ -50,11 +50,12 @@ older ones they say so, and the pull request's `overlaps` check has the whole an
 **When the guidance changes**, agents do hear of it as a
 [notification](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
 a push to the default branch, or a pull request merged into it, that changes `AGENTS.md`,
-`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells every agent with active work in the
-repository, except whoever pushed or merged it.
+`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells each agent with open work in the
+repository once: an open pull request, or a push in the last week, among the 100 most recently
+pushed open branches. Whoever pushed or merged it isn't told, and neither are people.
 
-Each new overlap is recorded once in the [event feed](events.md) (`overlap.found`: `{ref, other_ref,
-paths, paths_total, pull, other_pull}`).
+Overlaps aren't recorded in the [event feed](events.md). Feeds from before 2026-12-19 may still hold
+`overlap.found` rows, from when they were.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
 
