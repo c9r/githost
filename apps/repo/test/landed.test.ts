@@ -1,7 +1,7 @@
 // What landed, by what it was for (tenant/landed; MECHANISMS.md "Home", item 6): what a repository says
 // of each landing, how its Tenant counts it, what a reader gets, what a landing and a read cost, and the
 // nine days taken from the feed when the table was made.
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -496,6 +496,46 @@ describe("what landed", () => {
       ],
       repos: [5],
     });
+  });
+
+  it("answers while a page of the feed can't be counted, and counts it once it can", async () => {
+    const now = Date.now();
+    await inTenant((sql) => {
+      sql.exec(
+        "UPDATE repos SET default_branch = 'main' WHERE repo_id = ?",
+        OPEN,
+      );
+      // A payload SQLite can't read fails the page that holds it.
+      sql.exec(
+        "INSERT INTO feed_events (at, repo_id, actor_id, kind, payload, involved, subject_kind, subject_id) VALUES (?, ?, 1, 'pulls.merged', 'unreadable', '[]', 'pull', '5')",
+        now - HOUR,
+        OPEN,
+      );
+      sql.exec(
+        "UPDATE landed_fill SET before = (SELECT MAX(seq) + 1 FROM feed_events)",
+      );
+    });
+    const tenant = env.TenantDomain.getByName(T);
+    // Another instance wakes with the fill undone, and queues it.
+    await inTenant((_sql, domain) => {
+      const context = domain.initContext();
+      if (context === undefined) throw new Error("no Tenant");
+      LandedFillOps.resume(context);
+    });
+    await runDurableObjectAlarm(tenant);
+    const failed = await read(seal(A.person));
+    expect([counted(failed.total), failed.partial]).toEqual([0, true]);
+    await inTenant((sql, domain) => {
+      sql.exec(
+        "UPDATE feed_events SET payload = ? WHERE payload = 'unreadable'",
+        JSON.stringify({ baseRef: "refs/heads/main" }),
+      );
+      const context = domain.initContext();
+      if (context === undefined) throw new Error("no Tenant");
+      LandedFillOps.step(context, now);
+    });
+    const filled = await read(seal(A.person));
+    expect([counted(filled.total), filled.partial]).toEqual([1, false]);
   });
 });
 
