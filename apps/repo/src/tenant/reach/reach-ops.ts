@@ -178,7 +178,7 @@ function narrowing(
 
 /**
  * The lowest rank over a principal and its chain (`accounts`, the principal first) here: an agent's
- * own rows, at most its person's role (ReachSql.lowestRank). In an organization, an agent with no
+ * own rows, at most its person's role (ReachSql.lowestRank). An organization's own agent with no
  * person in its chain (none is made so: a person or the organization starts every chain) has nothing.
  */
 function judgedRank(
@@ -186,9 +186,14 @@ function judgedRank(
   repoId: number,
   accounts: readonly number[],
 ): number {
+  const [principal] = accounts;
+  const { entity } = context;
   const unrooted =
-    context.entity.kind === "Organization" &&
-    accounts.every((id) => isAgentId(id));
+    principal !== undefined &&
+    entity.kind === "Organization" &&
+    accounts.every((id) => isAgentId(id)) &&
+    DirectorySql.selectAccount(context.sql, principal)?.ownerId ===
+      entity.tenantId;
   return unrooted
     ? 0
     : ReachSql.chainRankOn(context.sql, repoId, accounts, {
