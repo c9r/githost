@@ -42,7 +42,7 @@ import {
   StartOnce,
   type StartPlan,
 } from "./container-start.ts";
-import { exitWhy, lostReport } from "./job-exit.ts";
+import { exitWhy, lostHeard, lostReport } from "./job-exit.ts";
 import { mintReportClaims } from "./report-claims.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 import { type EgressJob, RUNNER_EGRESS_HOST } from "./runner-egress.ts";
@@ -348,7 +348,6 @@ export class JobDomain extends DurableObject<EngineEnv> {
       return;
     }
     const job = this.job();
-    console.error(`job ${this.door()}: ${why}`);
     try {
       const res = await fetch(
         this.env.RUNNER_GATEWAY.replace(/\/+$/, "") +
@@ -367,13 +366,23 @@ export class JobDomain extends DurableObject<EngineEnv> {
           signal: AbortSignal.timeout(SEND_MS),
         },
       );
-      await res.body?.cancel();
-      if (!res.ok)
-        console.error(
-          `job ${this.door()}: its end went unsaid (${String(res.status)})`,
-        );
+      const heard = lostHeard(
+        res.status,
+        res.ok ? "" : (await res.text()).slice(0, 200),
+      );
+      if (res.ok) await res.body?.cancel();
+      // Its runner reported the end and exited before repo's stop came: nothing was lost.
+      if (heard === "over") return;
+      console.error(
+        `job ${this.door()}: ${why}` +
+          (heard === "said"
+            ? ""
+            : ` (its end went unsaid: ${String(res.status)})`),
+      );
     } catch (e) {
-      console.error(`job ${this.door()}: its end went unsaid: ${messageOf(e)}`);
+      console.error(
+        `job ${this.door()}: ${why} (its end went unsaid: ${messageOf(e)})`,
+      );
     }
   }
 

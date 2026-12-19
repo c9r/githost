@@ -249,6 +249,17 @@ impl Rec<'_> {
                 }
                 out.push(f);
             }
+            // Issues a commit in the pass changed and a later one changed back: listed unchanged, so
+            // their history is read and each commit's events are raised (undone).
+            let listed: HashSet<String> = out.iter().filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+            let room = MAX_FILES.saturating_sub(out.len());
+            for (path, project, id, from) in self.undone(head, old, places, projects, sources, prev_sources, &listed, room)? {
+                ids.insert(path.clone(), id);
+                let mut f = self.file(&path, &project, id, None)?;
+                f["changed_keys"] = json!([]);
+                mark(&mut f, branch_of(&project), Some(from));
+                out.push(f);
+            }
             // The commit that added each new issue and comment: its author and time.
             let added: HashSet<String> = out.iter().filter(|f| (f["kind"] == "comment" || f["kind"] == "issue") && f.get("deleted").is_none() && f["new"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
             // And who changed each one last: an issue's or comment's time is its last change, not
@@ -424,6 +435,83 @@ impl Rec<'_> {
             }
         }
         Ok(Some(out))
+    }
+
+    /// Issue files that a commit in the pass changed but that its ends hold alike: a change a later
+    /// commit in the same pass undid (a label off and then on, closed and reopened). The diff
+    /// between the ends leaves them out, so without this their commits would never be read and the
+    /// record would raise no event for either change (githost/githost#304). Each comes back as
+    /// (path, project, the blob read, where it's read from), for the pass to list with no changed
+    /// keys. Each source's range is walked as `history` walks it, within WALK_RANGE commits and the
+    /// walks' budgets, each commit's issue folders against its first parent's; at most `room` files.
+    #[allow(clippy::too_many_arguments)]
+    fn undone(&mut self, head: ObjectId, old: ObjectId, places: &[String], projects: &[String], sources: &Sources, prev_sources: &HashMap<String, ObjectId>, listed: &HashSet<String>, room: usize) -> Res<Vec<(String, String, ObjectId, From)>> {
+        // Per range (its new tip, its old one): the folders read there, each with its project.
+        let mut ranges: BTreeMap<(ObjectId, ObjectId), Vec<(String, String)>> = BTreeMap::new();
+        for (p, d) in projects.iter().flat_map(|p| places.iter().map(move |d| (p, d))) {
+            let range = match sources.get(p) {
+                Some((b, tip)) => match prev_sources.get(b) {
+                    Some(was) => (*tip, *was),
+                    None => continue,
+                },
+                None => (head, old),
+            };
+            ranges.entry(range).or_default().push((folder(p, d), p.clone()));
+        }
+        let mut touched: BTreeMap<String, String> = BTreeMap::new();
+        let sub = |e: Option<(gix::objs::tree::EntryMode, ObjectId)>| e.filter(|(m, _)| m.is_tree()).map(|(_, id)| id);
+        for ((new, was), dirs) in &ranges {
+            self.limits(WALK_TREES, WALK_ENTRIES);
+            let walk = self.g.rev_walk([*new]).with_hidden([*was]).all()?;
+            for info in walk.take(WALK_RANGE) {
+                if self.budget == 0 || self.entry_budget == 0 || touched.len() >= room {
+                    break;
+                }
+                let info = info?;
+                let tree = Some(self.tree_of(info.id)?);
+                let parent = match info.parent_ids.first() {
+                    Some(p) => Some(self.tree_of(*p)?),
+                    None => None,
+                };
+                for (dir, p) in dirs {
+                    let (at, then) = (sub(self.entry_path(tree, dir)?), sub(self.entry_path(parent, dir)?));
+                    if at == then {
+                        continue;
+                    }
+                    for (rel, _, _) in self.diff(at, then)? {
+                        let path = format!("{dir}/{rel}");
+                        if path.ends_with(".md") && !is_readme(&path) && !listed.contains(&path) && place_of(&path, places, projects) == Some(p.as_str()) {
+                            touched.entry(path).or_insert_with(|| p.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let head_tree = Some(self.tree_of(head)?);
+        let mut folders: HashMap<String, Option<Folder>> = HashMap::new();
+        for (path, p) in touched {
+            // Read where the pass reads it: main's tip, or a branched project's union.
+            let read = match sources.get(&p) {
+                Some((_, tip)) => {
+                    let Some(top) = places.iter().map(|d| folder(&p, d)).find(|f| path.starts_with(&format!("{f}/"))) else { continue };
+                    if !folders.contains_key(&top) {
+                        let f = self.folder_of(&top, head, *tip)?.map(|(f, _)| f);
+                        folders.insert(top.clone(), f);
+                    }
+                    folders.get(&top).and_then(|f| f.as_ref()).and_then(|f| f.get(&path).copied())
+                }
+                None => self.id_at(head_tree, &path)?.map(|id| (id, From::Main)),
+            };
+            // Gone at the end (filed and dropped in one pass): nothing to tell of it here.
+            let Some((id, from)) = read else { continue };
+            // An issue, not a comment: a comment's events come with its issue's history.
+            if comment_of(&path, |c| Ok(self.entry_path(head_tree, c)?.is_some_and(|(m, _)| m.is_blob())))?.is_some() {
+                continue;
+            }
+            out.push((path, p, id, from));
+        }
+        Ok(out)
     }
 
     /// A branched project's issue folder between two passes: its union now (`now`: main's tip and
