@@ -1790,6 +1790,16 @@ a.set-name:hover {
 .set-add .field {
   margin: 0;
 }
+/* A hint for the whole form has the line under its controls, so they share one baseline. */
+.set-add > .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* The form is the sheet: no rows above it to be set off from. */
+.set-sheet.set-add {
+  border-top-color: var(--border-surface);
+  background: var(--bg-canvas);
+}
 .set-add + .set-add {
   border-top-color: var(--border-muted);
 }

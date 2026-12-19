@@ -2109,7 +2109,13 @@ jobs:
     ],
     [
       `/acceptance/atlas/actions/runs/${ci.live.runId}`,
-      ["CI #2", "Cancel run"],
+      // It's running, so the open page keeps asking for itself (lib/live-page.ts).
+      [
+        "CI #2",
+        "Cancel run",
+        "data-live-page data-live",
+        'data-live-part="jobs"',
+      ],
     ],
     [
       `/acceptance/atlas/actions/jobs/${ci.done.jobIds.test}`,
@@ -2409,6 +2415,107 @@ jobs:
         const v = await audit(path, r.html);
         expect(v.length === 0, v.join("\n    "));
       }
+    },
+  );
+
+  await check(
+    "Actions: 256 jobs with one failure among the last 20: the run's page names it first, and offers Re-run failed jobs; axe-clean",
+    async () => {
+      const auth = { auth: `Bearer ${ada.token}` };
+      const { full_name } = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...auth, body: { name: "wide-run", auto_init: true } },
+      );
+      const R = `/api/v3/repos/${full_name}`;
+      const ids = Array.from({ length: 256 }, (_, n) =>
+        n < 236 ? `skipped-${n}` : `late-${n}`,
+      );
+      const yml = [
+        "name: Wide",
+        "on: workflow_dispatch",
+        "jobs:",
+        ...ids.flatMap((id) => [
+          `  ${id}:`,
+          "    runs-on: ubuntu-latest",
+          ...(id.startsWith("skipped") ? ["    if: false"] : []),
+          "    steps:",
+          "      - run: make",
+        ]),
+      ].join("\n");
+      await api("PUT", `${R}/contents/.github/workflows/wide.yml`, {
+        ...auth,
+        body: {
+          message: "Add a wide workflow",
+          content: Buffer.from(`${yml}\n`).toString("base64"),
+        },
+      });
+      const before = runner.jobs.length;
+      await api("POST", `${R}/actions/workflows/wide.yml/dispatches`, {
+        ...auth,
+        body: { ref: "main" },
+      });
+      // One at a time, in whatever order the runner is given them.
+      const FAILS = "late-244";
+      let run = "";
+      for (const id of ids.slice(236)) {
+        const job = await jobHere(id, before);
+        run = job.github.run_id;
+        const conclusion = id === FAILS ? "failure" : "success";
+        const at = Date.now();
+        await says(job, "", {
+          status: "completed",
+          conclusion,
+          startedAt: at - 2000,
+          completedAt: at,
+          steps: [],
+        });
+      }
+      const path = `/${full_name}/actions/runs/${run}`;
+      const page = await until(
+        () => b.get(path),
+        (r) =>
+          r.html.includes('data-state="failure"') ||
+          /data-state="failed"/.test(r.html),
+        "the wide run to end as failed",
+      );
+      // Links by class, with their addresses and words (scoped styles add a class of their own).
+      const links = (html: string, after: RegExp) =>
+        [...html.matchAll(after)].map((m) => ({
+          href: m[1] ?? "",
+          text: (m[2] ?? "").trim(),
+        }));
+      const cards = links(
+        page.html,
+        /<a class="job-name[^"]*" href="([^"]*)"[^>]*>([^<]*)<\/a>/g,
+      ).map((a) => a.text);
+      expect(
+        cards.length === 100 && !cards.includes(FAILS),
+        `the first page lists ${cards.length} jobs, ${FAILS} among them: ${String(cards.includes(FAILS))}`,
+      );
+      const list =
+        /<ul class="failing[^"]*"[^>]*>([\s\S]*?)<\/ul>/.exec(page.html)?.[1] ??
+        "";
+      const named = links(list, /<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g);
+      expect(
+        named.length === 1 && named[0]?.text === FAILS,
+        `the failed jobs it names: ${JSON.stringify(named)}`,
+      );
+      expect(
+        page.html.includes("All 256 jobs: 1 failed, 255 done."),
+        "doesn't count every job",
+      );
+      expect(
+        page.html.includes('name="action" value="rerun-failed"'),
+        "Re-run failed jobs isn't offered",
+      );
+      const job = await b.get(must(named[0], "the failed job's link").href);
+      expect(
+        job.status === 200 && job.html.includes(FAILS),
+        `the failed job's link: ${job.status}`,
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
     },
   );
 
@@ -10321,7 +10428,7 @@ jobs:
       r = await b.get(tab);
       expect(
         // The header's spend against its budget (AgentHeader), and the Sessions tab's ledger.
-        /\$0\.00<\/span> spent, \$25\.00 left of \$25\.00/.test(r.html) &&
+        /\$0\.00<\/span><span[^>]*> of \$25\.00/.test(r.html) &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );

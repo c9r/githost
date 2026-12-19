@@ -48,6 +48,7 @@ async function receiveAccountMessage(
   switch (message.type) {
     case "agents/member-left":
     case "agents/repath":
+    case "agents/retell":
       return await AgentsActor.receive(access, message);
     case "audit/deliver":
       return await AuditActor.receive(access, message);
@@ -60,6 +61,7 @@ async function receiveAccountMessage(
     case "budget/spend":
     case "budget/spent":
     case "budget/tell":
+    case "budget/told":
       return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);
@@ -78,6 +80,7 @@ async function receiveAccountMessage(
     case "stream/deliver":
       return await StreamActor.receive(access, message);
     case "tree/step":
+    case "tree/notice":
       return await TreeActor.receive(access, message);
     case "usage/goal":
     case "usage/cause":

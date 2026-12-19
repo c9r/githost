@@ -9,8 +9,10 @@
 // - The message is the goal and the agent, so spends while one waits merge into it (QueueSql.ensure),
 //   and it sends the sum as it stands when it runs, kept as the larger at the Repo, so a retry or a
 //   late one changes nothing.
-// - The Repo keeps it only for an issue there, while the agent can read that repository (rev-auth). A
-//   refusal, or a repository that isn't there, counts what was spent on that goal as not said here.
+// - The Repo keeps it only for an issue there, while the agent can read that repository. A
+//   refusal, or a repository that isn't there, leaves the total here under its goal, as the agent named
+//   it: the agent's own page still says what it was set on, and the next report
+//   tells it again, so a refusal from a bug or a state that passes clears once it's fixed.
 // - Calls: the repository's id from the directory (1), then the Repo (1).
 import { reads } from "@githost/directory/d1";
 import { repoByName } from "@githost/directory/read";
@@ -119,23 +121,18 @@ async function tellGoal(
     (u) => u.goal === goal,
   );
   if (used.length === 0) return;
+  // Not there (yet, or any more): kept here, and asked again at the next report.
   const repo = await repoOf(context, goal, agentId);
-  const kept =
-    repo !== undefined &&
-    (
-      await SpendClient.tellGoal(repo.access, repo.repoId, {
-        ownerId: entity.ownerId,
-        chain,
-        budgetId: entity.accountId,
-        issue: repo.issue,
-        microUsd: used.reduce((sum, u) => sum + u.microUsd, 0),
-        at: Math.max(...used.map((u) => u.lastAt)),
-      })
-    ).accepted;
-  if (!kept)
-    context.storage.transactionSync(() =>
-      LedgerSql.forgetGoal(context, agentId, goal),
-    );
+  if (repo === undefined) return;
+  // Refused or not, the total stays under its goal here; only the Repo's board is gated.
+  await SpendClient.tellGoal(repo.access, repo.repoId, {
+    ownerId: entity.ownerId,
+    chain,
+    budgetId: entity.accountId,
+    issue: repo.issue,
+    microUsd: used.reduce((sum, u) => sum + u.microUsd, 0),
+    at: Math.max(...used.map((u) => u.lastAt)),
+  });
 }
 
 /**
