@@ -1183,13 +1183,15 @@ describe("its fields and items", () => {
     const P = projectOf(p.id);
     const week = await weekly(P, owner, 10, 4);
     // Items naming old completed weeks: set by id, though the window doesn't hold them.
-    const stored = await runInDurableObject(P, (_o, state: DurableObjectState) =>
-      state.storage.sql
-        .exec<{ iteration_id: string; title: string }>(
-          "SELECT iteration_id, title FROM field_iterations WHERE field_id = ?",
-          week.fieldId,
-        )
-        .toArray(),
+    const stored = await runInDurableObject(
+      P,
+      (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ iteration_id: string; title: string }>(
+            "SELECT iteration_id, title FROM field_iterations WHERE field_id = ?",
+            week.fieldId,
+          )
+          .toArray(),
     );
     const idOf = (title: string): string =>
       stored.find((r) => r.title === title)?.iteration_id ?? "";
@@ -1230,7 +1232,9 @@ describe("its fields and items", () => {
     expect(
       (
         await call(P, owner, "PATCH", "/items/" + String(items[0]), {
-          values: [{ fieldId: week.fieldId, value: { iterationId: "nothere" } }],
+          values: [
+            { fieldId: week.fieldId, value: { iterationId: "nothere" } },
+          ],
         })
       ).status,
     ).toBe(422);
@@ -1273,7 +1277,12 @@ describe("its fields and items", () => {
       [1, "Week 5"],
     ] as const) {
       const { item, fields } = await ok(
-        call<Projects.FramedItem>(P, owner, "GET", "/items/" + String(items[i])),
+        call<Projects.FramedItem>(
+          P,
+          owner,
+          "GET",
+          "/items/" + String(items[i]),
+        ),
       );
       expect(item.values).toContainEqual({
         fieldId: week.fieldId,

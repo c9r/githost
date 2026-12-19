@@ -671,31 +671,29 @@ function templateOf(
         ? null
         : { enabled: archive.enabled, filter: archive.filter },
     drafts: includeDrafts
-      ? drafts.map(
-          (d) => ({
-            title: d.content.type === "DraftIssue" ? d.content.draft.title : "",
-            body: d.content.type === "DraftIssue" ? d.content.draft.body : "",
-            values: d.values.flatMap((v): Projects.ValueSet[] =>
-              !customIds.has(v.fieldId) && v.fieldId !== status?.fieldId
-                ? []
-                : [
-                    {
-                      fieldId: v.fieldId,
-                      value:
-                        v.kind === "text"
-                          ? { text: v.text }
-                          : v.kind === "number"
-                            ? { number: v.number }
-                            : v.kind === "date"
-                              ? { date: v.date }
-                              : v.kind === "option"
-                                ? { optionId: v.optionId }
-                                : { iterationId: v.iterationId },
-                    },
-                  ],
-            ),
-          }),
-        )
+      ? drafts.map((d) => ({
+          title: d.content.type === "DraftIssue" ? d.content.draft.title : "",
+          body: d.content.type === "DraftIssue" ? d.content.draft.body : "",
+          values: d.values.flatMap((v): Projects.ValueSet[] =>
+            !customIds.has(v.fieldId) && v.fieldId !== status?.fieldId
+              ? []
+              : [
+                  {
+                    fieldId: v.fieldId,
+                    value:
+                      v.kind === "text"
+                        ? { text: v.text }
+                        : v.kind === "number"
+                          ? { number: v.number }
+                          : v.kind === "date"
+                            ? { date: v.date }
+                            : v.kind === "option"
+                              ? { optionId: v.optionId }
+                              : { iterationId: v.iterationId },
+                  },
+                ],
+          ),
+        }))
       : [],
   };
 }
