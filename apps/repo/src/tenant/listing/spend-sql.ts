@@ -1,19 +1,193 @@
-// agent_spend (migrations/listing-spend): what each of the owner's agents and everyone below it spent,
-// by quarter hour, one row per agent per UTC day, and the team's money left. The step adds what the
-// listing rows heard since it last ran; a read sums the rows of a few days.
-import type { SqlStorage } from "@cloudflare/workers-types";
+// What each of the owner's agents and everyone below it spent, by quarter hour over the last DAYS UTC
+// days, kept on its listing row (migrations/listing-spend-row), and the team's the same way beside its
+// money (agent_spend_total). One row an agent, rolled forward in place: the step adds what the listing
+// rows heard since it last ran, and a read takes one row for the team and one for each lead.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import * as CreatorPath from "@githost/lib/creator-path";
 
 const DAY_MS = 86_400_000;
 const QUARTER_MS = 15 * 60_000;
 const QUARTERS = DAY_MS / QUARTER_MS;
-/** Days a row is kept: an agent's own usage is the record past them. */
-const KEEP_DAYS = 9;
-/** The team's row. */
-const TEAM = 0;
+/** Days a row keeps: an agent's own usage is the record past them. */
+const DAYS = 9;
+/** Quarters a row keeps. */
+const WINDOW = DAYS * QUARTERS;
 
 /** A UTC day's number. */
 const dayOf = (at: number): number => Math.floor(at / DAY_MS);
+
+/** DAYS days of quarter hours, micro-dollars, ending with the whole of day `through`. */
+interface Window {
+  readonly through: number;
+  readonly quarters: readonly number[];
+}
+
+const zeros = (n: number): number[] => new Array<number>(n).fill(0);
+
+/** A window as a row keeps it; an empty one ending `day` where it has none. */
+function windowOf(
+  through: number | null,
+  text: string | null,
+  day: number,
+): Window {
+  const q: unknown = text === null ? null : JSON.parse(text);
+  return through !== null && Array.isArray(q) && q.length === WINDOW
+    ? {
+        through,
+        quarters: q.map((n: unknown) => (typeof n === "number" ? n : 0)),
+      }
+    : { through: day, quarters: zeros(WINDOW) };
+}
+
+/** `w` ending with `day`: the days before its first fall out, and those after are empty. */
+function rolled(w: Window, day: number): Window {
+  const shift = day - w.through;
+  if (shift <= 0) return w;
+  if (shift >= DAYS) return { through: day, quarters: zeros(WINDOW) };
+  return {
+    through: day,
+    quarters: [
+      ...w.quarters.slice(shift * QUARTERS),
+      ...zeros(shift * QUARTERS),
+    ],
+  };
+}
+
+/** `microUsd` added to the quarter of `at`, rolled to its day if that's later. Older than kept: as it was. */
+function added(w: Window, microUsd: number, at: number): Window {
+  const r = rolled(w, dayOf(at));
+  const i = (DAYS - 1 - (r.through - dayOf(at))) * QUARTERS;
+  const q = Math.floor((at % DAY_MS) / QUARTER_MS);
+  if (i < 0) return r;
+  const quarters = [...r.quarters];
+  quarters[i + q] = (quarters[i + q] ?? 0) + microUsd;
+  return { through: r.through, quarters };
+}
+
+const sumOf = (w: Window): number => w.quarters.reduce((a, b) => a + b, 0);
+
+/** A window as its days, oldest first, each with its quarters. */
+function daysOf(
+  w: Window,
+): { readonly day: number; readonly quarters: readonly number[] }[] {
+  return Array.from({ length: DAYS }, (_, k) => ({
+    day: w.through - DAYS + 1 + k,
+    quarters: w.quarters.slice(k * QUARTERS, (k + 1) * QUARTERS),
+  }));
+}
+
+/** Write `w` to `accountId`'s listing row, with its sum. */
+function put(sql: SqlStorage, accountId: number, w: Window): void {
+  sql
+    .exec(
+      "UPDATE agent_listing SET spend_through = ?, spend_quarters = ?, spend_total = ? " +
+        "WHERE account_id = ? RETURNING account_id",
+      w.through,
+      JSON.stringify(w.quarters),
+      sumOf(w),
+      accountId,
+    )
+    .toArray();
+}
+
+/** Add `microUsd` at `at` to `accountId`'s row (read and written once). One with no row is let go. */
+function add(
+  sql: SqlStorage,
+  accountId: number,
+  microUsd: number,
+  at: number,
+): void {
+  const held = sql
+    .exec<{ through: number | null; quarters: string | null }>(
+      "SELECT spend_through AS through, spend_quarters AS quarters FROM agent_listing WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0];
+  if (held === undefined) return;
+  put(
+    sql,
+    accountId,
+    added(windowOf(held.through, held.quarters, dayOf(at)), microUsd, at),
+  );
+}
+
+/** Add `microUsd` at `at` to the team's window. */
+function addToTeam(sql: SqlStorage, microUsd: number, at: number): void {
+  const t = total(sql);
+  const w = added(team(t, dayOf(at)), microUsd, at);
+  sql
+    .exec(
+      "UPDATE agent_spend_total SET through = ?, quarters = ? RETURNING id",
+      w.through,
+      JSON.stringify(w.quarters),
+    )
+    .toArray();
+}
+
+/**
+ * Roll forward to `day` at most `limit` rows that spent within their days and haven't been rolled to it:
+ * the ones that stopped spending, whose sums would otherwise keep days gone by. Each such row is
+ * written once a day for at most DAYS days, then leaves the index. How many it rolled.
+ */
+function roll(sql: SqlStorage, day: number, limit: number): number {
+  const stale = sql
+    .exec<{ id: number; through: number; quarters: string | null }>(
+      "SELECT account_id AS id, spend_through AS through, spend_quarters AS quarters FROM agent_listing " +
+        "INDEXED BY agent_listing_spend_through WHERE spend_total > 0 AND spend_through < ? LIMIT ?",
+      day,
+      limit,
+    )
+    .toArray();
+  for (const r of stale)
+    put(sql, r.id, rolled(windowOf(r.through, r.quarters, day), day));
+  return stale.length;
+}
+
+/** A lead as a read shows it: its row's name, budget and window. */
+interface Lead {
+  readonly accountId: number;
+  readonly login: string;
+  readonly left: number | null;
+  readonly window: Window;
+}
+
+/**
+ * The `limit` agents at `depth` (0: made by a person) that spent most over their rows' days, most
+ * first. Rows not yet rolled since the day turned keep a day gone by in their sums for the minutes until
+ * the step reaches them, so the order can be a place or two out then; each window read is whole and
+ * true, and a read shows only the days asked of it.
+ */
+function leads(sql: SqlStorage, depth: number, limit: number): Lead[] {
+  return sql
+    .exec<{
+      id: number;
+      login: string;
+      spent: number | null;
+      budget: number | null;
+      allotted: number | null;
+      through: number | null;
+      quarters: string | null;
+    }>(
+      "SELECT account_id AS id, login, spent, budget, allotted, spend_through AS through, " +
+        "spend_quarters AS quarters FROM agent_listing INDEXED BY agent_listing_spend_lead " +
+        "WHERE length(path) = ? AND spend_total > 0 ORDER BY spend_total DESC LIMIT ?",
+      CreatorPath.SEGMENT * (depth + 2),
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      accountId: r.id,
+      login: r.login,
+      left:
+        r.spent === null || r.budget === null
+          ? null
+          : Math.max(0, r.budget - r.spent - (r.allotted ?? 0)),
+      window: windowOf(r.through, r.quarters, r.through ?? 0),
+    }));
+}
 
 /** A listing row with spend heard and not yet added. */
 interface Pending {
@@ -40,154 +214,6 @@ function clearPending(sql: SqlStorage, ids: readonly number[]): void {
         id,
       )
       .toArray();
-}
-
-const quartersOf = (text: string): number[] => {
-  const q: unknown = JSON.parse(text);
-  return Array.isArray(q) && q.length === QUARTERS
-    ? q.map((n) => (typeof n === "number" ? n : 0))
-    : new Array<number>(QUARTERS).fill(0);
-};
-
-/** Add `microUsd` to `accountId`'s quarter at `at` (its row read and written once): its day's total. */
-function add(
-  sql: SqlStorage,
-  accountId: number,
-  microUsd: number,
-  at: number,
-  leadsOf?: (held: Leads) => Leads,
-): number {
-  const day = dayOf(at);
-  const held = sql
-    .exec<{ quarters: string; leads: string | null }>(
-      "SELECT quarters, leads FROM agent_spend WHERE account_id = ? AND day = ?",
-      accountId,
-      day,
-    )
-    .toArray()[0];
-  const quarters =
-    held === undefined
-      ? new Array<number>(QUARTERS).fill(0)
-      : quartersOf(held.quarters);
-  const q = Math.floor((at - day * DAY_MS) / QUARTER_MS);
-  quarters[q] = (quarters[q] ?? 0) + microUsd;
-  const total = quarters.reduce((a, b) => a + b, 0);
-  sql
-    .exec(
-      "INSERT INTO agent_spend (account_id, day, quarters, total, leads) VALUES (?, ?, ?, ?, ?) " +
-        "ON CONFLICT (account_id, day) DO UPDATE SET quarters = excluded.quarters, " +
-        "total = excluded.total, leads = excluded.leads RETURNING account_id",
-      accountId,
-      day,
-      JSON.stringify(quarters),
-      total,
-      leadsOf === undefined
-        ? null
-        : JSON.stringify(leadsOf(readLeads(held?.leads ?? null))),
-    )
-    .toArray();
-  return total;
-}
-
-/** An agent and what it and everyone below it spent in a day. */
-type Lead = readonly [id: number, total: number];
-/** A day's leads by depth: made by a person, and made by one of those. */
-type Leads = readonly [readonly Lead[], readonly Lead[]];
-
-function readLeads(text: string | null): Leads {
-  const v: unknown = text === null ? null : JSON.parse(text);
-  const at = (i: number): Lead[] => {
-    const list: unknown = Array.isArray(v) ? v[i] : null;
-    return Array.isArray(list)
-      ? list.flatMap((e: unknown): Lead[] =>
-          Array.isArray(e) &&
-          typeof e[0] === "number" &&
-          typeof e[1] === "number"
-            ? [[e[0], e[1]]]
-            : [],
-        )
-      : [];
-  };
-  return [at(0), at(1)];
-}
-
-/**
- * The day's `limit` top spenders at each depth, with `moved` at their new totals. Exact, because a
- * day's totals only grow: one that was outside and hasn't moved is still below everyone kept.
- * When one kept leaves its depth, its place stays empty until the next spends.
- */
-function topOf(
-  held: Leads,
-  moved: ReadonlyMap<
-    number,
-    { readonly depth: number; readonly total: number }
-  >,
-  limit: number,
-): Leads {
-  const at = (depth: 0 | 1): Lead[] =>
-    [
-      ...held[depth].filter(([id]) => !moved.has(id)),
-      ...[...moved].flatMap(([id, m]): Lead[] =>
-        m.depth === depth ? [[id, m.total]] : [],
-      ),
-    ]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, limit);
-  return [at(0), at(1)];
-}
-
-/** Rows older than KEEP_DAYS, at most `limit` of them. */
-function prune(sql: SqlStorage, now: number, limit: number): void {
-  sql
-    .exec(
-      "DELETE FROM agent_spend WHERE (account_id, day) IN (SELECT account_id, day FROM agent_spend " +
-        "INDEXED BY agent_spend_day WHERE day < ? LIMIT ?) RETURNING account_id",
-      dayOf(now) - KEEP_DAYS,
-      limit,
-    )
-    .toArray();
-}
-
-/** The agents that spent most on `day`, by depth. */
-function leads(sql: SqlStorage, day: number): Leads {
-  return readLeads(
-    sql
-      .exec<{ leads: string | null }>(
-        "SELECT leads FROM agent_spend WHERE account_id = ? AND day = ?",
-        TEAM,
-        day,
-      )
-      .toArray()[0]?.leads ?? null,
-  );
-}
-
-/** The rows of `ids` from day `from` to `to`, as quarter arrays by id. */
-function rows(
-  sql: SqlStorage,
-  ids: readonly number[],
-  from: number,
-  to: number,
-): Map<number, { readonly day: number; readonly quarters: number[] }[]> {
-  const out = new Map<
-    number,
-    { readonly day: number; readonly quarters: number[] }[]
-  >();
-  if (ids.length === 0) return out;
-  for (const r of sql
-    .exec<{ id: number; day: number; quarters: string }>(
-      "SELECT account_id AS id, day, quarters FROM agent_spend WHERE account_id IN (" +
-        ids.map(() => "?").join(", ") +
-        ") AND day >= ? AND day <= ?",
-      ...ids,
-      from,
-      to,
-    )
-    .toArray()) {
-    const list = out.get(r.id) ?? [];
-    list.push({ day: r.day, quarters: quartersOf(r.quarters) });
-    out.set(r.id, list);
-  }
-  return out;
 }
 
 /** What one listing row adds to the team's money: what's left of its budget, and whether it has one. */
@@ -249,33 +275,92 @@ function began(sql: SqlStorage, at: number): void {
     .toArray();
 }
 
-function total(sql: SqlStorage): Money & { readonly since: number | null } {
+/** The team's row: its money, and its window as kept. */
+interface Total extends Money {
+  readonly since: number | null;
+  readonly through: number | null;
+  readonly quarters: string | null;
+}
+
+function total(sql: SqlStorage): Total {
   return sql
     .exec<{
       left: number;
       limited: number;
       unlimited: number;
       since: number | null;
-    }>("SELECT left, limited, unlimited, since FROM agent_spend_total")
+      through: number | null;
+      quarters: string | null;
+    }>(
+      "SELECT left, limited, unlimited, since, through, quarters FROM agent_spend_total",
+    )
     .one();
 }
 
-export type { Money, Pending };
+/** The team's window, from its row. */
+const team = (t: Total, day: number): Window =>
+  windowOf(t.through, t.quarters, day);
+
+/**
+ * listing-spend-row/2: the rows a day (agent_spend, account 0 the team's) become each agent's window
+ * ending today. What's older than DAYS days was the step's to let go. agent_spend stays, unwritten from
+ * here, so code from before this can still read what was spent up to it; a later migration drops it
+ * once the carry is checked against real Tenants. Rolled back past this and forward again, what older
+ * code added to agent_spend meanwhile isn't carried, since this has run: a few minutes' spend missing
+ * from the nine days, which is acceptable for what Home shows (each agent's own usage keeps it whole).
+ */
+function carry(storage: DurableObjectStorage): void {
+  const { sql } = storage;
+  const today = dayOf(Date.now());
+  const byId = new Map<number, Window>();
+  for (const r of sql
+    .exec<{ id: number; day: number; quarters: string }>(
+      "SELECT account_id AS id, day, quarters FROM agent_spend WHERE day > ? AND day <= ?",
+      today - DAYS,
+      today,
+    )
+    .toArray()) {
+    const held = byId.get(r.id) ?? { through: today, quarters: zeros(WINDOW) };
+    const q: unknown = JSON.parse(r.quarters);
+    if (!Array.isArray(q)) continue;
+    const quarters = [...held.quarters];
+    const from = (DAYS - 1 - (today - r.day)) * QUARTERS;
+    q.forEach((n: unknown, i) => {
+      if (typeof n === "number" && i < QUARTERS) quarters[from + i] = n;
+    });
+    byId.set(r.id, { through: today, quarters });
+  }
+  for (const [id, w] of byId)
+    if (id === 0)
+      sql.exec(
+        "UPDATE agent_spend_total SET through = ?, quarters = ?",
+        w.through,
+        JSON.stringify(w.quarters),
+      );
+    else put(sql, id, w);
+}
+
+export type { Lead, Money, Pending, Total, Window };
 export {
+  DAYS,
   DAY_MS,
   NO_MONEY,
   QUARTER_MS,
-  TEAM,
   add,
+  addToTeam,
+  added,
   began,
+  carry,
   clearPending,
   dayOf,
+  daysOf,
   leads,
   moneyOf,
   moveMoney,
-  prune,
-  rows,
+  roll,
+  rolled,
   selectPending,
-  topOf,
+  team,
   total,
+  windowOf,
 };

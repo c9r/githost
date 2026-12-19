@@ -47,7 +47,6 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) =>
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name));
 ---
 <Layout title={`Edit ${tag} · Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: repo, openPulls: found.openPulls }}>
-  <p class="small"><a href={releasesPath(name)}>← Releases</a></p>
   <PageHeader title={`Edit ${state.opened?.draft === true ? "draft " : ""}${tag}`} />
   <ReleaseForm {...state} branches={branches} tags={tags} cancel={state.gone === true ? releasesPath(name) : releasePath(name, tag)} posted={posted} />
 </Layout>

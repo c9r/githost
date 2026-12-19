@@ -16,6 +16,7 @@ import {
   orgPath,
   orgPeoplePath,
   orgAgentsPath,
+  orgAgentsSettingsPath,
   orgSettingsPath,
   ownerProjectsPath,
   runnersPath,
@@ -590,6 +591,7 @@ export function repoSettingsNav(
 export type OrgSettingsKey =
   | "general"
   | "member-privileges"
+  | "agents"
   | "issue-types"
   | "runners"
   | "audit-log"
@@ -618,6 +620,14 @@ export function orgSettingsNav(
       label: "Member privileges",
       icon: "people",
       href: at("/member-privileges"),
+      enabled: true,
+      group: "Access",
+    },
+    {
+      key: "agents",
+      label: "Agents",
+      icon: "cpu",
+      href: orgAgentsSettingsPath(org),
       enabled: true,
       group: "Access",
     },
