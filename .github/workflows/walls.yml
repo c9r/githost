@@ -48,10 +48,6 @@ jobs:
         run: |
           npm install -g "$(grep -o '@anthropic-ai/claude-code@[0-9.]*' crates/githostd/Dockerfile | head -1)"
           claude --version
-      - name: Clippy
-        run: cargo clippy --locked -p githostd --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --locked -p githostd
       - name: Sandbox
         if: runner.os == 'Linux'
         run: |
@@ -70,6 +66,12 @@ jobs:
             }).listen(7979);'
           echo "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' relay) githost.test" | sudo tee -a /etc/hosts
           echo "WALLS_GITHOST=http://githost.test:7979" >> "$GITHUB_ENV"
+      - name: Tests
+        if: "!cancelled()"
+        run: cargo test --locked -p githostd
       - name: Walls
         if: "!cancelled()"
         run: cargo test --locked -p githostd --test walls -- --ignored --nocapture
+      - name: Clippy
+        if: "!cancelled()"
+        run: cargo clippy --locked -p githostd --all-targets -- -D warnings

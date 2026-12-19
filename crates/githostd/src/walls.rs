@@ -141,6 +141,16 @@ impl Walls {
                 }
             }
         }
+        // Linux shows every process's environment there, another session's key to its token
+        // included, and the files it has open and the folder it's in. Only these: the sandbox
+        // takes the rules too, and much of what runs in it reads the rest of /proc.
+        if cfg!(target_os = "linux") {
+            paths.extend(
+                ["environ", "cmdline", "cwd", "root", "fd", "task"]
+                    .iter()
+                    .map(|n| format!("/proc/*/{n}")),
+            );
+        }
         paths.iter().map(|p| format!("Read(/{p})")).collect()
     }
 
@@ -246,12 +256,18 @@ fn all_but(name: &str) -> Vec<String> {
     out
 }
 
+/// How long the guard may take, and how long Claude Code waits for it: longer, so it's always the
+/// guard that gives up, which refuses the call.
+const GUARD_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+const HOOK_SECS: u64 = 600;
+
 /// The settings' hook: asks `githostd guard` before every tool call. Claude Code goes on with the
 /// call when a hook fails in any way but exiting 2, so every failure is made that.
 pub fn hooks(exe: &str, rules: &str) -> Value {
     json!({ "PreToolUse": [{ "hooks": [{
         "type": "command",
-        "command": format!("{exe} guard --rules {rules} || exit 2")
+        "command": format!("{exe} guard --rules {rules} || exit 2"),
+        "timeout": HOOK_SECS
     }] }] })
 }
 
@@ -317,6 +333,12 @@ pub fn sandbox_works(_env: &[(String, String)]) -> Result<(), String> {
 /// `githostd guard --rules <file>`: the call Claude Code is about to make, on stdin. 0 lets it
 /// go on; 2 refuses it, with why on stderr, which the model reads.
 pub fn guard(rules: &Path, call: &[u8]) -> Result<(), String> {
+    // Claude Code goes on with a call whose hook it has stopped waiting for, so this gives up first.
+    std::thread::spawn(|| {
+        std::thread::sleep(GUARD_LIMIT);
+        eprintln!("githostd couldn't check this call in time");
+        std::process::exit(2);
+    });
     let walls: Walls = std::fs::read(rules)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))

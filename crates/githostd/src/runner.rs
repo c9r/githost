@@ -1957,6 +1957,16 @@ impl Runner {
                 files: &dir,
                 exe: &self.exe,
             });
+            // There before the session is, so a Mac's disk, which takes `.CLAUDE` for `.claude`,
+            // has only the one that can't be written.
+            let own = |e: std::io::Error| format!("{}: {e}", s.workdir.display());
+            if s.workdir.join(".claude").symlink_metadata().is_err() {
+                std::fs::create_dir_all(s.workdir.join(".claude")).map_err(own)?;
+            }
+            if s.workdir.join(".mcp.json").symlink_metadata().is_err() {
+                std::fs::write(s.workdir.join(".mcp.json"), "{\"mcpServers\":{}}\n")
+                    .map_err(own)?;
+            }
             let f = dir.join("walls.json");
             crate::util::write_private(&f, &serde_json::to_vec_pretty(&w).unwrap())
                 .map_err(|e| format!("{}: {e}", f.display()))?;
