@@ -131,6 +131,14 @@ async function verifyRunner(
   return response.json<Runner.Verified>();
 }
 
+/** `POST /runner/leave`: the runner's credential (`access.token`) removes its own runner. */
+async function leaveRunner(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/runner/leave", null);
+}
+
 /** `POST /runner/container`: the engine's claim for a container (`access.token`) to runner claims. */
 async function verifyContainer(
   access: Client.AccountAccess,
@@ -186,6 +194,7 @@ export {
   setRunnerCapacity,
   removeRunner,
   verifyRunner,
+  leaveRunner,
   verifyContainer,
   startSecrets,
   pickRunner,
