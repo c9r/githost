@@ -74,6 +74,7 @@ import type * as Pulls from "@githost/repo/pulls";
 import type * as PullsClient from "@githost/repo/pulls-client";
 import type {
   Feed,
+  Listing,
   Places,
   Reach,
   Timeline,
@@ -2012,7 +2013,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       tables: [{ name: "refs", columns: ["name"], rows: 1, ids: {} }],
       packs: [{ key: "{key}/p.pack", r2: "r501/p.pack", bytes: 4, objects: 1 }],
       prefixes: [],
+      unlisted: {},
       not_exported: {},
+      unlisted: {},
     };
     if (s.method === "POST") return { status: 201, body: manifest };
     if (s.method === "DELETE") return { status: 200, body: {} };
@@ -2301,6 +2304,45 @@ async function fakeTenant(
   failures: { left: number },
   granted: readonly number[] = [],
 ): Promise<Answer> {
+  // The owner's listing rows (MECHANISMS.md §1): scout, made by mona, nothing known of its run yet.
+  if (s.method === "GET" && s.path.startsWith("/agents/listing?"))
+    return {
+      status: 200,
+      body: {
+        agents: [
+          {
+            accountId: 2 ** 40 + 77,
+            login: "scout",
+            name: "Scout",
+            createdAt: Date.UTC(2026, 11, 1),
+            path:
+              (101).toString(16).padStart(16, "0") +
+              (2 ** 40 + 77).toString(16).padStart(16, "0"),
+            depth: 0,
+            creatorId: 101,
+            headId: 101,
+            created: 0,
+            revokedAt: null,
+            run: { state: "none", since: null, session: null },
+            goal: null,
+            stop: null,
+            spend: null,
+            choice: {
+              model: null,
+              effort: null,
+              modelsAllowed: null,
+              effortMax: null,
+            },
+            status: null,
+            changedAt: 0,
+            readyForYou: false,
+            statusWithheld: true,
+            creatorLeft: false,
+          },
+        ],
+        next: null,
+      } satisfies Listing.Page,
+    };
   // What each of an owner's agents reaches and did (its feed): each asked for, 2 repositories.
   if (s.method === "GET" && s.path.startsWith("/feed/agents?ids="))
     return {
@@ -2327,8 +2369,6 @@ async function fakeTenant(
               by: null,
               at: Date.UTC(2026, 11, 3),
             },
-            status: null,
-            statusWithheld: true,
           })),
       } satisfies Feed.AgentsAnswer,
     };

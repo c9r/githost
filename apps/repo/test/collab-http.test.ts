@@ -57,6 +57,12 @@ interface Fakes {
   readonly calls: string[];
   /** What the fake Inbox was delivered: `<accountId> <reason or look>`, in order. */
   readonly told: string[];
+  /** Each delivery that asks a review of its reader ("1"), or takes the ask back ("0"). */
+  readonly reviews: {
+    readonly accountId: number;
+    readonly review: string;
+    readonly event: string;
+  }[];
   readonly ports: Repo.Ports;
   /** Set to make the Tenant's team expansion throw. */
   readonly failing: { teams: boolean };
@@ -64,7 +70,7 @@ interface Fakes {
 
 function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
-  /** The owner org's teams by slug, read at each call as a live Tenant would answer. */
+  /** The owner org's teams by slug (or, asked to review, by id), read at each call as a live Tenant would answer. */
   teams: ReadonlyMap<string, readonly number[]> = new Map(),
   /** An account's collaborator grant's ref patterns, when it has one. */
   scoped: ReadonlyMap<number, readonly string[]> = new Map(),
@@ -75,10 +81,12 @@ function fakes(
 ): Fakes {
   const calls: string[] = [];
   const told: string[] = [];
+  const reviews: Fakes["reviews"][number][] = [];
   const failing = { teams: false };
   return {
     calls,
     told,
+    reviews,
     failing,
     ports: {
       beacon: NO_BEACON,
@@ -155,12 +163,13 @@ function fakes(
         teamIds: async () => [],
         owns: async () => false,
         issueTypes: async () => [],
-        expandTeams: async (_t, slugs, _actor, after) => {
+        expandTeams: async (_t, slugs, _actor, after, teamId) => {
           calls.push(
-            `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
+            `expandTeams ${teamId === undefined ? slugs.join(",") : "#" + String(teamId)}${after === 0 ? "" : " after " + String(after)}`,
           );
           if (failing.teams) throw new Error("the Tenant is down");
-          const all = [...new Set(slugs.flatMap((l) => teams.get(l) ?? []))]
+          const named = teamId === undefined ? slugs : ["#" + String(teamId)];
+          const all = [...new Set(named.flatMap((l) => teams.get(l) ?? []))]
             .filter((id) => id > after)
             .sort((x, y) => x - y);
           const members = all.slice(0, 100);
@@ -187,10 +196,13 @@ function fakes(
       inbox: {
         deliver: async (a, b) => {
           for (const e of b.events)
-            if (e.type === "inbox/delivery")
-              told.push(
-                `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
-              );
+            if (e.type === "inbox/delivery") {
+              const { look, reason, state, event } = e.delivery;
+              told.push(`${String(a)} ${look ? "look" : (reason ?? "look")}`);
+              const review = state?.now["review"];
+              if (review !== undefined)
+                reviews.push({ accountId: a, review, event });
+            }
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
       },
@@ -721,6 +733,61 @@ describe("team mentions over HTTP", () => {
         ),
       ].sort(),
     );
+  });
+
+  it("asks each member of a team a review is asked of, and takes it back, but from no one also asked by name", async () => {
+    const big = Array.from({ length: 130 }, (_, i) => 5000 + i);
+    // The author is on the team, and so is an assignee, whom the event tells of itself too.
+    const f = fakes(
+      new Map([[OWNER, "admin"]]),
+      new Map([["#7", [OWNER, MEMBER, OTHER, ...big]]]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    expect(opened.status).toBe(201);
+    const n = String((opened.body as Pulls.Stored).issue.number);
+    const assigned = await call(stub, OWNER, "PATCH", "/issues/" + n, {
+      assignees: [OTHER],
+    });
+    expect(assigned.status).toBe(200);
+    const reviewers = "/pulls/" + n + "/requested_reviewers";
+    await call(stub, OWNER, "POST", reviewers, { reviewers: [MEMBER] });
+    const drain = async (): Promise<void> => {
+      for (let i = 0; i < 40 && (await runDurableObjectAlarm(stub)); i++);
+    };
+    await drain();
+    const heard = (review: string): number[] =>
+      f.reviews
+        .filter((r) => r.review === review)
+        .map((r) => r.accountId)
+        .toSorted((x, y) => x - y);
+    const sorted = (ids: readonly number[]): number[] =>
+      ids.toSorted((x, y) => x - y);
+    expect(heard("1")).toEqual([MEMBER]);
+
+    f.reviews.length = 0;
+    f.told.length = 0;
+    const asked = await call(stub, OWNER, "POST", reviewers, { teams: [7] });
+    expect(asked.status).toBe(200);
+    await drain();
+    expect(heard("1")).toEqual(sorted([MEMBER, OTHER, ...big]));
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toHaveLength(2);
+    // The assignee hears both, each an event of its own, or their Inbox would drop the second.
+    expect(f.told.filter((t) => t.startsWith(String(OTHER) + " "))).toEqual([
+      `${String(OTHER)} assign`,
+      `${String(OTHER)} review_requested`,
+    ]);
+    expect(f.reviews.every((r) => r.event.endsWith(":team"))).toBe(true);
+
+    // Withdrawn from the team, the one asked by name is still asked.
+    f.reviews.length = 0;
+    await call(stub, OWNER, "DELETE", reviewers, { teams: [7] });
+    await drain();
+    expect(heard("0")).toEqual(sorted([OTHER, ...big]));
   });
 
   it("goes ahead when a team can't be expanded, and tells it once it can; asks nothing in an agent's repository", async () => {

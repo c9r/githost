@@ -116,12 +116,14 @@ interface TenantPort {
    * `POST /reach/teams/expand`: whom at most MAX_MENTION_TEAMS of an org's teams hold between them,
    * as they stand, the page past account `after` (0: the first), in one call, for a writer who is
    * the org's member (none for anyone else). An unknown slug is left out. Notify's team mentions.
+   * With `teamId`, that team's in place of the slugs', whoever the actor: notify's team asked to review.
    */
   expandTeams(
     orgId: Repo.AccountId,
     slugs: readonly string[],
     actorId: Repo.AccountId,
     after: number,
+    teamId?: number,
   ): Promise<Reach.TeamsExpandAnswer>;
   /** `POST /reach/members/which`: whether this account is an owner of the organization, as it stands. */
   owns(orgId: Repo.AccountId, accountId: Repo.AccountId): Promise<boolean>;

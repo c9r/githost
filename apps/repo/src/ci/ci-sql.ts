@@ -4,6 +4,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { JobPerms } from "@githost/lib/claims";
 import type { Migration } from "@githost/lib/migrate";
+import cancelWhy0001 from "../../migrations/cancel-why/0001-cancel-why.sql";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
 import migration0002 from "../../migrations/ci/0002-runs.sql";
 import migration0003 from "../../migrations/ci/0003-dispatches.sql";
@@ -33,7 +34,6 @@ import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
 import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
 import migration0029 from "../../migrations/ci/0029-job-size.sql";
-import migration0030 from "../../migrations/ci/0030-cancel-why.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -75,7 +75,8 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
   { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
   { aspect: "ci", version: 29, name: "job-size", sql: migration0029 },
-  { aspect: "ci", version: 30, name: "cancel-why", sql: migration0030 },
+  // Columns of ci_runs: an aspect of its own, after the table it adds to.
+  { aspect: "cancel-why", version: 1, name: "cancel-why", sql: cancelWhy0001 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */

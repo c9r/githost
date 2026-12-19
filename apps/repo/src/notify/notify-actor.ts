@@ -59,6 +59,7 @@ async function receiveTeamPage(
       message.slugs,
       event.actor.accountId,
       message.after,
+      message.teamId,
     );
   } catch (error) {
     const tries = message.tries + 1;

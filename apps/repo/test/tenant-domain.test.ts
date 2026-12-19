@@ -9543,8 +9543,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           shared: [],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
@@ -9592,8 +9590,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           ],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
@@ -10174,6 +10170,16 @@ describe("team mentions, expanded live", () => {
       members: [],
       next: null,
     });
+    // A team asked to review expands by its id, whoever may ask for one on the repository.
+    const byId = { slugs: [], teamId: Number(core), actorId: A.stranger };
+    expect(await ok(t(), "POST", "/reach/teams/expand", notify, byId)).toEqual({
+      members: [A.member],
+      next: null,
+    });
+    expect(
+      (await call(t(), "POST", "/reach/teams/expand", as("person"), byId))
+        .status,
+    ).toBe(401);
   });
 
   it("answers whom the teams hold between them, 100 a page and each once, and refuses more than 10 teams", async () => {

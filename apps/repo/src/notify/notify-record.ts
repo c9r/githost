@@ -13,6 +13,7 @@ import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
@@ -39,6 +40,16 @@ function namedOf(event: Events.Val): number | null {
   const p = event.payload;
   const n = event.type.endsWith("assigned") ? p.assignee : p.reviewer;
   return typeof n === "number" ? n : null;
+}
+
+/** The team an event asks to review, or no longer does. */
+function teamAskedOf(event: Events.Val): number | null {
+  const { team } = event.payload;
+  return (event.type === "pulls.review_requested" ||
+    event.type === "pulls.review_request_removed") &&
+    typeof team === "number"
+    ? team
+    : null;
 }
 
 /** Whom an event's text mentions; for an edit, only whom it newly names (its payload's `named`). */
@@ -243,11 +254,13 @@ function recordFile(
 
 interface TeamPageMessage {
   readonly type: "notify/team-page";
-  /** The event that mentions the teams, by its seq in the log. */
+  /** The event that mentions the teams, or names one, by its seq in the log. */
   readonly seq: number;
   /** The organization whose teams they are: the repository's owner when it was written. */
   readonly orgId: number;
   readonly slugs: readonly string[];
+  /** The one team the event asks to review (or no longer does), in place of the slugs. */
+  readonly teamId?: number;
   /** Everyone up to this account has been told. */
   readonly after: number;
   /** Failures in a row at this page. */
@@ -356,6 +369,16 @@ function record(
       ...rest,
       tries: 0,
     });
+  const teamId = teamAskedOf(event);
+  if (teamId !== null)
+    enqueueTeamPage(context.sql, {
+      seq: event.seq,
+      orgId: context.entity.ownerId,
+      slugs: [],
+      teamId,
+      after: 0,
+      tries: 0,
+    });
   if (event.subject.kind === "file") {
     recordFile(context, event, outbox, null);
     return;
@@ -437,7 +460,10 @@ function recordRun(
     });
 }
 
-/** A later page of the teams `event` mentions: tells those of `members` nothing else told. */
+/**
+ * A page of the teams `event` mentions, telling those of `members` nothing else told; or of the team
+ * it asks to review, telling each as if it named them.
+ */
 function recordTeamPage(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
@@ -449,7 +475,7 @@ function recordTeamPage(
 
 /**
  * Which of an event's people a pass tells: everyone with its first page of participants (`all`), a
- * later page of a mentioned team's members (`team`), or a later page of participants.
+ * page of a team's members (`team`: one it mentions, or asks to review), or a later page of participants.
  */
 type Pass =
   | { readonly kind: "all" }
@@ -565,14 +591,29 @@ function deliver(
   if (row === undefined) return;
   const named = namedOf(event);
   const told = toldOf(event);
-  const teamMentions =
-    pass.kind === "team"
+  const asksTeam = pass.kind === "team" && teamAskedOf(event) !== null;
+  // Withdrawn from the team, a review asked of a member by name still stands.
+  const byName = new Set(
+    asksTeam && event.type === "pulls.review_request_removed"
+      ? PullsSql.selectReviewers(sql, number).accounts
+      : [],
+  );
+  const teamAsked = asksTeam ? pass.members.filter((m) => !byName.has(m)) : [];
+  const isNamed = (accountId: number): boolean =>
+    accountId === named || teamAsked.includes(accountId);
+  const teamMentions = asksTeam
+    ? []
+    : pass.kind === "team"
       ? pass.members
       : pass.kind === "all"
         ? (event.teamMentions?.members ?? [])
         : [];
   const only: Inbox.Reason | null =
-    pass.kind === "team" ? "team_mention" : null;
+    pass.kind !== "team"
+      ? null
+      : asksTeam
+        ? "review_requested"
+        : "team_mention";
   // Its subscribers hear it while it's open, and hear it close (subscriptions stop there).
   const page =
     pass.kind !== "team" &&
@@ -598,6 +639,7 @@ function deliver(
       ...assignees,
     ]),
     teamMentions,
+    teamAsked,
     named,
     handedBack: event.payload.handedFrom !== undefined,
     told,
@@ -611,7 +653,11 @@ function deliver(
   const last = page.at(-1);
   if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
     enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
-  const base = itemDelivery(entity, event, row, number);
+  const item = itemDelivery(entity, event, row, number);
+  // Told by its team as well as by the event itself (an assignee, say), both reach an Inbox.
+  const base: Inbox.Delivery = asksTeam
+    ? { ...item, event: item.event + ":team" }
+    : item;
   const change = NotifyState.subjectChange(sql, event, row);
   const stateOf = (
     accountId: number,
@@ -621,7 +667,7 @@ function deliver(
       event,
       base.event,
       change,
-      accountId === named
+      isNamed(accountId)
         ? NotifyState.namedChange(event.type)
         : NotifyState.UNCHANGED,
       reason,
@@ -642,8 +688,14 @@ function deliver(
         state: stateOf(accountId, reason),
         reach: choiceFor(event, accountId),
         asked:
-          NotifyAsked.asked(sql, event, row, reason, accountId === named) ??
-          (mayAsk.has(accountId) ? edited : null),
+          NotifyAsked.asked(
+            sql,
+            event,
+            row,
+            reason,
+            accountId === named,
+            teamAsked.includes(accountId),
+          ) ?? (mayAsk.has(accountId) ? edited : null),
       },
     });
   }

@@ -46,11 +46,13 @@ function asked(
   row: IssuesSql.IssueRow,
   reason: Inbox.Reason,
   named: boolean,
+  /** Told as a member of the team the event asks. */
+  byTeam: boolean,
 ): Inbox.Asked | null {
   const mentioned = reason === "mention" || reason === "team_mention";
-  if (!named && !mentioned) return null;
+  if (!named && !byTeam && !mentioned) return null;
   const by = event.actor?.accountId ?? null;
-  if (!named && reason === "team_mention")
+  if (byTeam || (!named && reason === "team_mention"))
     return {
       from: "",
       by,

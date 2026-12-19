@@ -28,6 +28,8 @@ interface RecipientsInput {
   readonly unsubscribed: ReadonlySet<number>;
   /** The members of the teams it mentions: told only where nothing else tells them. */
   readonly teamMentions: readonly number[];
+  /** The members of the team the event names (asked to review, or no longer): as if each were named. */
+  readonly teamAsked?: readonly number[];
   /** The account the event names: an assigned account, or a requested reviewer. */
   readonly named: number | null;
   /**
@@ -172,6 +174,10 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     if (out.get(id) !== "mention") out.delete(id);
   if (input.named !== null && namedReason !== undefined)
     out.set(input.named, namedReason);
+  // The author is never asked to review their own.
+  if (namedReason !== undefined)
+    for (const m of input.teamAsked ?? [])
+      if (m !== input.authorId) out.set(m, namedReason);
   for (const m of input.teamMentions)
     if (!out.has(m)) out.set(m, "team_mention");
   const handedToActor =
