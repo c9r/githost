@@ -257,9 +257,10 @@ directly in `issues/<slug>/` is a comment on it, `issues/<slug>/<date>-<author>.
 A README there is a comment too. The rule is read at the tip alone. A folder with no issue file
 beside it holds issues, as any subfolder does, and gains or loses its comments when that file is
 added or removed. githost's own delete removes the issue and its folder together. A comment needs no
-front matter. Who wrote it and when come from the commit that added the file: its author, and the
-agent that pushed it where githost witnessed the push (`pushed_by`). The `<author>` in a name is for
-people reading the tree and is never trusted. When the index's bounded history walk doesn't find
+front matter. Its author is the account githost saw push the commit that added the file, followed
+through a rebase githost made. The commit's own author line is kept beside it, as a claim, where it
+names someone else; with no push on record, the author is `ghost` and the line is only a claim. The
+`<author>` in a name is for people reading the tree and is never trusted. When the index's bounded history walk doesn't find
 that commit, `author` is null: unknown, never guessed from another commit.
 
 **Order.** By the file name's date prefix (`YYYY-MM-DD`, a real date). Within one date, by when
@@ -538,7 +539,8 @@ through them too), so a client can view, close, reopen and comment on one by its
 - `GET /issues/<n>` answers GitHub's issue JSON from the index: the title, the opening's text as
   `body`, state, labels, assignees and comment count from the file, `html_url` its page, and
   `githost: {path, branch}` naming it (`branch` null on the default branch), with
-  `truncated: true` when the text is past 16 KiB and the file has the rest. `assignees` are the
+  `truncated: true` when the text is past 16 KiB and the file has the rest, and `claimed_author`,
+  the name its commit gives, when that isn't who pushed it (`user`). `assignees` are the
   accounts the file names; a name with no account here isn't one. A file has no milestone,
   reactions or lock: setting one is a 422.
 - `GET /issues/<n>/comments` answers its comment files, oldest first, a page at a time, each with
