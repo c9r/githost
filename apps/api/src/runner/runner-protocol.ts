@@ -10,7 +10,7 @@
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
 //   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
 //                                                                  until: asleep on a Claude limit till then (ms)
-//   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
+//   POST /api/runner/report {sessions, folders, disk_free, budgets, conditions} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
@@ -627,6 +627,10 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
     budgets: b["budgets"] === true,
+    // What stands on the computer (its queue keeps the first few, each cut to a sentence).
+    conditions: Array.isArray(b["conditions"])
+      ? b["conditions"].filter((c): c is string => typeof c === "string")
+      : [],
   };
 }
 
