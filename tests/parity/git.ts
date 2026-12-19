@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:659",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:654",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:615",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:610",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:599",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:594",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -4039,7 +4039,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/api/v3-repos.ts:165",
     check: "Create: description string <= 350 chars.",
-    system: "apps/repo/src/repo/repo-messages.ts:237",
+    system: "apps/repo/src/repo/repo-messages.ts:244",
     anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
     status: "same",
     how: "[G-rest-60] SYSTEM counts code points, MAIN UTF-16 units; immaterial.",
@@ -4630,7 +4630,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:398",
+    system: "apps/repo/src/repo/repo-messages.ts:405",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",

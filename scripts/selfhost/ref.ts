@@ -103,7 +103,8 @@ export function contains(
  * own branch (--ref) while it lands, but not with a migration the branch doesn't have as it is: every
  * object that runs one keeps it, under a number the branch may later give other SQL, and nothing brings
  * it back. So a commit on the branch passes, and one off it passes only if each of its migration files is
- * on the branch byte for byte. Fetches the branch first, so a commit that landed since the clone counts.
+ * on the branch byte for byte, and each code migration (codeMigrationsIn) is there by file, number and
+ * name. A code migration's body isn't compared. Fetches the branch first, so a commit that landed since the clone counts.
  */
 export function branchProblem(
   git: Git,
@@ -127,7 +128,11 @@ export function branchProblem(
   ]);
   if (off.code !== 0)
     return `can't tell which of ${sha.slice(0, 12)}'s migrations origin's ${branch} has (${off.err.split("\n").at(-1) ?? "git diff failed"}).`;
-  const paths = off.out.split("\n").filter((p) => p !== "");
+  const onTip = new Set(codeMigrationsIn(git, tip));
+  const paths = [
+    ...off.out.split("\n").filter((p) => p !== ""),
+    ...codeMigrationsIn(git, sha).filter((m) => !onTip.has(m)),
+  ];
   if (paths.length === 0) return undefined;
   return `${sha.slice(0, 12)} isn't on origin's ${branch}, and carries migrations ${branch} doesn't have as they are: ${paths.join(", ")}. Every object that runs one keeps it, so it goes out only from ${branch}: land it there and deploy that. (--branch names another branch, for an instance that runs one.)`;
 }

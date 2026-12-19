@@ -284,6 +284,21 @@ void describe("off the branch", () => {
       /apps\/repo\/migrations\/feed\/0002-gone\.sql/,
     );
   });
+  void it("refuses one off main that adds a code migration main lacks, naming it", () => {
+    sh(origin, "checkout", "-q", "-b", "code-migration", fix);
+    put(
+      origin,
+      "apps/repo/src/feed/feed-sql.ts",
+      'const m = [\n  { aspect: "feed", version: 3, name: "carry", run: carry },\n];\n',
+    );
+    const coded = commit(origin, "a code migration");
+    sh(origin, "checkout", "-q", "main");
+    sh(clone, "fetch", "-q", "origin", "code-migration");
+    assert.match(
+      branchProblem(git, coded, "main") ?? "",
+      /apps\/repo\/src\/feed\/feed-sql\.ts#feed\/3-carry/,
+    );
+  });
   void it("says it can't tell when the branch isn't there", () => {
     assert.match(branchProblem(git, fix, "no-such") ?? "", /can't tell/);
   });
