@@ -207,12 +207,21 @@ it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 ### When githost finds one of its own tokens
 
 githost looks for its own tokens (they start `ghp_`, `gho_`, `ghu_`, `ghr_`, `ghc_`, `gha_` or `ghn_`
-and end with a version and an account number) where they shouldn't be, and ends them itself:
+and end with a version and an account number) where they shouldn't be. It refuses or hides every one, and
+ends the live ones itself, except two kinds:
+
+- **A computer's key** (`ghn_`) goes on working, because ending it would cut off every agent on that
+  computer. End it yourself by [taking the computer off githost](agents.md): stop `githostd run`, then
+  run `githostd leave` there. If you can't get to the computer, remove it on its page under
+  **Settings › Where agents run**.
+- **A connected app's one-time code** (`ghc_`) isn't ended: it works once, within a minute of being made.
+
+Where it looks:
 
 - **In a push.** This is GitHub's push protection. A push that holds one, in any file, file name or
   commit message, is refused whole and nothing of it is kept. The refusal is worded as GitHub's: `GH013`,
   "push declined due to repository rule violations", and a block for each token with its commit and
-  `path:line`. It never says whose token it is or whether it works. If it's live, it's being revoked.
+  `path:line`. It never says whose token it is or whether it works.
   Take it out of those commits (rewrite them), then push again.
 
   If it's a test fixture or isn't a real token, follow the URL under its block
@@ -224,13 +233,13 @@ and end with a version and an account number) where they shouldn't be, and ends 
 
   A repository's administrators can turn push protection off under **Settings › Code security**, or with
   `security_and_analysis` (below). Then a push holding a token goes through, and the token is still
-  revoked. Whether you allowed a token or push protection is off, a push holding one lands only once its
+  ended as above. Whether you allowed a token or push protection is off, a push holding one lands only once its
   revocation is on its way, and a push holding more than 32 of them is always refused.
 
 - **In anything else written to a repository:** a commit made through the API (`commit_files`, the
   contents API, an applied suggestion), a merge or squash githost writes (its message), a fork's sync,
   and an object made through the git database API. The write is refused the same way, says where the
-  token is, and nothing of it is kept. If it's live, it's being revoked.
+  token is, and nothing of it is kept.
 - **In an agent's session transcript.** The token's secret is written over with `*` before the transcript is kept. A
   token of anyone outside the agent's own people (its person and the chain that made it) is revoked at
   once. The agent's own, and its people's, stay working, since an agent shows its own token in its work.

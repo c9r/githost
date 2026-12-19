@@ -1,6 +1,6 @@
 ---
 /**
- * One project's changes in Latest changes, by author: the author's mark in a gutter, the name, then
+ * One project's changes in Latest changes, by author as git names them (and who pushed them, where that's someone else): the author's mark in a gutter, the name, then
  * their changes hanging under it. A run of merges reads as one row ("merged a, b, c"). One change
  * is one line, the change first ("seed · ada · 1 min ago"), not three lines for one commit.
  */
@@ -20,8 +20,10 @@ const { repo, rows, where = () => null } = Astro.props;
 // Each person's rows, never empty: the first names them.
 const people = new Map<string, [RecordActivity, ...RecordActivity[]]>();
 for (const r of rows) {
-  const had = people.get(whoName(r.author));
-  people.set(whoName(r.author), had === undefined ? [r] : [...had, r]);
+  // An author and whoever else pushed their commits: one person's own pushes and those relayed are told apart.
+  const key = `${whoName(r.author)}\n${r.pushedBy === undefined ? "" : whoName(r.pushedBy)}`;
+  const had = people.get(key);
+  people.set(key, had === undefined ? [r] : [...had, r]);
 }
 const merged = (rows: RecordActivity[]) =>
   rows.filter((r) => r.merge).map((r) => /Merge (?:remote-tracking )?branch '(?:origin\/)?(?:project\/)?([^']+)'/.exec(r.subject)?.[1] ?? r.sha.slice(0, 7));
@@ -33,11 +35,11 @@ const merged = (rows: RecordActivity[]) =>
       {mine.length === 1 && !mine[0].merge ? (
         <p class="change-body change-one">
           <a href={commitPath(repo, mine[0].sha)}>{mine[0].subject || short(mine[0].sha)}</a>
-          <span class="small muted"> · <Who name={whoName(mine[0].author)} kind={mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} /> · <Time at={Date.parse(mine[0].date)} />{where(mine[0].branch) && <> · on {where(mine[0].branch)}</>}</span>
+          <span class="small muted"> · <Who name={whoName(mine[0].author)} kind={mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />{mine[0].pushedBy !== undefined && <>, pushed by <Who name={whoName(mine[0].pushedBy)} kind={mine[0].pushedBy.kind} forWhom={mine[0].pushedBy.owner ?? undefined} link={false} mark={false} /></>} · <Time at={Date.parse(mine[0].date)} />{where(mine[0].branch) && <> · on {where(mine[0].branch)}</>}</span>
         </p>
       ) : (
       <div class="change-body">
-      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />
+      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />{mine[0].pushedBy !== undefined && <span class="small muted"> · pushed by <Who name={whoName(mine[0].pushedBy)} kind={mine[0].pushedBy.kind} forWhom={mine[0].pushedBy.owner ?? undefined} link={false} mark={false} /></span>}
       <ul class="change-rows">
         {mine.filter((r) => !r.merge).map((r) => (
           <li>

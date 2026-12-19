@@ -157,6 +157,16 @@ function places(tokens: readonly TokensFound[]): string[] {
 }
 
 /**
+ * What becomes of a token found, by its kind's letters: the write is told no more than its form, and this
+ * object holds only its hash. The kinds auth's revokeLeaked ends, and the one a person ends themselves: a
+ * computer's key goes on working until that computer leaves.
+ */
+const WHAT_ENDS: readonly string[] = [
+  "If it's a live ghp_, gho_, ghu_, ghr_ or gha_ token, it's being revoked.",
+  "If it's a computer's key (ghn_), it still works: end it by running `githostd leave` on that computer.",
+];
+
+/**
  * The refusal a write throws once its tokens are sent (or couldn't be): 422 credential-found, saying where
  * each is and never whose it is or whether it's live (rev-auth: refused by form alone, so a write is no
  * oracle for a live token).
@@ -171,7 +181,7 @@ function refusedFor(found: Found, sent: boolean, what: string): HttpError {
       (found.more ? "; and more beyond these" : "") +
       "). " +
       (sent
-        ? "If it's live, it's being revoked. Remove it, then try again."
+        ? `${WHAT_ENDS.join(" ")} Remove it, then try again.`
         : "It couldn't be sent to be revoked just now: try again so it is, then remove it."),
   });
 }
@@ -185,5 +195,5 @@ async function refusal(
   return refusedFor(found, await send(access, found.tokens, what), what);
 }
 
-export { foundIn, inFiles, places, refusal, refusedFor, send };
+export { foundIn, inFiles, places, refusal, refusedFor, send, WHAT_ENDS };
 export type { Found };

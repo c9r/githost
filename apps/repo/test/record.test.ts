@@ -17,6 +17,7 @@ import { AGENT_IDS, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import credit0001 from "../migrations/record-credit/0001-credit.sql";
+import credit0002 from "../migrations/record-credit/0002-workers.sql";
 import { describe, expect, it, vi } from "vitest";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
@@ -444,10 +445,15 @@ describe("record: keeping the index", () => {
               ...scouts,
               projects: scouts.projects.map((p) => ({
                 ...p,
-                authors: [
+                activity: [
                   {
-                    name: "scout",
-                    email: `${String(SCOUT)}+ines/scout@noreply.127.0.0.1`,
+                    ...commit(
+                      A,
+                      SECOND,
+                      `${String(SCOUT)}+ines/scout@noreply.127.0.0.1`,
+                    ),
+                    branch: "refs/heads/main",
+                    project: "",
                   },
                 ],
               })),
@@ -457,16 +463,136 @@ describe("record: keeping the index", () => {
           [],
         ),
       );
+      pushedBy(access, { [A]: SCOUT, [B]: 7 });
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0 + 1_500);
       push(access, A, B, T0 + 2_000);
       await RecordOps.compute(access, T0 + 3_500);
       return RecordOps.projects(access, "", null);
     });
-    // Alice wrote the last commits, and is a person: only agents are kept.
+    // Alice pushed the last commits, and is a person: only agents are kept.
     expect(out.projects[0]?.authors).toEqual([{ accountId: 7, name: "Alice" }]);
     expect(out.workers).toEqual([SCOUT]);
   });
+
+  it("a project's status and its authors are whoever pushed them, whatever the commit says; its changes say both; and only who pushed here has worked here", async () => {
+    const SCOUT = 2 ** 40 + 5;
+    const INES = 2 ** 40 + 6;
+    const asScout = (sha: string, at: number) =>
+      commit(sha, at, `${String(SCOUT)}+ines/scout@noreply.127.0.0.1`);
+    const row = (c: CodeRecordCommit) => ({
+      ...c,
+      branch: "refs/heads/main",
+      project: "",
+    });
+    const [M, U] = ["3", "4"].map((c) => c.repeat(40)) as [string, string];
+    const out = await withCollab(async (plain) => {
+      const base = full(A, index(A, []));
+      const said = asScout(A, SECOND);
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            {
+              ...base,
+              status: {
+                path: "STATUS.md",
+                branch: "refs/heads/main",
+                markdown: "Going well.",
+                truncated: false,
+                last: said,
+              },
+              activity: [row(said)],
+              projects: base.projects.map((p) => ({
+                ...p,
+                last: said,
+                activity: [
+                  row(said),
+                  // A merge is work, but not whose the project is.
+                  { ...row(commit(M, SECOND - 1_000)), merge: true as const },
+                  // No push of it seen.
+                  row(asScout(U, SECOND - 2_000)),
+                ],
+              })),
+            },
+          ],
+          [],
+        ),
+      );
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [A],
+        {
+          act: actOf(INES, 11, { login: "ines/helper" }),
+          reason: "push",
+          session: null,
+        },
+        1,
+        T0,
+      );
+      pushedBy(access, { [M]: 7 });
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      return RecordOps.summary(access, "", {
+        owner: true,
+        accountId: 1,
+        login: "octo",
+      });
+    });
+    const claimed = { name: "Alice", accountId: SCOUT };
+    const ines = { accountId: INES, name: "ines/helper", ownerId: 11, claimed };
+    expect(out.status?.last?.author).toEqual(ines);
+    // A change reads as git names its author, with who pushed it beside.
+    const change = {
+      author: { accountId: SCOUT, name: "Alice" },
+      pushedBy: { accountId: INES, name: "ines/helper", ownerId: 11 },
+    };
+    expect(
+      out.activity.map((a) => ({ author: a.author, pushedBy: a.pushedBy })),
+    ).toEqual([change]);
+    expect(out.project?.last).toMatchObject(change);
+    expect(out.project?.authors).toEqual([
+      ines,
+      { accountId: null, name: "ghost", claimed },
+    ]);
+    expect(out.workers).toEqual([INES]);
+  });
+
+  it("a summary kept before its commits were credited is read again at the next read, once", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, [])), full(A, index(A, [], "diff"))], []),
+      );
+      const { sql } = access.context;
+      pushedBy(access, { [A]: 7 });
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      const passes = () =>
+        queued(access).filter((m) => m.type === "record/compute").length;
+      sql.exec("DELETE FROM actor_queue");
+      RecordOps.projects(access, "", null);
+      const current = passes();
+      RecordSql.metaSet(sql, "credited", undefined);
+      RecordOps.projects(access, "", null);
+      RecordOps.projects(access, "", null);
+      const owed = passes();
+      await RecordOps.compute(access, T0 + 3_000);
+      sql.exec("DELETE FROM actor_queue");
+      RecordOps.projects(access, "", null);
+      return { current, owed, after: passes() };
+    });
+    expect(out).toEqual({ current: 0, owed: 1, after: 0 });
+  });
+
+  it("forgets the agents kept by an author line alone (the record-credit migration), and keeps who pushed", () =>
+    withCollab((access) => {
+      const { sql } = access.context;
+      pushedBy(access, { [A]: 2 ** 40 + 6, [B]: 7 });
+      RecordSql.putWorkers(sql, [2 ** 40 + 5, 2 ** 40 + 6], T0);
+      sql.exec(credit0002);
+      expect(RecordSql.selectWorkers(sql)).toEqual([2 ** 40 + 6]);
+    }));
 
   it("edited is a different commit, not a later time: an add and an edit in the same second", async () => {
     const out = await withCollab(async (plain) => {

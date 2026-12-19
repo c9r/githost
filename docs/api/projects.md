@@ -58,13 +58,15 @@ null `last`), never a slow one.
 `.githost/`) is a project or a note, and a commit that changes only such directories at the root
 isn't activity: a repository keeps private files there.
 
-**Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
-identity. An author is `{"login", "name"}`. `login` is the account the
-email claims: this host's noreply addresses (`<id>+<login>@noreply.<host>`, the commit identity
-`GET /api/me` gives as `git`), or the older `<name>@agents.invalid` and `<login>@githost`, else
-null. The login is read from the commit's email, which anyone can write into a commit: like GitHub's
-author mapping, it is spoofable, for display only, and never used for access (provenance is the
-verified record of who pushed).
+**Who.** What a status or a note says, and who works on a project (`authors`), is credited to the
+account githost recorded pushing the commit, followed through a rebase githost made, as an issue
+file's is ([Issues](issues.md)). Such an author is `{"login", "name"}`, with `claimed_author`, the
+name the commit's own author line gives, where that's someone else: anyone can write that line, so
+it's shown as a claim and never as who said it. A commit with no push on record has a null `login`,
+the name `ghost`, and its author line as the claim. A branch's commits and `activity` read as git and
+GitHub show a log: `author` is the commit's author line (`login` the account its email names here,
+else null), with `pushed_by`, the account githost saw push it, where that's another. On a mirror the
+pusher is the sync identity: each project lists it once for each author its commits name.
 Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
 activity, with `"merge": true`.
 
@@ -103,8 +105,9 @@ asks for a project's page instead of the root's, and `brief=true` for the top of
 ([what `brief` keeps](mcp.md#protocol)). 404 when `project` names no project.
 
 ```ts
-type Who = { login: string | null; name: string };
-type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
+type Who = { login: string | null; name: string; claimed_author?: string /* whom its commit names instead */ };
+type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who;
+  pushed_by?: Who /* a branch's commit or activity's: who pushed it, where that isn't its author */; merge?: true };
 type Project = {
   path: string; name: string;                     // "projects/platform", "platform"; the root: "", ""
   parent: string | null;                          // the nearest project above ("" at the top); null for the root
@@ -112,7 +115,7 @@ type Project = {
   status_line: string | null;                     // its first paragraph that isn't a heading or a byline (*…*, (…)), soft wraps joined; past 200 chars, its last whole sentence that fits
   plan: { path: string; heading: string } | null; // its plan file, if it has one
   last: Commit | null;                            // its newest non-merge commit, on any branch
-  authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
+  authors: Who[];                                 // who pushed its last 20 commits, each once for each name they claim, ≤ 5, newest first
   branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // from `branch:`
             ahead_capped: boolean; behind_capped: boolean;, against the default branch
             last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)

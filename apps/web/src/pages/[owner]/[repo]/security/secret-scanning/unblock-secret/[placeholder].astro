@@ -55,7 +55,7 @@ const where = p.path === null ? null : p.line === null ? p.path : `${p.path}:${S
           {p.commit !== null && <><dt>Commit</dt><dd><a href={commitPath(name, p.commit)}><code>{p.commit.slice(0, 9)}</code></a></dd></>}
           {where !== null && <><dt>Location</dt><dd><code>{where}</code></dd></>}
         </dl>
-        <p>If it's a live githost token, it's being revoked, whether you allow it or not. The safest fix is to remove it from your commits and push again. If you still want to push it, tell us why.</p>
+        <p>If it's a live <code>ghp_</code>, <code>gho_</code>, <code>ghu_</code>, <code>ghr_</code> or <code>gha_</code> token, it's being revoked, whether you allow it or not. If it's a computer's key (<code>ghn_</code>), it still works: end it by running <code>githostd leave</code> on that computer. The safest fix is to remove it from your commits and push again. If you still want to push it, tell us why.</p>
         <form method="post" class="stack">
           <fieldset>
             <legend>Why are you allowing this secret?</legend>
