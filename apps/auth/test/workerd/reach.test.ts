@@ -1,6 +1,6 @@
 // GET /session/reach at an agent's Account (session-ops.ts reachOf): what a front needs for a
-// comment box, judged only from the agent's own rows and the viewer's seal, with no calls. The
-// front judges the repository (the viewer's and the agent's roles, the goal's title).
+// comment box: the agent's own rows, and whether the viewer may read its sessions. The front judges
+// the repository (whether the viewer reads it and the agent works there, the goal's title).
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -70,11 +70,11 @@ async function inAgent(f: (sql: SqlStorage) => void): Promise<void> {
 }
 
 describe("GET /session/reach", () => {
-  it("calls only the budget above that the agent spends from", () => {
+  it("calls only the budgets above it, and for whether the viewer reads its sessions", () => {
     const row = ACCOUNT_ROUTES.find(
       (r) => r.method === "GET" && r.path === "/session/reach",
     );
-    expect(row?.subrequests).toBe(BudgetSpendOps.MAX_PASSES);
+    expect(row?.subrequests).toBe(BudgetSpendOps.MAX_PASSES + 2);
   });
 
   it("says its live session, its spent budget and who manages it; a retired agent is gone", async () => {
@@ -91,10 +91,14 @@ describe("GET /session/reach", () => {
         session: null,
         exhausted: false,
         manage: true,
+        sees: true,
         grant: { repos: "all", refs: null, paths: null },
       } satisfies Session.Reach,
     });
-    expect((await reach("stranger")).body).toMatchObject({ manage: false });
+    expect((await reach("stranger")).body).toMatchObject({
+      manage: false,
+      sees: false,
+    });
 
     // Started: its state and goal.
     const started = await call(
