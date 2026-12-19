@@ -12170,6 +12170,13 @@ jobs:
       }
       const theirs = await browser().get(`/agents/${first.login}`);
       expect(theirs.status === 200, `its page, signed out: ${theirs.status}`);
+      const peer = browser();
+      await peer.post("/signin", { name: second.login, token: second.token });
+      const seen = await peer.get(`/agents/${first.login}`);
+      expect(
+        seen.status === 200,
+        `its page, signed in as one it doesn't answer to: ${seen.status}`,
+      );
     },
   );
 
