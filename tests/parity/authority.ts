@@ -8753,7 +8753,7 @@ export const area: Area = {
       main: "apps/web/src/lib/agents.ts:156",
       check:
         "Creating or restoring an agent in Settings › Agents (and an org's) sends the browser to the tokens page (/settings/tokens?for=<agent>&new=1) to make its token.",
-      system: "apps/web/src/lib/account/agents.ts:193",
+      system: "apps/web/src/lib/account/agents.ts:216",
       anchor: 'why: "created",',
       status: "different",
       how: "Stronger: auth makes the agent with its first token (and a restore with a new one), and the POST's own page shows it once, never in a URL or a later page; the flash says so (AgentsPanel: \"Its token is below.\"). Runners already showed their credential this way on main. platform-lead's call, 2026-12-15.",
