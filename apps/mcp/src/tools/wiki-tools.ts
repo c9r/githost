@@ -5,6 +5,7 @@
 // the wiki's `POST /wiki/pages`, both on the caller's seal. A page that moved since `base` is
 // merged with the other edit there; one whose lines overlap comes back unsaved, with the page as it
 // is now, and nothing is written.
+import { repoAndLogins } from "@githost/directory/read";
 import * as WikiClient from "@githost/repo/wiki-client";
 import {
   COLLAB_PURPOSE,
@@ -12,6 +13,8 @@ import {
   WRITE_ONCE,
   collab,
   isResult,
+  noRepository,
+  reads,
   repoName,
   resolve,
 } from "./collab-kit.ts";
@@ -132,16 +135,24 @@ const wikiPages: Tool = {
   inputSchema: object({ repo: S.repo }, ["repo"]),
   annotations: { title: "A wiki's pages", ...READ },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the wiki's index.
-  bound: 2,
+  // The directory's batches for the repository and its wiki, then the wiki's index; or, with no wiki,
+  // whether the caller reads the repository.
+  bound: 3,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
-    // The wiki is a repository of its own, found by its name; none yet is a wiki with no page.
-    const names = await resolve(ctx, r.owner, r.name + ".wiki", []);
+    // The wiki is a repository of its own, found by its name. None yet is a wiki with no page, which
+    // only someone who reads its repository is told.
+    const [names, { repo: found }] = await Promise.all([
+      resolve(ctx, r.owner, r.name, []),
+      repoAndLogins(ctx.directory, r.owner, r.name + ".wiki", []),
+    ]);
+    if (isResult(names)) return names;
     const wiki = r.owner + "/" + r.name + ".wiki";
-    if (isResult(names))
+    if (found === undefined) {
+      if (!(await reads(ctx, names.repo.id)))
+        return noRepository(r.owner + "/" + r.name);
       return toolResult(
         false,
         {
@@ -154,8 +165,9 @@ const wikiPages: Tool = {
         },
         "no page yet: save_wiki_page makes the wiki with its first",
       );
+    }
     const index = await ctx.call("repo", (token) =>
-      WikiClient.pages(collab(ctx, token), names.repo.id),
+      WikiClient.pages(collab(ctx, token), found.id),
     );
     const at = ctx.links + "/" + r.owner + "/" + r.name + "/wiki/";
     return toolResult(false, {
