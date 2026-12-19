@@ -116,6 +116,8 @@ describe("export", () => {
               role: "write",
               refs: ["refs/heads/bot/**"],
               paths: ["docs"],
+              // Its own tree's first agent gave it: a restore gives it back so.
+              giverRoot: "mona/scout",
             },
           ],
           unnamed: [9999],
@@ -124,7 +126,13 @@ describe("export", () => {
       });
       expect((await get("/collaborators?after=9999")).body).toEqual({
         collaborators: [
-          { login: "mona", role: "admin", refs: null, paths: null },
+          {
+            login: "mona",
+            role: "admin",
+            refs: null,
+            paths: null,
+            giverRoot: null,
+          },
         ],
         unnamed: [],
         next: null,

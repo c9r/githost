@@ -5700,7 +5700,8 @@ describe("each route's subrequest bound", () => {
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
             ["GET " + p + "/:id/keys/:part", 3 + 2],
-            ["GET " + p + "/:id/collaborators", 3 + 4],
+            // The names, and whose givers are of the agent's own tree (1).
+            ["GET " + p + "/:id/collaborators", 3 + 5],
             ["GET " + p + "/:id/teams", 3 + 3],
             ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
