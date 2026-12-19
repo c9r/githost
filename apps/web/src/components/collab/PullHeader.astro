@@ -44,6 +44,9 @@ const commits = Astro.props.commits ?? pull.commits;
 const files = Astro.props.files ?? pull.changed_files;
 const n = pull.number;
 const branch = headBranch(pull);
+// Whose branch it is, when it isn't this repository's: "main into main" hides which side is which. A
+// deleted fork has no name left to give, as GitHub says it.
+const headSide = pull.head.gone ? "gone" : pull.head.fork ? "fork" : "here";
 const open = pull.state === "open" && !pull.merged;
 // While the branch conflicts with its base, or required checks fail, it's the author's move, whatever
 // the reviews say (the API's waiting_on agrees once it knows about checks; until then the blockers
@@ -81,9 +84,9 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
     <p class="item-head-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (
-        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> {branch !== undefined && <>from <Ref name={branch} /></>}{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>} <Time at={ms(pull.merged_at)} /></span>
+        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> {headSide === "gone" ? <>from an unknown repository</> : branch !== undefined && <>from <Ref name={branch} />{headSide === "fork" && <> in a fork</>}</>}{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>} <Time at={ms(pull.merged_at)} /></span>
       ) : (
-        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> {branch !== undefined && <>from <Ref name={branch} /></>}</span>
+        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> {headSide === "gone" ? <>from an unknown repository</> : branch !== undefined && <>from <Ref name={branch} />{headSide === "fork" && <> in a fork</>}</>}</span>
       )}
       {session && <Session url={session.url} />}
     </p>
