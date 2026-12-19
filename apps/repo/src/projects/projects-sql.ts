@@ -697,12 +697,13 @@ function selectContained(
     .exec<{ number: number }>(
       "SELECT number FROM items WHERE repo_id = ? AND number IN (" +
         numbers.map(() => "?").join(", ") +
-        ") ORDER BY number",
+        ")",
       repoId,
       ...numbers,
     )
     .toArray()
-    .map((r) => r.number);
+    .map((r) => r.number)
+    .sort((a, b) => a - b);
 }
 
 /**
@@ -789,10 +790,16 @@ function selectItemsById(
       .exec<ItemRow>(
         "SELECT " +
           ITEM_COLUMNS +
-          " FROM items WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY position, item_id",
+          " FROM items WHERE item_id IN (SELECT value FROM json_each(?))",
         JSON.stringify(ids),
       )
-      .toArray(),
+      .toArray()
+      // In order here: no index gives these rows in it, and a sort's would read each twice.
+      .sort((a, b) =>
+        a.position === b.position
+          ? a.item_id - b.item_id
+          : a.position - b.position,
+      ),
   );
 }
 
@@ -1405,9 +1412,15 @@ function selectCollaboratorRole(
 function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
   return sql
     .exec<CollaboratorRow>(
-      "SELECT account_id, login, type, role FROM collaborators ORDER BY lower(login)",
+      "SELECT account_id, login, type, role FROM collaborators",
     )
     .toArray()
+    // By login here: no index gives lower(login)'s order, and a sort's would read each row twice.
+    .sort((a, b) => {
+      const x = a.login.toLowerCase();
+      const y = b.login.toLowerCase();
+      return x < y ? -1 : x > y ? 1 : 0;
+    })
     .map(collaboratorOf);
 }
 
