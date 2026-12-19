@@ -140,7 +140,7 @@ export async function agentsAtWork(
         // Last, so a busy feed is what's left unnamed past one read's most.
         ...acts.map((e) => e.repoId),
       ]),
-    ]),
+    ]).then((r) => r.names),
   ]);
 
   const mine = (login: string): boolean =>

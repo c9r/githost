@@ -11,6 +11,7 @@ import type { AgentImage } from "@githost/lib/agent-image";
 import type { RanOn } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { JobDevcontainer } from "@githost/lib/devcontainer";
+import type { MachineState } from "@githost/lib/machine-state";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -57,6 +58,10 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly leftAt: number | null;
   /** How it left then: githostd said it was shutting down, or the socket dropped or went silent. */
   readonly leftHow: LeftHow | null;
+  /** Its container's machine as its agent's Account was last told; null before any was. */
+  readonly machineState: MachineState | null;
+  /** The idle timeout told with it, in minutes: 0 never; null: githostd didn't say. */
+  readonly machineIdleMinutes: number | null;
 }
 
 /** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
@@ -144,6 +149,8 @@ interface Job {
   readonly agent: JobAgent;
   readonly session: string;
   readonly ends?: string | undefined;
+  /** githost's own note on a renewal: the session it ends was asleep when it was asked for. */
+  readonly ends_asleep?: true | undefined;
   readonly resumes?: string | undefined;
   readonly native_id?: string | undefined;
   readonly goal?: Goal | undefined;
@@ -249,7 +256,19 @@ interface JobResult {
     | undefined;
   /** A remove's: whether its saved home was saved again without the folder; false says `why`. */
   readonly saved?: boolean | undefined;
+  /**
+   * A renewal's (`fresh`) old session, as its runner answered for it: ended there, or not on that
+   * runner at all. Absent when the runner never said: no answer (a lease that lapsed, a boot given
+   * up), or an answer that failed before it got that far. Only a runner that says it ended the old
+   * session has renewed it; otherwise it may still run.
+   */
+  readonly ended?: RenewedOld | undefined;
 }
+
+/** What a renewal's runner did with the old session (JobResult.ended). */
+type RenewedOld =
+  | { readonly kind: "ended"; readonly kept?: readonly KeptWork[] | undefined }
+  | { readonly kind: "not-here" };
 
 const SESSION_STATES = [
   "starting",
@@ -327,6 +346,17 @@ interface Report {
   readonly disk_total?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
+  /**
+   * A container's machine, as its githostd says: said with every report, and told on only when it
+   * changes. Absent from a githostd older than it: it reports, so it's up.
+   */
+  readonly machine?:
+    | {
+        readonly state: "Starting" | "Available" | "ShuttingDown";
+        /** The idle timeout it runs with: 0 never shuts for idleness. */
+        readonly idle_timeout_minutes: number | null;
+      }
+    | undefined;
 }
 
 /**
@@ -434,6 +464,7 @@ export type {
   EnqueueAnswer,
   TakeAnswer,
   JobResult,
+  RenewedOld,
   SessionState,
   QueueSession,
   StoredJob,

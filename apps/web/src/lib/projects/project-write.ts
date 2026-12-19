@@ -493,8 +493,10 @@ async function addBatch(
   s.budget.spend("directory repo by name");
   const found = await repoByName(await s.directory(), form.owner, form.repo);
   if (found === undefined)
+    // Said as projects-api says an item it can't read, so a private repository's name tells
+    // nobody it exists.
     return refused(
-      `Nothing was added: there's no repository ${form.owner}/${form.repo} you can see.`,
+      `Nothing was added: ${items(form.numbers.length)} couldn't be found, or you can't read ${form.numbers.length === 1 ? "it" : "them"}.`,
     );
   const done = await onProject(s, "project items add", (a) =>
     ProjectsClient.addItems(a, projectId, {
@@ -516,7 +518,9 @@ async function addBatch(
   ].filter((x) => x !== "");
   return {
     kind: done.added.length > 0 ? "added" : "refused",
-    item: done.added.length === 1 ? done.added[0]?.itemId : undefined,
+    // The first one added is marked, and the view brings it into sight: on a long board the
+    // column it went to may be far from where the page opens.
+    item: done.added[0]?.itemId,
     said:
       done.added.length > 0
         ? parts.join(" ")

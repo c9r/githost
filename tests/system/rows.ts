@@ -41,8 +41,11 @@ const OBJECT_ROWS: Readonly<Record<string, ObjectRows>> = {
 /** Rows and statements. */
 export interface Rows {
   readonly read: number;
+  /** Rows written, FTS5's shadow-table rows among them (lib row-meter.ts). */
   readonly written: number;
   readonly statements: number;
+  /** How many of `written` FTS5 wrote to its own tables, which no cursor reports; 0 where none. */
+  readonly fts?: number;
 }
 
 /** One invocation's rows, as its span reports them. */
@@ -58,8 +61,46 @@ export interface Use extends Rows {
   readonly parts: Readonly<Record<string, Part>>;
   /** Its costliest statements (text cut short), with their rows: where to look when a use grows. */
   readonly top: readonly (Rows & { readonly sql: string })[];
+  /** Its statements whose plans sort, group or scan a table without an index (lib query-plan.ts). */
+  readonly plans: readonly Plan[];
   /** The trace's start, ms. */
   readonly start: number;
+}
+
+/** A statement a plan flags: its text (one line, cut short) and what it does without an index. */
+export interface Plan {
+  readonly sql: string;
+  /** `sort` (an ORDER BY no index gives), `group` (GROUP BY or DISTINCT), `scan` (a table read whole). */
+  readonly kinds: readonly string[];
+}
+
+/**
+ * Each statement the round ran whose plan sorts, groups or scans without an index, one key per class,
+ * kind and statement: `<class> <kind>: <sql>`, sorted.
+ */
+export function planKeys(uses: readonly Use[]): string[] {
+  const keys = new Set<string>();
+  for (const u of uses)
+    for (const p of u.plans)
+      for (const k of p.kinds) keys.add(`${u.class} ${k}: ${p.sql}`);
+  return [...keys].sort();
+}
+
+/**
+ * The round's flagged statements against the list (rows-plans.json), which only shrinks: `fresh`
+ * ones aren't on it and fail; `unseen` ones are on it and the round didn't run them, which is a
+ * line to delete once the statement is gone or indexed (the round may just not have reached it).
+ */
+export function planProblems(
+  found: readonly string[],
+  listed: readonly string[],
+): { fresh: string[]; unseen: string[] } {
+  const now = new Set(found);
+  const was = new Set(listed);
+  return {
+    fresh: found.filter((k) => !was.has(k)),
+    unseen: listed.filter((k) => !now.has(k)),
+  };
 }
 
 /** A part of a use: its rows over `runs` runs (messages of one type), and what each run is held to. */
@@ -335,7 +376,7 @@ export function formatFinding(f: Finding): string {
     head,
     ...f.top.map(
       (t) =>
-        `    ${sign}${String(t.read)} R ${sign}${String(t.written)} W ${t.sql}`,
+        `    ${sign}${String(t.read)} R ${sign}${String(t.written)} W${(t.fts ?? 0) > 0 ? ` (${sign}${String(t.fts)} FTS5)` : ""} ${t.sql}`,
     ),
   ].join("\n");
 }
@@ -356,6 +397,57 @@ export function declaredRoutes(): string[] {
 /** findCeilings, as the gate's lines. */
 export function holdCeilings(uses: readonly Use[]): string[] {
   return findCeilings(uses).map(formatFinding);
+}
+
+/**
+ * One action of the round, whole: every request it made, on every object, and every alarm that ran
+ * before the serve went quiet after it (MECHANISMS.md rule 1, "a use that reaches several objects
+ * is also held as a whole"). Each object's ceiling allows for all its callers, so their sum is
+ * looser than the action; this holds the action itself.
+ */
+export interface ActionCost {
+  readonly name: string;
+  readonly read: number;
+  readonly written: number;
+  /** What the action may cost (rows-world.ts Action's `rows`). */
+  readonly rows: RowCeiling;
+  /** The design's figure, where the action costs more today (Action's `design`). */
+  readonly design?: RowCeiling | undefined;
+}
+
+/** Everything `uses` read and wrote, together: an action's whole cost. */
+export function wholeRows(uses: readonly Use[]): {
+  read: number;
+  written: number;
+} {
+  return {
+    read: sum(uses.map((u) => u.read)),
+    written: sum(uses.map((u) => u.written)),
+  };
+}
+
+/** Each action over its own ceiling, as a line. */
+export function actionsOver(costs: readonly ActionCost[]): string[] {
+  return costs
+    .filter((c) => c.read > c.rows.read || c.written > c.rows.written)
+    .map(
+      (c) =>
+        `${c.name}: read ${String(c.read)} of ${String(c.rows.read)}, written ${String(c.written)} of ${String(c.rows.written)}`,
+    );
+}
+
+/**
+ * Each action whose ceiling is above the design's figure, with what it cost: the gap still to
+ * close, listed every run so it shrinks visibly. Not a failure: its own ceiling is what holds it.
+ */
+export function actionsAboveDesign(costs: readonly ActionCost[]): string[] {
+  return costs.flatMap(({ name, read, written, design }) =>
+    design === undefined
+      ? []
+      : [
+          `${name}: ${String(read)} R ${String(written)} W, where the design says ${String(design.read)} R ${String(design.written)} W`,
+        ],
+  );
 }
 
 /** An alarm's rows outside the messages it ran: its fixed cost. */
@@ -421,8 +513,10 @@ const ATTRIBUTES = [
   "read",
   "written",
   "statements",
+  "fts",
   "parts",
   "top",
+  "plans",
 ] as const;
 
 const SQL = `
@@ -468,8 +562,10 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
       read: num("read"),
       written: num("written"),
       statements: num("statements"),
+      fts: num("fts"),
       parts: parts === undefined ? {} : partsOf(JSON.parse(parts)),
       top: topOf(str("top")),
+      plans: plansOf(str("plans")),
       start,
     });
   }
@@ -581,6 +677,24 @@ function partsOf(v: unknown): Record<string, Part> {
   return out;
 }
 
+function plansOf(text: string | undefined): Plan[] {
+  if (text === undefined) return [];
+  const v: unknown = JSON.parse(text);
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((p: unknown) => {
+    const sql = field(p, "sql");
+    const kinds = field(p, "kinds");
+    return typeof sql === "string" && Array.isArray(kinds)
+      ? [
+          {
+            sql,
+            kinds: kinds.filter((k): k is string => typeof k === "string"),
+          },
+        ]
+      : [];
+  });
+}
+
 function topOf(text: string | undefined): (Rows & { sql: string })[] {
   if (text === undefined) return [];
   const v: unknown = JSON.parse(text);
@@ -596,6 +710,7 @@ function topOf(text: string | undefined): (Rows & { sql: string })[] {
       read: n("read"),
       written: n("written"),
       statements: n("statements"),
+      fts: n("fts"),
     };
   });
 }

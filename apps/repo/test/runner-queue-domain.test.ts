@@ -45,6 +45,7 @@ interface Fakes {
   readonly batches: number[];
   readonly disks: Inbound.RunnerDiskMessage[];
   readonly removed: Inbound.RunnerRemovedMessage[];
+  readonly machines: Inbound.RunnerMachineMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -71,6 +72,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     batches: [],
     disks: [],
     removed: [],
+    machines: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -143,6 +145,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendMachine(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.machines.push(message);
       },
       async sendRemoved(message) {
         if (f.failSends) throw new Error("queue unavailable");
@@ -929,6 +935,139 @@ describe("jobs", () => {
     await drain();
     expect(f.sent).toMatchObject([
       { session: "a-1", state: "ended", why: "renewed" },
+    ]);
+  });
+
+  /** Ann's a-1 running, and a renewal of it (a-2) taken: its job. */
+  const renewing = async (): Promise<RunnerQueue.Job | null> => {
+    await register(RN1, 2);
+    await send(start("a-1", 901, "ann"));
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
+    const renewal = await take();
+    // take() reads a renewal as a wake: its session is what matters here.
+    expect(renewal).toMatchObject({ session: "a-2" });
+    return renewal;
+  };
+
+  it("ends a renewed session as renewed once its runner says it ended it, even when the new one failed", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "claude didn't start",
+      ended: { ok: true, kept: [] },
+    });
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-1", state: "ended", why: "renewed" },
+      { session: "a-2", state: "ended", why: "failed: claude didn't start" },
+    ]);
+  });
+
+  it("leaves a session running when its renewal failed before its runner ended it", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "githostd failed on this job",
+    });
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+    ]);
+  });
+
+  it("leaves a session running when its renewal was never answered, for the reconcile to settle", async () => {
+    const f = await fresh(RN1);
+    await renewing();
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET lease_until = ? WHERE kind = 'fresh' RETURNING seq",
+            Date.now() - JobsSql.SILENT_MS - 1,
+          )
+          .toArray();
+      },
+    );
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+    ]);
+    expect(f.sent.at(-2)?.why).toContain("never answered");
+    // The runner no longer holds it: asleep, to be woken, rather than renewed and gone.
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: [],
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "asleep" });
+  });
+
+  it("puts a session that was asleep back to sleep when its renewal is refused, never to work", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await send(start("a-1", 901, "ann"));
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    await ok(RN1, "PUT", "/sessions/a-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
+    const renewal = await take();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "ann's budget can't be kept here",
+    });
+    await drain();
+    expect(f.sent.slice(-2)).toMatchObject([
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "asleep", why: Inbound.NOT_RENEWED },
+    ]);
+    // Its computer says it holds it running after all: running here too, so a wake can't start a second.
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [{ session: "a-1", agent: "ann", state: "running" }],
+      folders: [],
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "running" });
+  });
+
+  it("refuses a renewal of a renewal not answered yet, so the first still settles the session under it", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    const again = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      ofAnn({ kind: "fresh", session: "a-3", ends: "a-2" }),
+    );
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ type: "no-session" });
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "no room",
+    });
+    await drain();
+    expect(f.sent.slice(-2)).toMatchObject([
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
     ]);
   });
 
@@ -2663,6 +2802,30 @@ describe("a container runner", () => {
     expect(f.boots).toHaveLength(1);
   });
 
+  it("puts a renewed session to sleep, not to work, when no container comes up to renew it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    await ok(CN, "POST", "/jobs/" + idOf(await takeAs()) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    // Renewed while it runs; then its container is gone, and its owner's minutes with it.
+    const first = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...first,
+      spec: { ...first.spec, kind: "fresh", session: "c-2", ends: "c-1" },
+    });
+    await ok(CN, "POST", "/ended", seal, {});
+    f.minutesRefused = "ann has used 2,100 minutes in December";
+    await later(0);
+    // With no container there's no report, so nothing would ever correct a "running".
+    expect(f.sent.slice(-2)).toMatchObject([
+      { session: "c-2", state: "ended" },
+      { session: "c-1", state: "asleep", why: Inbound.NOT_RENEWED },
+    ]);
+  });
+
   it("waits for a place among its owner's agents running at once, renews it, and gives it back", async () => {
     const f = await fresh(CN);
     f.placesFull = true;
@@ -3299,6 +3462,111 @@ describe("a container runner", () => {
     });
     return job;
   }
+
+  it("tells its machine's state on each transition, and nothing while it's the same", async () => {
+    const f = await fresh(CN);
+    const said = (): (string | number | null)[][] =>
+      f.machines.map((m) => [m.state, m.idleMinutes]);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(said()).toEqual([["Starting", null]]);
+    await answered();
+    const report = (machine?: unknown) =>
+      ok(CN, "POST", "/report", seal, {
+        sessions: [{ session: "c-1", agent: "mona/a", state: "running" }],
+        folders: [],
+        ...(machine === undefined ? {} : { machine }),
+      });
+    // A githostd that doesn't say is up: it reports.
+    await report();
+    await report();
+    expect(said()).toEqual([
+      ["Starting", null],
+      ["Available", null],
+    ]);
+    const up = { state: "Available", since: 1, idle_timeout_minutes: 10 };
+    await report(up);
+    // Its own clock moving isn't a transition.
+    await report({ ...up, since: 2 });
+    await report({ ...up, state: "ShuttingDown" });
+    await ok(CN, "POST", "/ended", seal, {});
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(said().slice(2)).toEqual([
+      ["Available", 10],
+      ["ShuttingDown", 10],
+      ["Shutdown", 10],
+    ]);
+    expect(f.machines.at(-1)).toMatchObject({
+      kind: "runner/machine",
+      agentId: 901,
+      runner: "c0ffee",
+    });
+    const wrong = await call(CN, "POST", "/report", seal, {
+      sessions: [],
+      folders: [],
+      machine: { state: "Shutdown" },
+    });
+    expect(wrong.status).toBe(400);
+  });
+
+  it("takes no report once its container is gone, until it's asked up again", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const report = (state: string) =>
+      ok(CN, "POST", "/report", seal, {
+        sessions: [],
+        folders: [],
+        machine: { state, since: 1, idle_timeout_minutes: 10 },
+      });
+    await report("Available");
+    // The engine's word that it's gone, then githostd's own last report arriving late, and a retry.
+    await ok(CN, "POST", "/ended", seal, {});
+    await report("ShuttingDown");
+    await report("Available");
+    expect(f.machines.map((m) => m.state).slice(-2)).toEqual([
+      "Available",
+      "Shutdown",
+    ]);
+    // A new githostd asking for work, its boot's answer lost: up again, and its reports count.
+    await ok(CN, "POST", "/jobs/take", seal);
+    await report("Available");
+    expect(f.machines.map((m) => m.state).slice(-3)).toEqual([
+      "Shutdown",
+      "Starting",
+      "Available",
+    ]);
+  });
+
+  it("says its machine failed when nobody asked it to end", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [] });
+    await ok(CN, "POST", "/ended", seal, { cut: "it ran out of memory" });
+    expect(f.machines.map((m) => m.state).slice(-2)).toEqual([
+      "Available",
+      "Failed",
+    ]);
+  });
+
+  it("tells a transition again when its send failed, dated when it happened", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const before = f.machines.length;
+    f.failSends = true;
+    const at = Date.now();
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [] });
+    f.failSends = false;
+    expect(f.machines.length).toBe(before);
+    await later(60_000);
+    const [told, ...more] = f.machines.slice(before);
+    expect(more).toEqual([]);
+    expect(told?.state).toBe("Available");
+    expect(told?.at).toBeGreaterThanOrEqual(at);
+    expect(told?.at).toBeLessThan(at + 30_000);
+  });
 
   it("tells its agent once as its disk drops past each mark, and again only once there's room", async () => {
     const f = await fresh(CN);

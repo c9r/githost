@@ -1362,6 +1362,10 @@ describe("the merged reads", () => {
     });
     const stranger = await asked(strangerClaim);
     expect(stranger.found.map((f) => f.asked)).toEqual(["mona/kiosk"]);
+    // Every owner answered, so a name left out is told from one that couldn't be read.
+    expect(stranger.unread).toEqual({ names: [], ids: [] });
+    // Nothing has been said of the branch yet: not known, never "no checks".
+    expect(member.found[0]?.repo.checks).toBeNull();
     // By id, in the same read: each answered by its current name, and hidden alike.
     const ids = { names: [], ids: [REPOS.orgRepo, REPOS.personRepo, 999_999] };
     expect(
@@ -1587,6 +1591,8 @@ describe("the merged reads", () => {
     expect(res.status).toBe(200);
     const a = await res.json<Reads.ReadablePartAnswer>();
     expect(a.repos.map((r) => r.name)).toEqual(["ledger", "kiosk"]);
+    // The Tenants that aren't there failed, and the answer says so.
+    expect(a.failed).toBe(true);
   });
 
   it("searches across sources by repo id, a page at a time", async () => {

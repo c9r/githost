@@ -2,7 +2,7 @@
 /**
  * A list's state toggle: Open 12 · Closed 40 · All, in the list's own head (ListSheet's `tabs`
  * slot). A choice within this list, so it reads as one: the chosen state on a quiet filled pill in
- * ink, the others muted words, each with its count. No underline (that's a tab, which navigates
+ * ink, the others muted words, each with its count (none at 0, as on tabs). No underline (that's a tab, which navigates
  * between pages, flush on its divider: UnderlineNav) and no bordered group (a segmented control
  * switches between views of one thing). Each state is a link with its own URL; the chosen one is
  * aria-current="page". docs/contributing/ui.md "Tabs, states, filters and views".
@@ -25,7 +25,7 @@ const { label, items, class: cls } = Astro.props;
     {items.map((t) => (
       <li>
         <a href={t.href} aria-current={t.current ? "page" : undefined}>
-          {t.icon && <Icon name={t.icon} />}<span class="lstate-label" data-text={t.label}>{t.label}</span>{t.count != null && <Counter n={t.count} />}
+          {t.icon && <Icon name={t.icon} />}<span class="lstate-label" data-text={t.label}>{t.label}</span>{t.count != null && t.count > 0 && <Counter n={t.count} />}
         </a>
       </li>
     ))}

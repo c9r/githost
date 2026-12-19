@@ -119,7 +119,7 @@ export function profileRead(method: string, path: string): boolean {
 
 /**
  * Whether a signed-out request may go on to Projects: a GET or HEAD of an organization's or a person's
- * list of them, or of a Project and its views, as on GitHub. The page shows public ones only, and
+ * list of them, or of a Project, its views and its Insights, as on GitHub. The page shows public ones only, and
  * answers for a private one exactly as for one that doesn't exist
  * (lib/projects/project-page.ts located). A Project's settings,
  * workflows, archive and copy stay behind sign-in.
@@ -127,7 +127,7 @@ export function profileRead(method: string, path: string): boolean {
 export function projectRead(method: string, path: string): boolean {
   return (
     (method === "GET" || method === "HEAD") &&
-    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+)?)?\/?$/.test(
+    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+|\/insights)?)?\/?$/.test(
       path,
     )
   );
@@ -281,6 +281,9 @@ const handle = async (
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // `gh codespace ssh`'s tunnel into a codespace (pages/-/machine/[op].ts): its credential is the tunnel
+  // token gh presents, never a session, so no sign-in page stands in its way.
+  const tunnel = path === "/-/machine/tunnel";
   // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
   // or drops a cookie, whatever the session did (plat-d1).
   const download =
@@ -614,7 +617,8 @@ const handle = async (
   if (
     ctx.locals.me === null &&
     !isPublic &&
-    (endedPage || (!front && !read && !readerHeader && !scopedSearch))
+    (endedPage ||
+      (!front && !read && !readerHeader && !tunnel && !scopedSearch))
   ) {
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).

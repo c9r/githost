@@ -5,7 +5,7 @@
 import * as Acts from "../acts/acts.ts";
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as AgentWork from "../agent-work/agent-work.ts";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
@@ -26,7 +26,6 @@ import * as ObjectsActor from "../objects/objects-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
-import * as OverlapActor from "../overlap/overlap-actor.ts";
 import * as OverlapsActor from "../overlaps/overlaps-actor.ts";
 import * as ForksActor from "../forks/forks-actor.ts";
 import * as WikiActor from "../wiki/wiki-actor.ts";
@@ -62,7 +61,6 @@ type RepoDomainMessage =
   | ProtectionActor.Message
   | ReleasesActor.Message
   | WatchesActor.Message
-  | OverlapActor.Message
   | OverlapsActor.Message
   | ProvenanceActor.Message
   | CiActor.Message
@@ -74,14 +72,21 @@ type RepoDomainMessage =
   | ExportActor.Message
   | RetentionActor.Message;
 
+/** A message type's aspect: the part before its slash. */
+type AspectOf<T extends string> = T extends `${infer A}/${string}` ? A : never;
+
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: RepoDomainMessage,
 ): Promise<void> {
   if (PacksActor.isPacksMessage(message))
     return PacksActor.receive(access, message);
-  const slash = message.type.indexOf("/");
-  const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
+  // Typed as the union's aspects, so one left out of the switch doesn't compile; each aspect's own
+  // receiver is exhaustive over its types.
+  const aspect = message.type.slice(
+    0,
+    Math.max(0, message.type.indexOf("/")),
+  ) as AspectOf<typeof message.type>;
   switch (aspect) {
     case "repo":
       return RepoActor.receive(access, message as RepoActor.Message);
@@ -127,8 +132,6 @@ async function receiveRepoDomainMessage(
       );
     case "watches":
       return WatchesActor.receive(access, message as WatchesActor.Message);
-    case "overlap":
-      return OverlapActor.receive(access, message as OverlapActor.Message);
     case "overlaps":
       return OverlapsActor.receive(access, message as OverlapsActor.Message);
     case "ci":
@@ -155,7 +158,7 @@ async function receiveRepoDomainMessage(
         message as ProvenanceActor.Message,
       );
     default:
-      throw new Error("Unknown actor-queue prefix: " + message.type);
+      return Queue.unknownMessage(aspect, message.type);
   }
 }
 
@@ -178,7 +181,6 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ProtectionActor.policies,
   ...ReleasesActor.policies,
   ...WatchesActor.policies,
-  ...OverlapActor.policies,
   ...OverlapsActor.policies,
   ...ProvenanceActor.policies,
   ...CiActor.policies,
@@ -417,6 +419,7 @@ const SETTINGS: readonly (keyof Repo.Settings)[] = [
   "allowAutoMerge",
   "deleteBranchOnMerge",
   "publicStatuses",
+  "secretScanningPushProtection",
 ];
 
 /** A body's `settings`: the ones given, each a boolean; undefined without any. */

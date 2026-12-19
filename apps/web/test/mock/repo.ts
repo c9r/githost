@@ -1484,6 +1484,7 @@ const started = (
   more: Partial<Listing.Listed>,
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: saidAt,
@@ -1496,6 +1497,7 @@ const started = (
   retiredAt: null,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -1987,6 +1989,49 @@ const ciCheck = (
   updatedAt: now - 4 * H,
   ...over,
 });
+// Two check runs tools reported on main's tip, each with a page of its own (/runs/<id>): lint
+// annotates a line; githost's overlaps says, in Markdown with HTML in it, what it found.
+const ciLint = ciCheck(30, {
+  kind: "check",
+  runId: null,
+  name: "lint",
+  output: {
+    title: "1 warning",
+    summary: null,
+    text: null,
+    annotations: 1,
+    annotationsDropped: 0,
+  },
+});
+const ciOverlaps = ciCheck(31, {
+  kind: "check",
+  runId: null,
+  name: "overlaps",
+  conclusion: "neutral",
+  creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
+  detailsUrl: "javascript:alert(1)",
+  output: {
+    title: "Overlaps fix/quotes on 1 file",
+    summary: "fix/quotes also changes `src/csv.ts`.<script>alert(1)</script>",
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+});
+const ciLintNote = {
+  repoId: 7,
+  checkId: 30,
+  annotationId: 1,
+  path: "src/parse.ts",
+  startLine: 3,
+  endLine: 3,
+  startColumn: null,
+  endColumn: null,
+  level: "warning",
+  title: "Undefined name",
+  message: "fields is not defined",
+  rawDetails: null,
+};
 const step = (number: number, name: string, conclusion: string) => ({
   number,
   name,
@@ -2217,17 +2262,7 @@ function ciAnswer(url: URL): Response | undefined {
   // githost's own.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
     return json({
-      items: [
-        ...ciJobs,
-        ciCheck(30, { kind: "check", runId: null, name: "lint" }),
-        ciCheck(31, {
-          kind: "check",
-          runId: null,
-          name: "overlaps",
-          conclusion: "neutral",
-          creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
-        }),
-      ],
+      items: [...ciJobs, ciLint, ciOverlaps],
       next: null,
     });
   // No statuses there: the page draws the checks only once this answers too.
@@ -2268,13 +2303,27 @@ function ciAnswer(url: URL): Response | undefined {
         : [];
     return json({ oid: notes[1], items, total: items.length, dropped: 0 });
   }
+  // Lint's one annotation, a page at a time: its cursor "1" is past it, any other isn't one.
+  const marks = /^\/ci\/checks\/30\/annotations$/.exec(p);
+  if (marks !== null) {
+    const cursor = url.searchParams.get("cursor");
+    if (cursor !== null && cursor !== "1")
+      return json({ type: "bad-request", message: "Bad cursor" }, 400);
+    return json({
+      items: cursor === null ? [ciLintNote] : [],
+      next: null,
+      headOid: CI_HEAD,
+      total: 1,
+      dropped: 0,
+    });
+  }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
     const found =
       [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
-      (job[1] === "checks" && id === 30
-        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+      (job[1] === "checks"
+        ? [ciLint, ciOverlaps].find((c) => c.checkId === id)
         : undefined);
     return found === undefined
       ? json({ type: "not-found", message: "Not Found" }, 404)
@@ -4250,6 +4299,7 @@ const teamRow = (
   rest: Partial<Listing.Listed> = {},
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: now - 90 * H,
@@ -4263,6 +4313,7 @@ const teamRow = (
   goalWithheld: false,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -4743,8 +4794,37 @@ const TENANTS: Record<
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
+    const bySlug = /^\/reach\/teams\/by-slug\/([^/]+)$/.exec(url.pathname);
+    if (method === "GET" && bySlug !== null) {
+      const known = [
+        { slug: "core", teamId: 1, name: "Core", members: 2 },
+        { slug: "reviewers", teamId: 2, name: "Reviewers", members: 0 },
+        { slug: "triage", teamId: 3, name: "Triage", members: 0 },
+      ];
+      const team = known.find((t) => t.slug === bySlug[1]);
+      if (team === undefined)
+        return new Response(
+          JSON.stringify({ type: "not-found", message: "Not Found" }),
+          { status: 404, headers: { "content-type": "application/json" } },
+        );
+      // ada (101) maintains core, as its members say.
+      const account = url.searchParams.get("account");
+      const role = team.teamId === 1 && account === "101" ? "maintainer" : null;
+      return json({
+        team,
+        onTeam: account === null ? null : role !== null,
+        role,
+      });
+    }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
-      return json({ accountIds: [101, 102], next: null });
+      return json({
+        accountIds: [101, 102],
+        members: [
+          { accountId: 101, role: "maintainer" },
+          { accountId: 102, role: "member" },
+        ],
+        next: null,
+      });
     // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
     if (
       method === "GET" &&
@@ -4791,6 +4871,23 @@ const TENANTS: Record<
     }
     if (method === "POST" && url.pathname === "/reach/teams")
       return json({ teamId: 3, slug: "triage", name: "Triage", members: 0 });
+    // A team member added: the role they have now.
+    if (
+      method === "PUT" &&
+      /^\/reach\/teams\/\d+\/members\/\d+$/.test(url.pathname)
+    )
+      return json({ role: "member" });
+    // A team renamed: as it is now.
+    const renamed = /^\/reach\/teams\/(\d+)$/.exec(url.pathname)?.[1];
+    if (method === "PUT" && renamed !== undefined) {
+      const b = body as { slug?: unknown; name?: unknown } | null;
+      return json({
+        teamId: Number(renamed),
+        slug: b?.slug,
+        name: b?.name,
+        members: 2,
+      });
+    }
     if (
       (method === "PUT" || method === "DELETE") &&
       /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(

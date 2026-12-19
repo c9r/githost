@@ -149,6 +149,7 @@ const PAGES: readonly (readonly [
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Runners"],
   ["/orgs/acceptance/agents", "Acceptance"],
+  ["/orgs/acceptance/settings/agents", "Agents"],
   ["/settings/watching", "Watching"],
   ["/settings/notifications", "Notifications"],
   ["/settings/billing", "Billing"],
@@ -164,7 +165,7 @@ const PAGES: readonly (readonly [
   ["/settings/tokens?agents=t3", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
   ["/settings/tokens/ending", "Agents whose tokens end"],
-  ["/orgs/acceptance/agents?new=1", "Acceptance"],
+  ["/orgs/acceptance/settings/agents?new=1", "Agents"],
   ["/orgs/acceptance/settings/runners/r2", "rack"],
   ["/settings/agents", "Agents"],
   ["/settings/agents?new=1", "Agents"],
@@ -640,7 +641,10 @@ void describe("server rendering", () => {
       /class="goal-sentence"[^>]*>Atlas(?:'|&#39;)s index loads in under a second</,
     );
     assert.match(page, /Set by you/);
-    assert.match(page, /class="goal-body"[^>]*>Measure first\.\nThen fix/);
+    assert.match(
+      page,
+      /class="goal-body markdown"[^>]*><p>Measure first\.\nThen fix/,
+    );
     // Who else reads a message: everyone above it, by name, the viewer left out.
     assert.match(
       on,
@@ -1617,8 +1621,9 @@ void describe("server rendering", () => {
     assert.match(page, /A CSV toolkit written by agents\./);
     // A first page counts.
     assert.match(page, /<h2 id="results-h"[^>]*>1 repository<\/h2>/);
-    // identify, the unread count, and the merged reads' search.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+    // identify, the unread count, the merged reads' search, and the directory for an owner named "atl".
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "4");
+    assert.doesNotMatch(page, /See atl's repositories/);
     // Qualifiers reach repo: org: narrows to the owner, pushed:'s ">" isn't code, and one repo
     // doesn't answer is said.
     const ask = async (q: string): Promise<string> =>
@@ -2095,14 +2100,64 @@ void describe("server rendering", () => {
       past.headers.get("location"),
       "/acceptance/atlas/actions/jobs/22",
     );
-    // A check run that isn't a job's: its commit.
-    const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
+    // A job's check run (the API's id for it) is its job's page.
+    const asCheck = await fetch(`${base}/acceptance/atlas/runs/22`, {
       redirect: "manual",
       headers: { cookie: `githost_session=${SESSION}` },
     });
-    assert.equal(check.status, 302);
-    assert.match(check.headers.get("location") ?? "", /\/commit\/c{40}$/);
+    assert.equal(asCheck.status, 302);
+    assert.equal(
+      asCheck.headers.get("location"),
+      "/acceptance/atlas/actions/jobs/22",
+    );
     assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
+  });
+
+  void test("a check run a tool reported has a page: what it said first, its annotations at their lines, who reported it and on what", async () => {
+    const page = async (path: string) => {
+      const res = await fetch(base + path, {
+        redirect: "manual",
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      return {
+        status: res.status,
+        at: res.headers.get("location"),
+        html: await res.text(),
+      };
+    };
+    const lint = await page("/acceptance/atlas/runs/30");
+    assert.equal(lint.status, 200);
+    const said = lint.html.indexOf("1 warning");
+    assert.ok(said > 0, "its title");
+    // Its annotation, linked to the file at its line, before who reported it.
+    const note = lint.html.indexOf("fields is not defined");
+    assert.ok(note > said, "its annotation, after the title");
+    assert.match(
+      lint.html,
+      /href="\/acceptance\/atlas\/blob\?ref=c{40}&amp;path=src%2Fparse\.ts#L3"/,
+    );
+    assert.ok(
+      lint.html.indexOf("Reported by") > note,
+      "who reported it, after what it said",
+    );
+    assert.match(lint.html, /href="\/acceptance\/atlas\/commit\/c{40}"/);
+    // Its next page is empty; a cursor that isn't one reads from the first.
+    assert.equal((await page("/acceptance/atlas/runs/30?after=1")).status, 200);
+    const bad = await page("/acceptance/atlas/runs/30?after=nope");
+    assert.equal(bad.status, 302);
+    assert.equal(bad.at, "/acceptance/atlas/runs/30");
+    // githost's own check: its summary rendered as a comment is, its HTML never run; reported by
+    // githost; and a details address that isn't the web's is no link.
+    const overlaps = await page("/acceptance/atlas/runs/31");
+    assert.equal(overlaps.status, 200);
+    assert.ok(overlaps.html.includes("Overlaps fix/quotes on 1 file"));
+    assert.ok(overlaps.html.includes("fix/quotes also changes"));
+    assert.ok(!overlaps.html.includes("<script>alert(1)"));
+    assert.ok(!overlaps.html.includes("javascript:alert"));
+    assert.match(overlaps.html, /githost\[bot\]/);
+    // None for a check run that isn't, or an id that isn't one.
+    assert.equal((await page("/acceptance/atlas/runs/999")).status, 404);
+    assert.equal((await page("/acceptance/atlas/runs/x1")).status, 404);
   });
 
   void test("a repository's Commits search shows the commits that match, and says why a query can't be read", async () => {
@@ -3597,6 +3652,16 @@ void describe("server rendering", () => {
       /github-actions\[bot\][\s\S]{0,400}?commented[\s\S]*?The nightly build passed\./,
     );
     assert.doesNotMatch(page, /agents\/github-actions/);
+    // Among those who took part, it's a bot, and nobody's agent.
+    const people =
+      /<section[^>]*aria-labelledby="side-people"[\s\S]*?<\/section>/.exec(
+        page,
+      )?.[0] ?? "";
+    assert.match(people, /github-actions\[bot\][\s\S]*?people-kind[^>]*>bot</);
+    assert.doesNotMatch(
+      people,
+      /github-actions\[bot\][\s\S]*?people-kind[^>]*>agent/,
+    );
     const said = page
       .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
       .replace(/<[^>]+>/g, " ")
@@ -3974,7 +4039,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       page,
-      /Showing 100, latest pushed first · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+      /Showing 100, latest pushed first · (?:<\/span>)?<a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
     assert.doesNotMatch(page, /Showing \d+, latest first/);
   });
@@ -4279,7 +4344,7 @@ void describe("server rendering", () => {
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
     assert.match(
       mine,
-      /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
+      /Added to<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
     );
     // Revoked last, as main lists them, saying when it was created: its grants stay while it's
     // revoked, so no count reads as none.
@@ -4292,14 +4357,18 @@ void describe("server rendering", () => {
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
-    // An org's agents are its, as its apps are on GitHub: this page leads to each org's Agents tab.
+    // An org's agents are its, as its apps are on GitHub: this page leads its owner to the org's own
+    // Settings › Agents.
     assert.match(
       mine,
-      /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/agents"[^>]*>acceptance’s agents</,
+      /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/settings\/agents"[^>]*>acceptance’s agents</,
     );
-    // An org's agents, for its owner: the same panel, on the org's Account.
-    assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
-    const orgMade = await post("/orgs/acceptance/agents", {
+    // An org's agents, for its owner: the same panel, on the org's Account, in its settings.
+    assert.match(
+      await get("/orgs/acceptance/settings/agents"),
+      /acceptance\/scout/,
+    );
+    const orgMade = await post("/orgs/acceptance/settings/agents", {
       action: "create",
       login: "triage",
       name: "",
@@ -4308,7 +4377,7 @@ void describe("server rendering", () => {
     const orgPage = await orgMade.text();
     assert.match(orgPage, /acceptance\/triage/);
     assert.match(orgPage, /ghp_shownonce/);
-    const orgRevoked = await post("/orgs/acceptance/agents", {
+    const orgRevoked = await post("/orgs/acceptance/settings/agents", {
       action: "revoke",
       login: "acceptance/scout",
     });
@@ -4429,6 +4498,13 @@ void describe("server rendering", () => {
     const paused = await get("/agents/ada/x-sync");
     assert.match(paused, /Paused\.<\/strong>[\s\S]*?Its token ended on/);
     assert.match(paused, /Keep it going until/);
+    // Its goal with the brief withheld: who reads the brief is said, never an empty space.
+    assert.match(
+      paused,
+      /class="goal-sentence"[^>]*>Sync keeps up with every push</,
+    );
+    assert.match(paused, /Only x-sync and those above it can read its brief\./);
+    assert.doesNotMatch(paused, /class="goal-body/);
     const on = await post("/agents/ada/x-sync", [["action", "carry"]]);
     assert.match(
       new URL(on.headers.get("location") ?? "", base).searchParams.get(
@@ -4802,6 +4878,24 @@ void describe("server rendering", () => {
     await done(
       await post(T, { action: "team-member", login: "grace" }),
       /grace joined Core/,
+    );
+    // Each member's role on the team, and the way to change it.
+    assert.match(core, />Maintainer</);
+    assert.match(core, /Make member/);
+    assert.match(core, /Make maintainer/);
+    await done(
+      await post(T, {
+        action: "team-role",
+        login: "grace",
+        role: "maintainer",
+      }),
+      /grace now maintains Core/,
+    );
+    const renamed = await post(T, { action: "rename-team", name: "Core Team" });
+    assert.equal(renamed.status, 303);
+    assert.match(
+      renamed.headers.get("location") ?? "",
+      /^\/orgs\/acceptance\/teams\/core-team\?done=/,
     );
     await done(
       await post(T, { action: "team-repo", repo: "atlas", permission: "push" }),

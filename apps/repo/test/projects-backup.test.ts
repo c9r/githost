@@ -2,6 +2,7 @@
 // back, under its number and a new id, with the people and repositories its rows name made this
 // instance's. One instance stands for both here: the Project is deleted between, and a page of
 // `people` or `repositories` changed on the way stands for an instance that numbers them otherwise.
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -433,6 +434,85 @@ describe("a Project's backup", () => {
       ).rows.map((r) => r.projectId),
     ).toEqual([back.id]);
   });
+
+  it.each([
+    ["an export that has projects/11", true],
+    ["an export from before projects/11", false],
+  ] as const)(
+    "comes back with its items counted as they are, from %s",
+    async (_, eleven) => {
+      const { project } = await makeFull("Counted " + String(eleven));
+      const owner = await sealOf(OWNER);
+      const P = projectOf(project.id);
+      // A fourth item, archived: three in its views, four in all.
+      const { item } = await ok<Projects.FramedItem>(
+        P,
+        owner,
+        "POST",
+        "/drafts",
+        {
+          title: "Shelved",
+        },
+      );
+      await ok(P, owner, "PATCH", `/items/${String(item.itemId)}`, {
+        archived: true,
+      });
+      const made = await copyOf(project.id);
+      // From before 0011: neither the migration nor its columns.
+      const strip = (columns: readonly string[]) =>
+        columns.flatMap((c, i) =>
+          ["items_all", "items_open"].includes(c) ? [] : [i],
+        );
+      const kept = strip(made.tables["project"]?.columns ?? []);
+      const copy: Copy = eleven
+        ? made
+        : {
+            manifest: {
+              ...made.manifest,
+              // Written before projects/11: it names none of the Project's migrations from 11 on.
+              migrations: made.manifest.migrations.filter(
+                (m) =>
+                  !m.startsWith("projects/") ||
+                  Number(m.slice("projects/".length)) < 11,
+              ),
+              tables: made.manifest.tables.map((t) =>
+                t.name === "project"
+                  ? { ...t, columns: kept.map((i) => t.columns[i] ?? "") }
+                  : t,
+              ),
+            },
+            tables: {
+              ...made.tables,
+              project: {
+                columns: kept.map(
+                  (i) => made.tables["project"]?.columns[i] ?? "",
+                ),
+                rows: (made.tables["project"]?.rows ?? []).map((r) =>
+                  kept.map((i) => r[i]),
+                ),
+                next: null,
+              },
+            },
+          };
+      expect(copy.tables["project"]?.columns.includes("items_open")).toBe(
+        eleven,
+      );
+      await ok(P, owner, "DELETE", "/");
+      const back = await bringBack(copy, []);
+      const counts = await runInDurableObject(
+        projectDomain(back.id),
+        (_o, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ all: number; open: number; n: number; m: number }>(
+              'SELECT items_all AS "all", items_open AS open, (SELECT count(*) FROM items) AS n, ' +
+                "(SELECT count(*) FROM items WHERE archived_at IS NULL) AS m FROM project",
+            )
+            .one(),
+      );
+      expect(counts).toEqual({ all: 4, open: 3, n: 4, m: 3 });
+      expect((await projectById(reads(env.directory), back.id))?.items).toBe(3);
+    },
+  );
 
   it("shows an item of a repository that isn't here to nobody, its owner too, and lets it be deleted", async () => {
     const { project, here, gone } = await makeFull("Part of it");
