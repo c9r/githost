@@ -221,6 +221,7 @@ async function issuesOf(
       // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
       parent: null,
       subIssues: { total: 0, completed: 0 },
+      dependencies: Issues.NO_DEPENDENCIES,
       type: null,
       version: r.oid ?? "0",
       file: {
@@ -720,6 +721,7 @@ async function page(
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
     types: [],
+    dependencies: { blockedBy: [], blocking: [] },
   };
 }
 
@@ -1086,12 +1088,13 @@ async function promote(
         type: "validation",
         message: `${name} is 1 to ${String(max)} characters`,
       });
-  return RecordWrites.promote(
+  const made = await RecordWrites.promote(
     access,
     { ...answer, few: true },
     { path: f.path, base: row.oid, item, title, body: promotion.body ?? "" },
     now,
   );
+  return { ...made, parentRefused: null };
 }
 
 async function editComment(
@@ -1250,7 +1253,8 @@ async function list(
 
 /**
  * `GET /issues/similar`: the open issues, pull requests and numbered issue files most like `title` but
- * `except`, from the repository's newest SIMILAR_READ. The files only for a caller who may read the
+ * `except`, from the newest SIMILAR_READ, a file's number being among the repository's newest
+ * SIMILAR_AMONG. The files only for a caller who may read the
  * repository's contents: neither they nor how common their words are show in another's answer.
  * No subrequests past can()'s.
  */
@@ -1266,8 +1270,11 @@ async function similar(
   const files = reads
     ? RecordSql.selectOpenNumberedTitles(
         sql,
-        closedBy(sql, RecordSql.selectIssueProjects(sql)),
-        Issues.SIMILAR_READ,
+        closedBy(
+          sql,
+          RecordSql.selectNewestProjects(sql, Issues.SIMILAR_AMONG),
+        ),
+        Issues.SIMILAR_AMONG,
       ).map((f) => ({ ...f, isPull: false }))
     : [];
   const newest = [

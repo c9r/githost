@@ -4,7 +4,8 @@
 // reaches it with no directory read; an owner's Project by number is one directory read and the
 // Project's GET /. What each field loads is fixed in graphql-sources.ts and charged by
 // graphql-plan.ts: a list of Projects is the directory's rows alone (their counts too), and an item's
-// issue or pull request is the facts the item copied, so a page of items is one call whatever it holds.
+// issue or pull request is the facts the item copied, so a page of items is one call whatever it holds,
+// and one more when their bodies are asked for (ItemTexts).
 //
 // No import of graphql-resolvers.ts at runtime (it imports this): people and repositories here are
 // this module's own small nodes.
@@ -102,6 +103,7 @@ class ProjectData {
   private readonly fieldLists = new Once<readonly Projects.FieldVal[]>();
   private readonly itemPages = new Once<Projects.FramedItems>();
   private readonly viewLists = new Once<Projects.FramedViews>();
+  private readonly workflowLists = new Once<Projects.FramedWorkflows>();
   private readonly lists = new Once<{
     readonly page: ProjectsPage;
     readonly inside: boolean;
@@ -180,6 +182,13 @@ class ProjectData {
     );
   }
 
+  /** Its workflows, every one, with its fields (1). */
+  workflowList(id: number): Promise<Projects.FramedWorkflows> {
+    return this.workflowLists.get(String(id), () =>
+      ProjectsClient.workflows(this.access, id),
+    );
+  }
+
   /** A page of its items (1). */
   items(
     id: number,
@@ -190,7 +199,7 @@ class ProjectData {
     },
   ): Promise<Projects.FramedItems> {
     return this.itemPages.get(String(id) + JSON.stringify(q), () =>
-      ProjectsClient.items(this.access, id, q),
+      ProjectsClient.items(this.access, id, { ...q, texts: true }),
     );
   }
 
@@ -441,16 +450,60 @@ function milestoneOf(ctx: ProjectsContext, f: Projects.ContentFacts) {
 }
 
 /**
- * An item's issue or pull request, from the facts the item holds: what a board shows. Anything
- * more (its comments, a pull's reviews) is the issue's own, read through `repository`.
+ * What a page's issues and pull requests say now, read once for them all (GET /items/texts), when
+ * the first of their bodies is asked for. The items hold no text of their own.
+ */
+class ItemTexts {
+  private readonly ctx: ProjectsContext;
+  private readonly projectId: number;
+  private readonly items: readonly Projects.ItemVal[];
+  private read: Promise<ReadonlyMap<number, string>> | undefined;
+  constructor(
+    ctx: ProjectsContext,
+    projectId: number,
+    items: readonly Projects.ItemVal[],
+  ) {
+    this.ctx = ctx;
+    this.projectId = projectId;
+    this.items = items;
+  }
+  async of(itemId: number): Promise<string> {
+    this.read ??= failing(
+      ProjectsClient.texts(
+        this.ctx.projects.access,
+        this.projectId,
+        this.items,
+      ),
+    );
+    const text = (await this.read).get(itemId);
+    // Its repository stopped being the caller's to read since the page was: not an empty body.
+    if (text === undefined)
+      throw new GqlFail("NOT_FOUND", "This item's body couldn't be read.");
+    return text;
+  }
+}
+
+/**
+ * An item's issue or pull request, from the facts the item holds: what a board shows; its body is
+ * read from the issue itself. Anything more (its comments, a pull's reviews) is the issue's own,
+ * read through `repository`.
  */
 class ContentNode {
   readonly __typename: "Issue" | "PullRequest";
   private readonly ctx: ProjectsContext;
   private readonly f: Projects.ContentFacts;
-  constructor(ctx: ProjectsContext, f: Projects.ContentFacts) {
+  private readonly itemId: number;
+  private readonly texts: ItemTexts;
+  constructor(
+    ctx: ProjectsContext,
+    f: Projects.ContentFacts,
+    itemId: number,
+    texts: ItemTexts,
+  ) {
     this.ctx = ctx;
     this.f = f;
+    this.itemId = itemId;
+    this.texts = texts;
     this.__typename = f.isPull ? "PullRequest" : "Issue";
   }
   id(): string {
@@ -465,8 +518,8 @@ class ContentNode {
   title(): string {
     return this.f.title;
   }
-  body(): string {
-    return this.f.body;
+  body(): Promise<string> {
+    return this.texts.of(this.itemId);
   }
   url(): string {
     return (
@@ -807,6 +860,65 @@ class ViewNode {
   }
 }
 
+/**
+ * One of GitHub's built-in workflows as the Project runs it. Each begins with its Project, so it's
+ * as old as the Project, and is last updated then until someone changes it.
+ */
+class WorkflowNode {
+  readonly __typename = "ProjectV2Workflow";
+  private readonly of: ProjectNode;
+  private readonly began: number;
+  private readonly w: Projects.WorkflowVal;
+  constructor(project: ProjectNode, began: number, w: Projects.WorkflowVal) {
+    this.of = project;
+    this.began = began;
+    this.w = w;
+  }
+  static allOf(
+    ctx: ProjectsContext,
+    f: Projects.FramedWorkflows,
+  ): WorkflowNode[] {
+    const project = ProjectNode.ofFramed(ctx, f);
+    return f.workflows.map(
+      (w) => new WorkflowNode(project, f.project.createdAt, w),
+    );
+  }
+  get created(): number {
+    return this.began;
+  }
+  get updated(): number {
+    return this.w.updatedAt ?? this.began;
+  }
+  id(): string {
+    return projectNodeId("ProjectV2Workflow", this.of.projectId, this.w.number);
+  }
+  /** Its number: a Project's workflows are counted from 1 in each. */
+  databaseId(): number {
+    return this.w.number;
+  }
+  fullDatabaseId(): string {
+    return String(this.w.number);
+  }
+  number(): number {
+    return this.w.number;
+  }
+  name(): string {
+    return this.w.name;
+  }
+  enabled(): boolean {
+    return this.w.enabled;
+  }
+  createdAt(): string | null {
+    return iso(this.created);
+  }
+  updatedAt(): string | null {
+    return iso(this.updated);
+  }
+  project(): ProjectNode {
+    return this.of;
+  }
+}
+
 /** A Project. What it carries depends on how it was reached (graphql-sources.ts' levels). */
 class ProjectNode {
   readonly __typename = "ProjectV2";
@@ -878,6 +990,7 @@ class ProjectNode {
     readonly readme: string | null;
     readonly public: boolean;
     readonly closed: boolean;
+    readonly template: boolean;
     readonly createdAt: number;
     readonly updatedAt: number;
   } {
@@ -926,7 +1039,7 @@ class ProjectNode {
     return this.facts().closed;
   }
   template(): boolean {
-    return false;
+    return this.facts().template;
   }
   createdAt(): string | null {
     return iso(this.facts().createdAt);
@@ -1020,6 +1133,44 @@ class ProjectNode {
     const v = got.views.find((x) => x.number === a.number);
     return v === undefined ? null : new ViewNode(this, got.fields, v);
   }
+  /** Its workflows (one read, every one), by name as GitHub lists them, or as `orderBy` asks. */
+  async workflows(
+    a: PageArgs & {
+      readonly orderBy:
+        | { readonly field: string; readonly direction: string }
+        | null
+        | undefined;
+    },
+  ) {
+    const order = given(a.orderBy) ?? { field: "NAME", direction: "ASC" };
+    const nodes = WorkflowNode.allOf(
+      this.ctx,
+      await this.ctx.projects.workflowList(this.projectId),
+    );
+    const key = (n: WorkflowNode): number | string =>
+      order.field === "NAME"
+        ? n.name().toLowerCase()
+        : order.field === "CREATED_AT"
+          ? n.created
+          : order.field === "UPDATED_AT"
+            ? n.updated
+            : n.number();
+    nodes.sort((x, y) => {
+      const kx = key(x);
+      const ky = key(y);
+      const c = kx < ky ? -1 : kx > ky ? 1 : x.number() - y.number();
+      return order.direction === "DESC" ? -c : c;
+    });
+    return listConnection(nodes, a);
+  }
+  /** One workflow by its number, from the same read as `workflows`. */
+  async workflow(a: { readonly number: number }): Promise<WorkflowNode | null> {
+    const all = WorkflowNode.allOf(
+      this.ctx,
+      await this.ctx.projects.workflowList(this.projectId),
+    );
+    return all.find((w) => w.number() === a.number) ?? null;
+  }
   /** A page of items, in order: one read; `first: 0` (a count alone) from its counts. */
   async items(
     a: PageArgs & {
@@ -1071,8 +1222,9 @@ class ProjectNode {
       after: after === "" ? undefined : after,
     });
     const project = ProjectNode.ofFramed(this.ctx, got);
+    const texts = new ItemTexts(this.ctx, this.projectId, got.page.rows);
     const edges = got.page.rows.map((item) => ({
-      node: new ItemNode(this.ctx, project, got.fields, item),
+      node: new ItemNode(this.ctx, project, got.fields, item, texts),
       cursor: Projects.itemCursor(item),
     }));
     return {
@@ -1099,16 +1251,20 @@ class ItemNode {
   private readonly projectNode: ProjectNode;
   private readonly fieldVals: readonly Projects.FieldVal[];
   readonly item: Projects.ItemVal;
+  /** Its page's bodies, read together; an item on its own reads its own. */
+  private readonly texts: ItemTexts;
   constructor(
     ctx: ProjectsContext,
     project: ProjectNode,
     fields: readonly Projects.FieldVal[],
     item: Projects.ItemVal,
+    texts?: ItemTexts,
   ) {
     this.ctx = ctx;
     this.projectNode = project;
     this.fieldVals = fields;
     this.item = item;
+    this.texts = texts ?? new ItemTexts(ctx, project.projectId, [item]);
   }
   static ofFramed(ctx: ProjectsContext, f: Projects.FramedItem): ItemNode {
     return new ItemNode(ctx, ProjectNode.ofFramed(ctx, f), f.fields, f.item);
@@ -1161,7 +1317,9 @@ class ItemNode {
         this.item,
         c.draft,
       );
-    return c.type === "Redacted" ? null : new ContentNode(this.ctx, c.facts);
+    return c.type === "Redacted"
+      ? null
+      : new ContentNode(this.ctx, c.facts, this.item.itemId, this.texts);
   }
   /** Each field's value it has, in the fields' order: GitHub's built-ins from its facts, then its own. */
   fieldValues(a: PageArgs) {
@@ -1549,16 +1707,57 @@ function fieldIdOf(projectId: number, id: string): number {
   return n.key;
 }
 
+/** The account an owner's node id (a User's or an Organization's) names: the directory (1). */
+async function ownerOf(
+  ctx: ProjectsContext,
+  id: string,
+): Promise<DirectoryAccount> {
+  let decoded = "";
+  try {
+    decoded = atob(id);
+  } catch {
+    decoded = "";
+  }
+  const ownerId = Number(/^(?:U|O)_(\d{1,15})$/.exec(decoded)?.[1]);
+  const owner = Number.isSafeInteger(ownerId)
+    ? await ctx.projects.accountById(ownerId)
+    : undefined;
+  if (owner === undefined)
+    throw new GqlFail(
+      "NOT_FOUND",
+      "Could not resolve to an owner with the global id of '" + id + "'.",
+    );
+  return owner;
+}
+
+/** The repository a node id names, from the id alone. */
+function repositoryOf(id: string): {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly name: string;
+} {
+  const r = parseNodeId(id);
+  if (r === undefined || r.type !== "Repository")
+    throw new GqlFail(
+      "NOT_FOUND",
+      "Could not resolve to a Repository with the global id of '" + id + "'.",
+    );
+  return r;
+}
+
 /** `node(id:)` for a Project's id or one of its parts': one read of it (the plan's projectNode). */
 async function projectNode(
   ctx: ProjectsContext,
   id: string,
-): Promise<ProjectNode | ItemNode | DraftNode | FieldNode | ViewNode> {
+): Promise<
+  ProjectNode | ItemNode | DraftNode | FieldNode | ViewNode | WorkflowNode
+> {
   const n = idOf(id, [
     "ProjectV2",
     "ProjectV2Item",
     "DraftIssue",
     "ProjectV2View",
+    "ProjectV2Workflow",
     ...FIELD_TYPES,
   ]);
   const access = ctx.projects.access;
@@ -1570,6 +1769,18 @@ async function projectNode(
       ctx,
       await failing(ProjectsClient.view(access, n.projectId, key)),
     );
+  if (n.type === "ProjectV2Workflow") {
+    const w = WorkflowNode.allOf(
+      ctx,
+      await ctx.projects.workflowList(n.projectId),
+    ).find((x) => x.number() === key);
+    if (w === undefined)
+      throw new GqlFail(
+        "NOT_FOUND",
+        "Could not resolve to a node with the global id of '" + id + "'.",
+      );
+    return w;
+  }
   if (n.type === "ProjectV2Item" || n.type === "DraftIssue") {
     const got = await failing(ProjectsClient.item(access, n.projectId, key));
     const item = ItemNode.ofFramed(ctx, got);
@@ -1814,6 +2025,33 @@ async function patchItem(
   return ItemNode.ofFramed(ctx, ProjectsClient.changed(w));
 }
 
+/** markProjectV2AsTemplate and its undoing: an organization's Project, by one of its admins. */
+async function markTemplate(
+  ctx: ProjectsContext,
+  i: {
+    readonly projectId: string;
+    readonly clientMutationId: string | null | undefined;
+  },
+  template: boolean,
+) {
+  const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+  const made = await failing(
+    ProjectsClient.patch(ctx.projects.access, projectId, {
+      title: null,
+      shortDescription: null,
+      readme: null,
+      public: null,
+      closed: null,
+      readmeWas: null,
+      template,
+    }),
+  );
+  return {
+    clientMutationId: mutationId(i),
+    projectV2: new ProjectNode(ctx, { id: projectId, val: made }),
+  };
+}
+
 const projectMutations = {
   async createProjectV2(
     {
@@ -1830,23 +2068,7 @@ const projectMutations = {
       throw unprocessable(
         "Teams aren't served here: create the Project, then share it.",
       );
-    let decoded = "";
-    try {
-      decoded = atob(i.ownerId);
-    } catch {
-      decoded = "";
-    }
-    const ownerId = Number(/^(?:U|O)_(\d{1,15})$/.exec(decoded)?.[1]);
-    const owner = Number.isSafeInteger(ownerId)
-      ? await ctx.projects.accountById(ownerId)
-      : undefined;
-    if (owner === undefined)
-      throw new GqlFail(
-        "NOT_FOUND",
-        "Could not resolve to an owner with the global id of '" +
-          i.ownerId +
-          "'.",
-      );
+    const owner = await ownerOf(ctx, i.ownerId);
     const made = await failing(
       TenantClient.createProject(
         ctx.projects.deps.tenant,
@@ -1856,14 +2078,7 @@ const projectMutations = {
     );
     const repositoryId = given(i.repositoryId);
     if (repositoryId !== undefined) {
-      const r = parseNodeId(repositoryId);
-      if (r === undefined || r.type !== "Repository")
-        throw new GqlFail(
-          "NOT_FOUND",
-          "Could not resolve to a Repository with the global id of '" +
-            repositoryId +
-            "'.",
-        );
+      const r = repositoryOf(repositoryId);
       await failing(
         ProjectsClient.linkRepo(ctx.projects.access, made.id, r.repoId, true),
       );
@@ -1898,6 +2113,7 @@ const projectMutations = {
         title: given(i.title) ?? null,
         shortDescription: given(i.shortDescription) ?? null,
         readme: given(i.readme) ?? null,
+        readmeWas: null,
         public: given(i.public) ?? null,
         closed: given(i.closed) ?? null,
         template: null,
@@ -1906,6 +2122,71 @@ const projectMutations = {
     return {
       clientMutationId: mutationId(i),
       projectV2: new ProjectNode(ctx, { id: projectId, val: made }),
+    };
+  },
+
+  /** The copy is made by its owner's Tenant, as the caller: what it takes is Projects.ProjectTemplate. */
+  async copyProjectV2(
+    {
+      input: i,
+    }: Mutation<{
+      readonly projectId: string;
+      readonly ownerId: string;
+      readonly title: string;
+      readonly includeDraftIssues: boolean | null | undefined;
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+    const owner = await ownerOf(ctx, i.ownerId);
+    const made = await failing(
+      ProjectsClient.copy(ctx.projects.access, projectId, {
+        ownerId: owner.id,
+        ownerLogin: owner.login,
+        title: i.title,
+        includeDrafts: given(i.includeDraftIssues) ?? false,
+      }),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2: new ProjectNode(ctx, { id: made.id, val: made }),
+    };
+  },
+
+  markProjectV2AsTemplate(
+    { input: i }: Mutation<{ readonly projectId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    return markTemplate(ctx, i, true);
+  },
+
+  unmarkProjectV2AsTemplate(
+    { input: i }: Mutation<{ readonly projectId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    return markTemplate(ctx, i, false);
+  },
+
+  /** The draft opens an issue there as the caller; its item keeps its id, place and values. */
+  async convertProjectV2DraftIssueItemToIssue(
+    {
+      input: i,
+    }: Mutation<{ readonly itemId: string; readonly repositoryId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    const n = idOf(i.itemId, ["ProjectV2Item"]);
+    const r = repositoryOf(i.repositoryId);
+    const got = await failing(
+      ProjectsClient.convertDraft(
+        ctx.projects.access,
+        n.projectId,
+        n.key ?? 0,
+        { repoId: r.repoId, owner: r.owner, repo: r.name },
+      ),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      item: ItemNode.ofFramed(ctx, got),
     };
   },
 

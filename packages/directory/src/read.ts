@@ -287,6 +287,40 @@ export async function reposByNamesAndIds(
   };
 }
 
+/**
+ * reposByNamesAndIds, with the accounts and owned agents `logins` name (their ids, by lower-cased
+ * login): still one batch, so a GraphQL request's searches cost nothing more to open.
+ */
+export async function reposNamesIdsAndLogins(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  ids: readonly number[],
+  logins: readonly string[],
+): Promise<{
+  byName: (DirectoryRepo | undefined)[];
+  byId: Map<number, DirectoryRepo>;
+  logins: Map<string, number>;
+}> {
+  if (logins.length === 0)
+    return { ...(await reposByNamesAndIds(r, names, ids)), logins: new Map() };
+  if (names.length + ids.length > MAX_LOOKUP)
+    throw new TooMany(names.length + ids.length);
+  const [people, agents, byIds, ...byNames] = await batch(r, [
+    accountsByLoginsQuery(logins),
+    agentsByLoginsQuery(logins),
+    reposByIdsQuery([...new Set(ids)]),
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
+  ] as const);
+  return {
+    byName: byNames.map(([row]) => (row === undefined ? undefined : repo(row))),
+    byId: new Map(byIds.map((x) => [x.id, repo(x)])),
+    logins: new Map([
+      ...agents.map((x): [string, number] => [x.asked, x.id]),
+      ...people.map((x): [string, number] => [x.asked, x.id]),
+    ]),
+  };
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {
@@ -814,6 +848,15 @@ const githostAccount: NamedAccount = {
   login: GITHOST_LOGIN,
 };
 
+const BUILTIN_BOTS: readonly NamedAccount[] = [jobAccount, githostAccount];
+
+/** The built-in bot `id` is, or undefined: for a page that names ids itself. */
+export const builtinBot = (id: number): NamedAccount | undefined =>
+  BUILTIN_BOTS.find((b) => b.id === id);
+/** Whether `login` is a built-in bot's: it has no page to link to, and is no one's agent. */
+export const isBuiltinLogin = (login: string): boolean =>
+  BUILTIN_BOTS.some((b) => b.login === login);
+
 /** Who a page's ids name: directory accounts and owned agents. */
 export interface Named {
   readonly accounts: Map<number, NamedAccount>;
@@ -850,14 +893,8 @@ export async function namedByIds(
 }
 
 /** The built-in bots `ids` names (a CI job's token, githost's own checks): they have no row to read. */
-const jobIn = (ids: readonly number[]): [number, NamedAccount][] => [
-  ...(ids.includes(JOB_ID)
-    ? [[JOB_ID, jobAccount] as [number, NamedAccount]]
-    : []),
-  ...(ids.includes(GITHOST_ID)
-    ? [[GITHOST_ID, githostAccount] as [number, NamedAccount]]
-    : []),
-];
+const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
+  BUILTIN_BOTS.filter((b) => ids.includes(b.id)).map((b) => [b.id, b]);
 
 /**
  * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same

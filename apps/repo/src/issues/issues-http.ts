@@ -33,6 +33,7 @@ import { ISSUES_ROUTES } from "./issues-routes.ts";
 import * as IssuesSql from "./issues-sql.ts";
 import * as IssuesSubs from "./issues-subs.ts";
 import * as IssuesTypes from "./issues-types.ts";
+import * as IssuesDeps from "./issues-deps.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
@@ -149,6 +150,38 @@ function actionFor(
   return IssuesSql.selectRow(access.context.sql, number)?.isPull === 1
     ? pulls
     : issues;
+}
+
+/**
+ * GET /issues/texts: the text of each of `numbers` that's here, judged as reading that one is: issues
+ * by issues:read, pull requests by pulls:read, each asked only when there's one. What the caller may
+ * not read is left out; a caller who may read none of them is refused.
+ */
+async function textsOf(
+  access: Repo.ContextAccess,
+  numbers: readonly number[],
+): Promise<Issues.Texts> {
+  const rows = IssuesSql.selectTexts(access.context.sql, numbers);
+  const issues = rows.filter((r) => r.isPull === 0);
+  const pulls = rows.filter((r) => r.isPull !== 0);
+  const asked = [
+    ...(issues.length > 0 || pulls.length === 0
+      ? [{ action: "issues:read" as const, of: issues }]
+      : []),
+    ...(pulls.length > 0 ? [{ action: "pulls:read" as const, of: pulls }] : []),
+  ];
+  const texts: { number: number; body: string }[] = [];
+  let refused: HttpError | undefined;
+  for (const { action, of } of asked)
+    try {
+      await allows(access, action);
+      texts.push(...of.map((r) => ({ number: r.number, body: r.body })));
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 403) throw e;
+      refused = e;
+    }
+  if (texts.length === 0 && refused !== undefined) throw refused;
+  return { texts };
 }
 
 function reactionAnswer(
@@ -329,9 +362,23 @@ async function routeFile(
     case "GET /issues/:number(\\d+)/sub_issues":
       await RecordNumbers.read(access, f);
       return json({ items: [], next: null });
+    // Nor dependencies: those are numbered issues'.
+    case "GET /issues/:number(\\d+)/dependencies/blocked_by":
+    case "GET /issues/:number(\\d+)/dependencies/blocking":
+      await RecordNumbers.read(access, f);
+      return json({ items: [], next: null });
+    case "POST /issues/:number(\\d+)/dependencies/blocked_by":
+    case "PUT /issues/:number(\\d+)/dependencies/blocked_by":
+    case "DELETE /issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)":
+      return RecordNumbers.notOfAFile(f, "it has no dependencies");
     case "GET /issues/:number(\\d+)/family":
       await RecordNumbers.read(access, f);
-      return json({ parent: null, subIssues: [] } satisfies Issues.Family);
+      return json({
+        parent: null,
+        subIssues: [],
+        blockedBy: [],
+        blocking: [],
+      } satisfies Issues.Family);
     case "GET /issues/:number(\\d+)/parent":
       await RecordNumbers.read(access, f);
       throw new HttpError({
@@ -592,7 +639,7 @@ async function routeIssues(
         acting.actor.accountId,
       );
       return json(
-        IssuesOps.promoteItem(
+        IssuesSubs.promoteItem(
           access,
           acting,
           { number: number(), promotion, mentions, teamMentions },
@@ -762,10 +809,63 @@ async function routeIssues(
         next: items.length > limit ? String(skip + limit) : null,
       });
     }
+    case "GET /issues/:number(\\d+)/dependencies/blocked_by":
+    case "GET /issues/:number(\\d+)/dependencies/blocking": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      await IssuesTypes.freshTypes(access, now);
+      IssuesOps.mustIssue(access, number());
+      const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
+      const skip = skipParam(url);
+      const items = IssuesSql.selectDependencyIssues(
+        sql,
+        repoId,
+        number(),
+        route.path.endsWith("blocking") ? "blocking" : "blocked_by",
+        limit + 1,
+        skip,
+      );
+      return json({
+        items: items.slice(0, limit),
+        next: items.length > limit ? String(skip + limit) : null,
+      });
+    }
+    case "POST /issues/:number(\\d+)/dependencies/blocked_by": {
+      const by = Parse.parseBlockedBy(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesDeps.changeBlockedBy(
+          access,
+          acting,
+          number(),
+          { add: [by], remove: [] },
+          now,
+        ),
+        201,
+      );
+    }
+    case "DELETE /issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)": {
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesDeps.changeBlockedBy(
+          access,
+          acting,
+          number(),
+          { add: [], remove: [Parse.numberParam(params, "by")] },
+          now,
+        ),
+      );
+    }
+    case "PUT /issues/:number(\\d+)/dependencies/blocked_by": {
+      const change = Parse.parseBlockedByChange(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesDeps.changeBlockedBy(access, acting, number(), change, now),
+      );
+    }
     case "GET /issues/:number(\\d+)/family": {
       await can(access, issueAction("issues:read", "pulls:read"));
       IssuesOps.mustIssue(access, number());
-      return json(IssuesSql.selectFamily(sql, number()));
+      return json(IssuesSql.selectFamily(sql, repoId, number()));
     }
     case "GET /issues/:number(\\d+)/parent": {
       await can(access, issueAction("issues:read", "pulls:read"));
@@ -992,13 +1092,22 @@ async function routeIssues(
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
       if (q !== null)
         return json(IssuesSql.selectLabelPicker(sql, repoId, q, limit));
+      const order = Parse.labelOrder(url);
+      const cursor = url.searchParams.get("cursor") ?? undefined;
+      if (
+        order.sort === "created" &&
+        cursor !== undefined &&
+        !/^\d{1,15}$/.test(cursor)
+      )
+        return Parse.contract("cursor must be a label's id with sort=created");
       return json(
         IssuesSql.selectLabels(
           sql,
           repoId,
-          url.searchParams.get("cursor") ?? undefined,
+          cursor,
           limit,
           skipParam(url),
+          order,
         ),
       );
     }
@@ -1075,6 +1184,9 @@ async function routeIssues(
     case "GET /issues/link-facts": {
       await allows(access, "issues:read");
       return json(IssuesSql.selectLinkFacts(sql, Parse.parseLinkNumbers(url)));
+    }
+    case "GET /issues/texts": {
+      return json(await textsOf(access, Parse.parseTextNumbers(url)));
     }
     case "GET /issues/versions": {
       const acting = await writer(access, "issues:read");

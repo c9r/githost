@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `pnpm docs:shots` (node scripts/docs-shots.ts [--stale | --check] [--base URL --seed FILE]):
-// the documentation's screenshots, generated, never hand-made (the owner).
+// the documentation's screenshots, generated, never hand-made.
 //
 // A docs page names a shot in plain Markdown by a page id from scripts/ui-pages.ts:
 //   ![The pull request page](../shots/pull-branch.webp)
@@ -206,23 +206,34 @@ try {
       CUTS.map((c) => join(dir, `${id}.${t}${c.suffix}.webp`)),
     );
   /** The shots to write: all of them, or with --stale those whose page changed or that are missing. */
+  const kept: string[] = [];
   const changed = [...want.keys()].filter((id) => {
     if (!stale) return true;
     const was = before.shots[id];
-    return (
+    if (
       was === undefined ||
       !Object.hasOwn(manifest, id) ||
-      cutFiles(id).some((f) => !existsSync(f)) ||
-      VIEWS.some((v) => was[v] !== taken[`${id}.${v}`])
-    );
+      cutFiles(id).some((f) => !existsSync(f))
+    )
+      return true;
+    // A page the demo no longer makes wasn't shot at all: that isn't a change, and the old picture stays.
+    if (VIEWS.some((v) => taken[`${id}.${v}`] === undefined)) {
+      kept.push(id);
+      return false;
+    }
+    return VIEWS.some((v) => was[v] !== taken[`${id}.${v}`]);
   });
+  if (kept.length > 0)
+    console.warn(
+      `docs shots: ${String(kept.length)} not shot, because the demo doesn't make their pages; the old pictures stay: ${kept.join(", ")}`,
+    );
   // WebP through Chrome's canvas, as ui-shots does for the README (no image library).
   const { chromium } = await import("playwright-core");
   const endpoint = process.env.PROGRAM_BROWSER;
   const browser =
     endpoint !== undefined && endpoint !== ""
       ? await chromium.connectOverCDP(endpoint)
-      : await chromium.launch();
+      : await chromium.launch({ channel: "chrome" });
   const page = await browser.newPage();
   for (const id of changed) {
     for (const theme of ["light", "dark"])

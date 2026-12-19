@@ -130,9 +130,13 @@ and the resulting state over REST:
 
 - `gh api`: REST (GET, `--paginate`, `-f`/`-F` fields, `-X PATCH`, `--jq`; 401 and 404 refusals) and
   `gh api graphql` (variables; an outsider gets GitHub's `NOT_FOUND`);
-- `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`;
-- `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`, `reopen`;
-- `gh pr create -H -B` (also from a fork, `-H <owner>:<branch>`), `list` (also `--json`), `view`, `checks --watch`, `diff` (also `--patch`,
+- `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`, also as
+  `<owner>/<name>` for an organization or, by an agent, its owner; `gh repo edit --description`;
+  `gh repo list [<owner>]`;
+- `gh label list` (also `--search`), `gh release list`, `gh release view`;
+- `gh search issues --owner` (`gh search repos --owner @me` isn't served yet: write the login);
+- `gh issue create`, `list` (also `--state`, `--search`, `--json`), `view` (also `--comments`), `comment`, `close`, `reopen`;
+- `gh pr create -H -B` (also from a fork, `-H <owner>:<branch>`), `list` (also `--search`, `--json`), `view` (also `--json files`), `status`, `checks --watch`, `diff` (also `--patch`,
   `--name-only`), `checkout`, `comment`, `review --approve | --comment | --request-changes`,
   `merge --merge | --squash --delete-branch | --auto | --disable-auto` (auto-merge waits on a required
   check), `close`;
@@ -144,8 +148,12 @@ and the resulting state over REST:
   reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.
+- `gh project`: `create`, `list`, `view`, `copy`, `mark-template` (also `--undo`), `delete`, `field-list`,
+  `field-create`, `item-add`, `item-create`, `item-edit` and `item-list`, for a person's or an
+  organization's [Projects](../using/projects.md).
 
-`gh pr update-branch` isn't served.
+`gh pr update-branch` (also `--rebase`) updates a head branch in the same repository; one in a fork
+isn't served yet.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
@@ -160,17 +168,19 @@ depends on something githost doesn't have.
 
 **Known not to work:**
 
-- `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
-  `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
-- `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
-  `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
-  `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
-- `--project`, on any command.
+- `gh codespace`, `gh gist`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
+  `gh org`: githost has no Codespaces, gists, Copilot, attestations or SSH access.
+- `gh status`, and `sort:` or any other qualifier githost can't apply in a `--search`: refused by name.
+  GraphQL's `search` takes one `repo:`, which `gh issue list` and `gh pr list` always send. Their
+  `--label`, `--author`, `--assignee`, `--mention` and `--milestone` go through the same search, and
+  only `--search` is tested.
+- `gh pr list --json statusCheckRollup`: a list gives each pull request's check counts, not every check.
+- `--project` on issue and pull request commands. Use `gh project item-add`.
 - `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
-  `gh repo edit`, `gh repo delete`, `gh repo list`, `gh repo sync`.
+  `gh repo delete`, `gh repo sync`.
 - PR and issue templates (`Repository_fields`).
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
-  `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
+  `gh secret …`, `gh variable …`, `gh ruleset …`, and `gh release` and `gh label` beyond what's above.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
 - Any `--json` field outside the catalog's queries: gh builds those queries from the fields
   asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.

@@ -11,7 +11,7 @@ import {
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
-import { type Tool, named } from "../src/tools/tool.ts";
+import { type Tool, named, object } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
 import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
 import type * as Agents from "@githost/auth/agents";
@@ -321,6 +321,12 @@ const ISSUE: Issues.Val = {
   mergedAt: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
 };
 
@@ -472,6 +478,10 @@ const WHO: Account.WhoAmI = {
     waitsUntil: null,
     remoteControl: false,
     remoteControlUrl: null,
+    model: null,
+    effort: null,
+    modelFrom: null,
+    effortFrom: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -529,6 +539,10 @@ const SCOUT_SESSION: Session.View = {
   waitsUntil: null,
   remoteControl: false,
   remoteControlUrl: null,
+  model: null,
+  effort: null,
+  modelFrom: null,
+  effortFrom: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -662,6 +676,7 @@ function accountAnswer(s: Sent): Answer {
       body: {
         sessions: [{ ...SCOUT_SESSION, usage: null, renewedBy: null }],
         next: null,
+        chosen: { model: null, effort: null },
         prunedBefore: null,
       } satisfies Session.List,
     };
@@ -1032,6 +1047,7 @@ function issuePage(path: string): Issues.PageRead {
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
     types: [],
+    dependencies: { blockedBy: [], blocking: [] },
   };
 }
 
@@ -1049,7 +1065,11 @@ function repoAnswer(s: Sent): Answer {
     return s.method === "POST"
       ? {
           status: 201,
-          body: { visibility: "private" } satisfies Said.Readers,
+          body: {
+            visibility: "private",
+            open: false,
+            shown: true,
+          } satisfies Said.Readers,
         }
       : s.method === "DELETE"
         ? { status: 204, body: null }
@@ -1201,6 +1221,7 @@ function repoAnswer(s: Sent): Answer {
           oid: "f".repeat(40),
           kind: "issue",
           title: "A",
+          number: 8,
         }),
         body: "",
         bodyTruncated: false,
@@ -1213,6 +1234,7 @@ function repoAnswer(s: Sent): Answer {
         number: 12,
         path: null,
         commit: null,
+        parentRefused: null,
       } satisfies Issues.Promoted,
     };
   if (s.path === "/issues/8/promote")
@@ -1222,6 +1244,17 @@ function repoAnswer(s: Sent): Answer {
         number: 13,
         path: "issues/do-it.md",
         commit: "c".repeat(40),
+        parentRefused: null,
+      } satisfies Issues.Promoted,
+    };
+  if (s.path === "/issues/9/promote")
+    return {
+      status: 201,
+      body: {
+        number: 14,
+        path: null,
+        commit: null,
+        parentRefused: "#9 has 100 sub-issues, the most an issue can have",
       } satisfies Issues.Promoted,
     };
   if (s.path.startsWith("/overlaps?"))
@@ -1515,6 +1548,19 @@ function repoAnswer(s: Sent): Answer {
       : { status: 201, body: { ...ISSUE, number: 4 } satisfies Issues.Val };
   if (/^\/issues\/\d+\/sub_issues?$/.test(s.path))
     return { status: s.method === "POST" ? 201 : 200, body: ISSUE };
+  if (/^\/issues\/\d+\/dependencies\/blocked_by$/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        ...ISSUE,
+        dependencies: {
+          blockedBy: 1,
+          blocking: 0,
+          totalBlockedBy: 2,
+          totalBlocking: 0,
+        },
+      } satisfies Issues.Val,
+    };
   if (s.path === "/watches/fix/once")
     return at(s.body, "thing") === "issue/7"
       ? {
@@ -2130,7 +2176,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
-      readers: "Whoever can read mona/kiosk can read it.",
+      readers: "Whoever has a role in mona/kiosk can read it.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
@@ -3057,6 +3103,7 @@ describe("the issue tools", () => {
       repo: "mona/kiosk",
       title: 'Flaky "login" & more',
       parent: 4,
+      blocked_by: [5],
     };
     const w = fakeWorld({ repo: repoAnswer });
     const { token } = w.accounts.agent;
@@ -3086,7 +3133,7 @@ describe("the issue tools", () => {
       .find((c) => c.path.startsWith("/issues/similar"));
     const q = new URL("https://x" + String(asked?.path)).searchParams;
     expect([q.get("title"), q.get("except")]).toEqual([args.title, "8"]);
-    // Its most calls: the directory, the issue, its parent, the issues like it.
+    // Its most calls: the directory, the issue, its parent, its blockers, the issues like it.
     expect(w.repoCalls()).toHaveLength(
       ALL_TOOLS.find((t) => t.name === "open_issue")?.bound ?? 0,
     );
@@ -3156,6 +3203,44 @@ describe("the issue tools", () => {
       ["DELETE", "/issues/3/sub_issue"],
     ]);
     expect(at(sent[0]?.body, "replace_parent")).toBe(true);
+  });
+
+  it("update_issue changes what blocks an issue in one call, and open_issue opens one blocked", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by: [5, 6, 5],
+      remove_blocked_by: [4],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent", "blocked")).toBe(true);
+    expect(at(r.body, "result", "structuredContent", "blocked_by")).toEqual({
+      open: 1,
+      total: 2,
+    });
+    const bad = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by: [0],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    const opened = await callTool(w, w.accounts.person.token, "open_issue", {
+      repo: "mona/kiosk",
+      title: "Flaky",
+      blocked_by: [5],
+    });
+    expect(
+      at(opened.body, "result", "structuredContent", "blocked_by"),
+    ).toEqual([5]);
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["PUT", "/issues/9/dependencies/blocked_by"],
+      ["POST", "/issues"],
+      ["PUT", "/issues/8/dependencies/blocked_by"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
+    ]);
+    expect(sent[0]?.body).toEqual({ add: [5, 6], remove: [4] });
   });
 
   it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {
@@ -5071,21 +5156,8 @@ describe("the supervisor tools", () => {
     ]);
   });
 
-  it("transcript with save answers a download link and the command to save it, never its text (program#390)", async () => {
-    const until = Date.UTC(2026, 11, 17, 3, 0);
-    const w = fakeWorld({
-      account: (s) =>
-        s.path === "/transcripts/" + SCOUT_SESSION.id + "/whole/link"
-          ? {
-              status: 201,
-              body: {
-                key: "k_1",
-                until,
-                state: { ready: false, done: 0, of: 20, failed: null },
-              },
-            }
-          : accountAnswer(s),
-    });
+  it("transcript with save answers the command that downloads it as the caller, never its text or a key (program#390)", async () => {
+    const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
       agent: "scout",
       save: true,
@@ -5094,19 +5166,29 @@ describe("the supervisor tools", () => {
     expect(out).toMatchObject({
       session: SCOUT_SESSION.id,
       file: SCOUT_SESSION.id + ".jsonl",
-      expires_at: "2026-12-17T03:00:00.000Z",
     });
     expect(String(at(out, "url"))).toMatch(
       new RegExp(
         "/api/v3/users/mona/scout/sessions/" +
           SCOUT_SESSION.id +
-          "/transcript\\.jsonl\\?key=k_1$",
+          "/transcript\\.jsonl$",
       ),
     );
-    expect(String(at(out, "command"))).toContain(
-      "curl -sS -o " + SCOUT_SESSION.id + ".jsonl",
+    const command = String(at(out, "command"));
+    expect(command).toContain(
+      '"$t" | curl -sS -K - -o ' + SCOUT_SESSION.id + ".jsonl",
     );
+    expect(command).not.toContain("key=");
+    expect(command).not.toContain(w.accounts.person.token);
     expect(out).not.toHaveProperty("text");
+    expect(out).not.toHaveProperty("expires_at");
+    // Nothing is asked of auth for it: the download is checked when it's made.
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => c.path),
+    ).toEqual(["/session/list?limit=1"]);
   });
 
   it("budget names the ledger's people; fund adds dollars as micro-dollars", async () => {
@@ -5851,6 +5933,45 @@ describe("the code tools", () => {
     expect(at(none.body, "result", "isError")).toBe(true);
   });
 
+  it("reads a whole number from its digits wherever a tool takes one, and nothing else", () => {
+    const schema = object(
+      {
+        n: { type: "integer" },
+        maybe: { type: ["integer", "null"] },
+        either: { type: ["string", "integer"] },
+        text: { type: "string" },
+        list: { type: "array", items: { type: "integer" } },
+        each: {
+          type: "array",
+          items: object({ line: { type: "integer" } }, []),
+        },
+        inner: object({ number: { type: "integer" } }, []),
+      },
+      [],
+    );
+    expect(
+      named(schema, {
+        n: "111",
+        maybe: "5",
+        either: "6",
+        text: "7",
+        list: ["8", 9],
+        each: [{ line: "10" }],
+        inner: { number: "11" },
+      }),
+    ).toEqual({
+      n: 111,
+      maybe: 5,
+      either: "6",
+      text: "7",
+      list: [8, 9],
+      each: [{ line: 10 }],
+      inner: { number: 11 },
+    });
+    for (const n of ["", "1.5", "1e3", "#7", "12345678901234567890"])
+      expect(named(schema, { n })).toEqual({ n });
+  });
+
   it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
     const w = fakeWorld({ reads: answerFor });
     const said = async (args: Record<string, unknown>): Promise<string> => {
@@ -6505,11 +6626,14 @@ describe("board, schema, promote, overlaps, session", () => {
   });
 
   it("promote takes an issue by number in one write, whichever kind holds it", async () => {
-    const promoted = async (number: unknown) => {
+    const promoted = async (
+      number: unknown,
+      named: "number" | "subject" = "number",
+    ) => {
       const w = fakeWorld({ repo: repoAnswer });
       const r = await callTool(w, w.accounts.agent.token, "promote", {
         repo: "mona/kiosk",
-        number,
+        [named]: number,
         item: "Do it",
         markdown: "For @mona",
       });
@@ -6528,6 +6652,13 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(result, "structuredContent", "page")).toMatch(
       /\/mona\/kiosk\/issues\/12$/,
     );
+    expect(at(result, "structuredContent", "parent")).toBe(7);
+    const full = at((await promoted(9)).result, "structuredContent");
+    expect([
+      at(full, "number"),
+      at(full, "parent"),
+      at(full, "parent_refused"),
+    ]).toEqual([14, null, "#9 has 100 sub-issues, the most an issue can have"]);
     const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,
@@ -6535,6 +6666,19 @@ describe("board, schema, promote, overlaps, session", () => {
     });
     const bad = await promoted("issue:7");
     expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
+    // A session that began before `number` sends `subject`, or a number it knows only as text.
+    for (const older of [
+      await promoted("7"),
+      await promoted("issue:7", "subject"),
+      await promoted("#7", "subject"),
+      await promoted("7", "subject"),
+    ])
+      expect(older.sent).toEqual([["POST", "/issues/7/promote", body]]);
+    const byPath = await promoted("file:issues/a.md", "subject");
+    expect(byPath.sent.map((s) => s.slice(0, 2))).toEqual([
+      ["GET", "/record/file?path=issues%2Fa.md"],
+      ["POST", "/issues/8/promote"],
+    ]);
   });
 
   it("overlaps names who pushed, and needs a ref or a path", async () => {

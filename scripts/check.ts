@@ -3,10 +3,11 @@
 //
 //   node scripts/check.ts [--list] [--no-tests]      against $GATE_BASE, else origin/main
 //
-// The format and lint of its files, the types of the packages it touches and of those that import what it changed,
+// The source scans, the format and lint of its files, the types of the packages it touches and of those that import what it changed,
 // and the tests that bear on it (scripts/bearing.ts). A change to styles, words or docs runs no tests. Three kinds
 // of change bring a guard of their own, since a miss reaches stored data or stops everyone's build:
-// - apps/repo's code or migrations: every Domain's alarm budget, and that an export accounts for every table;
+// - apps/repo's code or migrations: every Domain's alarm budget, that an export accounts for
+//   every table, and that no aspect leaves the migrations;
 // - any migration: packages/rest's suite, which runs its queries on the directory's real schema;
 // - crates/: clippy over the workspace, and the touched crates' own tests.
 // What the config decides (config/check.ts) runs only when config changed.
@@ -60,6 +61,8 @@ const everyones = changed.some((f) =>
   ].includes(f),
 );
 
+// First, and whatever changed: what stops everyone's landing if it reaches main (scripts/paths.ts, sources.ts).
+step("scans", "node", "scripts/gate.ts", "--preflight");
 if (ts.length > 0) step("format", "pnpm", "exec", "oxfmt", "--check", ...ts);
 if (code.length > 0 || everyones)
   step("astro-types", "node", "scripts/astro-types.ts");
@@ -113,7 +116,7 @@ const repo = changed.some((f) =>
   /^apps\/repo\/(?:src|migrations)\/.*\.(?:ts|sql)$/.test(f),
 );
 if (repo)
-  for (const t of ["alarms", "export"])
+  for (const t of ["alarms", "export", "retired-aspects"])
     chosen.add(`apps/repo/test/${t}.test.ts`);
 
 /** Whether a package's test file runs in the Workers runtime (vitest), or under node --test. */

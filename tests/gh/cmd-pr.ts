@@ -212,6 +212,112 @@ export default async function pr(t: GhCtx) {
       `view:\n${r.stdout}`,
     );
   });
+  await check("gh pr view --json files: the file the PR adds", async () => {
+    const r = await gina.gh([
+      "pr",
+      "view",
+      String(n),
+      "-R",
+      full,
+      "--json",
+      "files",
+    ]);
+    const j = JSON.parse(r.stdout) as {
+      files: { path: string; additions: number; changeType: string }[];
+    };
+    eq(
+      j.files.map((f) => [f.path, f.additions, f.changeType]),
+      [["b.txt", 1, "ADDED"]],
+      "files",
+    );
+  });
+  await check(
+    "gh pr status: the branch's PR, the ones I opened, and the ones asking me",
+    async () => {
+      type Shown = { number: number; title: string };
+      const status = async (who: typeof gina, cwd?: string) =>
+        JSON.parse(
+          (
+            await who.gh(
+              [
+                "pr",
+                "status",
+                ...(cwd === undefined ? ["-R", full] : []),
+                "--json",
+                "number,title,mergeStateStatus,reviewDecision",
+              ],
+              cwd === undefined ? {} : { cwd },
+            )
+          ).stdout,
+        ) as {
+          currentBranch: Shown | null;
+          createdBy: Shown[];
+          needsReview: Shown[];
+        };
+      // In the clone, on `feature`, as a person runs it: the text it prints.
+      git("checkout", "-q", "feature");
+      const text = await gina.gh(["pr", "status"], { cwd: dir });
+      const [branch = "", created = ""] = text.stdout.split("Created by you");
+      expect(
+        branch.includes("Current branch") &&
+          branch.includes(`#${n}`) &&
+          created.includes(`#${n}`),
+        `status:\n${text.stdout}`,
+      );
+      await gina.gh([
+        "pr",
+        "edit",
+        String(n),
+        "-R",
+        full,
+        "--add-reviewer",
+        will.agent.login,
+      ]);
+      // The searches read the Tenant's index, which takes a change in shortly after.
+      const asked = await until(async () => {
+        const s = await status(will);
+        return s.needsReview.length > 0 ? s : undefined;
+      }, "will's pr status shows the review asked");
+      eq(
+        asked.needsReview.map((p) => p.number),
+        [n],
+        "requesting my review",
+      );
+      eq(asked.createdBy, [], "will opened none");
+      const mine = await status(gina, dir);
+      eq(mine.currentBranch?.number, n, "the branch's");
+      eq(
+        mine.createdBy.map((p) => p.number),
+        [n],
+        "created by gina",
+      );
+      git("checkout", "-q", "main");
+    },
+  );
+  await check(
+    "gh pr list --search: by its words, and none for others",
+    async () => {
+      const list = async (search: string) =>
+        (
+          JSON.parse(
+            (
+              await gina.gh([
+                "pr",
+                "list",
+                "-R",
+                full,
+                "--search",
+                search,
+                "--json",
+                "number",
+              ])
+            ).stdout,
+          ) as { number: number }[]
+        ).map((p) => p.number);
+      eq(await list("Feature"), [n], "its title's word");
+      eq(await list(`nothing-${R}`), [], "a word nobody wrote");
+    },
+  );
   await check("gh pr checks --watch: the CI job passes", async () => {
     // The pull_request run starts once the PR's event reaches CI; wait for its check to exist first.
     const head = (await rest<Pull>(`repos/${full}/pulls/${n}`)).head.sha;
@@ -668,6 +774,61 @@ export default async function pr(t: GhCtx) {
             )
           : [];
       eq(bodies, ["edited"], "comment edited");
+    },
+  );
+  await check(
+    "gh pr update-branch (also --rebase): main's new commits into the head; a conflict is refused",
+    async () => {
+      const open = async (b: string, file: string, text: string) => {
+        branch(b, file, text);
+        const r = await gina.gh([
+          ...["pr", "create", "-R", full, "-H", b, "-B", "main"],
+          ...["-t", b, "-b", ""],
+        ]);
+        return /\/pull\/(\d+)\s*$/.exec(r.stdout.trim())?.[1] ?? "";
+      };
+      const main = (file: string, text: string) => {
+        git("fetch", "-q", "origin");
+        git("checkout", "-q", "-B", "main", "origin/main");
+        writeFileSync(join(dir, file), text);
+        git("add", ".");
+        git("commit", "-qm", `main: ${file}`);
+        git("push", "-q", "origin", "main");
+        return git("rev-parse", "HEAD").trim();
+      };
+      const parents = async (k: string) => {
+        const { head } = await rest<Pull>(`repos/${full}/pulls/${k}`);
+        const c = await rest<{ parents: { sha: string }[] }>(
+          `repos/${full}/git/commits/${head.sha}`,
+        );
+        return { sha: head.sha, parents: c.parents.map((p) => p.sha) };
+      };
+      git("fetch", "-q", "origin");
+      const merged = await open("behind-merge", "u1.txt", "1\n");
+      const rebased = await open("behind-rebase", "u2.txt", "2\n");
+      const clash = await open("behind-clash", "u3.txt", "ours\n");
+      const before = await parents(merged);
+      const tip = main("u3.txt", "theirs\n");
+      const update = (k: string, ...more: string[]) =>
+        gina.gh(["pr", "update-branch", k, "-R", full, ...more], { ok: false });
+      const first = await update(merged);
+      eq(first.code, 0, `merge: ${first.stderr}`);
+      eq((await parents(merged)).parents, [before.sha, tip], "a merge commit");
+      const second = await update(rebased, "--rebase");
+      eq(second.code, 0, `rebase: ${second.stderr}`);
+      eq((await parents(rebased)).parents, [tip], "replayed on main");
+      const again = await update(merged);
+      expect(
+        /already up-to-date/.test(again.stdout),
+        `again: ${again.stdout}${again.stderr}`,
+      );
+      const held = await parents(clash);
+      const refused = await update(clash);
+      expect(
+        refused.code !== 0 && /conflicts/.test(refused.stderr),
+        `conflict: ${refused.stdout}${refused.stderr}`,
+      );
+      eq(await parents(clash), held, "the conflicting head stays");
     },
   );
   await check("gh pr: an outsider can't view or merge", async () => {

@@ -21,9 +21,15 @@ const MOST: Readonly<Record<string, number>> = {
   UserProjects: 3,
   // account (1), projectByNumber: the directory and the Project's GET / with its fields (2).
   UserProject: 3,
-  // As UserProject, and a page of items (1).
-  UserProjectWithFields: 4,
-  UserProjectWithItems: 4,
+  OrgProject: 3,
+  // The new owner by id (1), the Project's POST /copy (1), then the copy's counts: its items (1) and fields (1).
+  CopyProjectV2: 4,
+  // The Project's one write, then its counts as a copy's.
+  MarkProjectTemplate: 3,
+  UnmarkProjectTemplate: 3,
+  // As UserProject, a page of items (1), and what their issues say now (1).
+  UserProjectWithFields: 5,
+  UserProjectWithItems: 5,
   // The owner by id, the Tenant's POST /projects (and a link when a repository is named) (3).
   CreateProjectV2: 3,
   // The issue's repository opened (2), its issue read (2).
@@ -32,13 +38,13 @@ const MOST: Readonly<Record<string, number>> = {
   // (issueProjectItems: its Repo, the directory's rows, the owner's Tenant) (3).
   IssueProjectItems: 7,
   PullRequestProjectItems: 7,
-  // The content's repository opened (2), the Project's one write (1).
-  AddItem: 3,
-  // The Project's one write.
+  // The content's repository opened (2), the Project's one write (1), what the item's issue says (1).
+  AddItem: 4,
+  // The Project's one write, and for an item's `content` what its issue says (1).
   CreateField: 1,
-  CreateDraftItem: 1,
-  UpdateItemValues: 1,
-  ClearItemFieldValue: 1,
+  CreateDraftItem: 2,
+  UpdateItemValues: 2,
+  ClearItemFieldValue: 2,
   EditDraftIssueItem: 1,
   DeleteProject: 1,
 };
@@ -105,6 +111,21 @@ describe("gh project's GraphQL", () => {
     ).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
 
+  it("plans a page's bodies as one read for them all", () => {
+    const plan = (content: string) => {
+      const { doc, op } = operation(
+        'query{organization(login:"acme"){projectV2(number:1){items(first:100){nodes{content{' +
+          content +
+          "}}}}}}",
+      );
+      return planOf(schema, doc, op, {});
+    };
+    const without = plan("... on Issue{title}");
+    const both = plan("... on Issue{title body}... on PullRequest{title body}");
+    expect(both.errors.map((e) => e.message)).toEqual([]);
+    expect(both.subrequests).toBe(without.subrequests + 1);
+  });
+
   it("plans a Project's views as one read, and refuses them on every Project of a list", () => {
     const plan = (q: string) => {
       const { doc, op } = operation(q);
@@ -149,6 +170,38 @@ describe("gh project's GraphQL", () => {
       expect(p.errors.map((e) => e.message)).toEqual([]);
       expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
     }
+  });
+
+  it("copies, marks and converts in a small fixed number of calls, and reads workflows as one", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      const p = planOf(schema, doc, op, {});
+      expect(p.errors.map((e) => e.message)).toEqual([]);
+      return p.subrequests - CALLER_CALLS;
+    };
+    // The new owner by id (1), the Project's POST /copy (1).
+    expect(
+      plan(
+        'mutation{copyProjectV2(input:{projectId:"PVT_x",ownerId:"VV8x",title:"Copy",includeDraftIssues:true}){projectV2{id number title template url}}}',
+      ),
+    ).toBeLessThanOrEqual(2);
+    for (const m of ["markProjectV2AsTemplate", "unmarkProjectV2AsTemplate"])
+      expect(
+        plan(
+          `mutation{${m}(input:{projectId:"PVT_x"}){projectV2{id template}}}`,
+        ),
+      ).toBeLessThanOrEqual(1);
+    expect(
+      plan(
+        'mutation{convertProjectV2DraftIssueItemToIssue(input:{itemId:"PVTI_x",repositoryId:"R_x"}){item{id type content{... on Issue{number title}}}}}',
+      ),
+    ).toBeLessThanOrEqual(1);
+    // account (1), projectByNumber (2), the workflows (1).
+    expect(
+      plan(
+        'query{organization(login:"acme"){projectV2(number:1){template workflows(first:20,orderBy:{field:NUMBER,direction:ASC}){totalCount nodes{id number name enabled updatedAt project{title}}}}}}',
+      ),
+    ).toBeLessThanOrEqual(4);
   });
 
   it("plans a repository's Projects as the repository and the directory's one page", () => {

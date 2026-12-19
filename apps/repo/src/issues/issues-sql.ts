@@ -26,10 +26,13 @@ import migration0017 from "../../migrations/issues/0017-imports.sql";
 import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
+import migration0021 from "../../migrations/issues/0021-mention-words.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
+import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
+import * as IssuesRefs from "./issues-refs.ts";
 
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
@@ -77,8 +80,15 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 18, name: "mention-told", sql: migration0018 },
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
+  { aspect: "issues", version: 21, name: "mention-words", sql: migration0021 },
   // Columns of issues: an aspect of its own, after the table it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
+  {
+    aspect: "issue-dependencies",
+    version: 1,
+    name: "dependencies",
+    sql: dependencies0001,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -115,6 +125,11 @@ type IssueRow = {
   /** Its sub-issues, and those of them closed. */
   readonly subTotal: number;
   readonly subClosed: number;
+  /** Its dependencies, open and all (migrations/issue-dependencies). */
+  readonly blockedByOpen: number;
+  readonly blockedByTotal: number;
+  readonly blockingOpen: number;
+  readonly blockingTotal: number;
   /** Its type's id (migration 15); null for none. */
   readonly typeId: number | null;
   /** Where it was imported from, as JSON (migration 17); null for an issue not imported. */
@@ -130,6 +145,8 @@ const ISSUE_COLUMNS =
   "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
   // Kept on the row (migrations/issues/0024-counts.sql): a read counts nothing.
   "i.comments, i.parent, i.sub_total AS subTotal, i.sub_closed AS subClosed, " +
+  "i.blocked_by_open AS blockedByOpen, i.blocked_by_total AS blockedByTotal, " +
+  "i.blocking_open AS blockingOpen, i.blocking_total AS blockingTotal, " +
   "i.type_id AS typeId, " +
   "(SELECT json_object('path', m.path, 'sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
   "FROM issue_import_credits c JOIN issue_imports m ON m.number = c.number WHERE c.part = 'issue/' || i.number) AS imported";
@@ -364,7 +381,7 @@ function fromEventRow(
     data,
     source:
       data.event === "cross-referenced"
-        ? selectSource(sql, repoId, data)
+        ? selectSource(sql, repoId, row.number, data)
         : null,
   };
 }
@@ -377,6 +394,8 @@ function fromEventRow(
 function selectSource(
   sql: SqlStorage,
   repoId: number,
+  /** The issue or pull request it named. */
+  target: number,
   data: Extract<Issues.EventData, { event: "cross-referenced" }>,
 ): Issues.Source {
   const { sourceRepoId, sourceNumber: number } = data;
@@ -390,7 +409,7 @@ function selectSource(
       draft: null,
       mergedAt: null,
       closedAt: null,
-      sentence: data.sourceSentence ?? null,
+      sentence: null,
     };
   const [row] = sql
     .exec<{
@@ -404,6 +423,12 @@ function selectSource(
       number,
     )
     .toArray();
+  const sentence = sentenceFrom(
+    sql,
+    target,
+    number,
+    data.sourceComment ?? null,
+  );
   return {
     repoId: sourceRepoId,
     number,
@@ -413,8 +438,49 @@ function selectSource(
     draft: null,
     mergedAt: row?.mergedAt ?? null,
     closedAt: row?.closedAt ?? null,
-    sentence: data.sourceSentence ?? null,
+    sentence: sentence === "" ? null : sentence,
   };
+}
+
+/** How many of a source's comments are searched for one that names an issue its first text no longer does. */
+const NAMING_COMMENTS = 100;
+
+/**
+ * The words by which issue or pull request `source` here names `target`, as they stand: in the text
+ * that first did (comment `commentId`, or null for its body), else, since a source is recorded once
+ * however many of its texts name the target, in its body or the first of its first NAMING_COMMENTS
+ * comments that does. Empty when none of those names it.
+ */
+function sentenceFrom(
+  sql: SqlStorage,
+  target: number,
+  source: number,
+  commentId: number | null,
+): string {
+  const naming = (query: string, ...args: (number | string)[]) => {
+    for (const { body } of sql.exec<{ body: string }>(query, ...args)) {
+      const sentence = IssuesRefs.sentenceNaming(body, target);
+      if (sentence !== undefined) return sentence;
+    }
+    return undefined;
+  };
+  return (
+    (commentId === null
+      ? undefined
+      : naming(
+          "SELECT body FROM issue_comments WHERE comment_id = ? AND deleted_at IS NULL",
+          commentId,
+        )) ??
+    naming("SELECT body FROM issues WHERE number = ?", source) ??
+    naming(
+      "SELECT body FROM (SELECT body FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "ORDER BY comment_id LIMIT ?) WHERE body || ' ' GLOB '*#' || ? || '[^0-9]*'",
+      source,
+      NAMING_COMMENTS,
+      String(target),
+    ) ??
+    ""
+  );
 }
 
 function eventData(data: string): Issues.EventData {
@@ -576,12 +642,13 @@ type IssueUpdate = IssueRowKey & {
 
 /**
  * Change the issue row; bumps its version and updated_at (never backwards). A state that changes
- * moves its parent's count of closed sub-issues with it, so every close and reopen keeps it.
+ * moves its parent's count of closed sub-issues with it, and the open counts of the issues it blocks
+ * and is blocked by, so every close and reopen keeps them.
  */
 function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   const columns: string[] = [];
   const values: (string | number | null)[] = [];
-  if (update.state !== undefined)
+  if (update.state !== undefined) {
     // Before the row's own update, which this reads the old state from: nothing when the state
     // stays or there's no parent.
     sql
@@ -592,6 +659,8 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
         update.number,
       )
       .toArray();
+    countState(sql, update.number, update.state);
+  }
   if (update.commentsDelta !== undefined) {
     columns.push("comments = comments + ?");
     values.push(update.commentsDelta);
@@ -777,6 +846,12 @@ function fromIssueRow(
     mergedAt: row.mergedAt,
     parent: row.parent,
     subIssues: { total: row.subTotal, completed: row.subClosed },
+    dependencies: {
+      blockedBy: row.blockedByOpen,
+      blocking: row.blockingOpen,
+      totalBlockedBy: row.blockedByTotal,
+      totalBlocking: row.blockingTotal,
+    },
     // A type no longer held (deleted from the organization) names nothing.
     type:
       row.typeId === null ? null : (selectHeldType(sql, row.typeId) ?? null),
@@ -908,8 +983,12 @@ function selectSubIssues(
     .map((row) => fromIssueRow(sql, repoId, row));
 }
 
-/** `number`'s parent and sub-issues (at most MAX_SUB_ISSUES), as links show them: one read. */
-function selectFamily(sql: SqlStorage, number: number): Issues.Family {
+/** `number`'s parent, sub-issues (at most MAX_SUB_ISSUES) and dependencies, as links show them. */
+function selectFamily(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.Family {
   const rows = sql
     .exec<{
       readonly number: number;
@@ -936,7 +1015,210 @@ function selectFamily(sql: SqlStorage, number: number): Issues.Family {
   return {
     parent: parent === undefined ? null : head(parent),
     subIssues: rows.filter((r) => r.isParent === 0).map(head),
+    ...selectDependencies(sql, repoId, number),
   };
+}
+
+// ---- dependencies ----
+
+/**
+ * Before issue `number` becomes `state`: the open counts at the other end of each of its links, at
+ * most MAX_DEPENDENCIES each way. Nothing when the state stays.
+ */
+function countState(
+  sql: SqlStorage,
+  number: number,
+  state: Issues.State,
+): void {
+  const delta = state === "closed" ? -1 : 1;
+  const changes =
+    "AND EXISTS (SELECT 1 FROM issues s WHERE s.number = ?2 AND s.state <> ?3) RETURNING number";
+  sql
+    .exec(
+      "UPDATE issues SET blocked_by_open = blocked_by_open + ?1 WHERE number IN " +
+        "(SELECT blocked FROM issue_dependencies WHERE blocking = ?2) " +
+        changes,
+      delta,
+      number,
+      state,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE issues SET blocking_open = blocking_open + ?1 WHERE number IN " +
+        "(SELECT blocking FROM issue_dependencies WHERE blocked = ?2) " +
+        changes,
+      delta,
+      number,
+      state,
+    )
+    .toArray();
+}
+
+/** Count a link from `blocking` to `blocked` in (1) or out (-1), on both rows. */
+function countLink(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+  delta: 1 | -1,
+): void {
+  const open =
+    "(SELECT COUNT(*) FROM issues o WHERE o.number = ?3 AND o.state = 'open')";
+  sql
+    .exec(
+      "UPDATE issues SET blocked_by_total = blocked_by_total + ?1, " +
+        "blocked_by_open = blocked_by_open + ?1 * " +
+        open +
+        " WHERE number = ?2 RETURNING number",
+      delta,
+      blocked,
+      blocking,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE issues SET blocking_total = blocking_total + ?1, " +
+        "blocking_open = blocking_open + ?1 * " +
+        open +
+        " WHERE number = ?2 RETURNING number",
+      delta,
+      blocking,
+      blocked,
+    )
+    .toArray();
+}
+
+function hasDependency(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_dependencies WHERE blocked = ? AND blocking = ?",
+        blocked,
+        blocking,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Link them, counted on both. The caller has checked it isn't there. */
+function insertDependency(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+  now: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO issue_dependencies (blocked, blocking, added_at) VALUES (?, ?, ?) RETURNING blocked",
+      blocked,
+      blocking,
+      now,
+    )
+    .toArray();
+  countLink(sql, blocked, blocking, 1);
+}
+
+/** Unlink them, counted on both. The caller has checked it's there. */
+function deleteDependency(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+): void {
+  sql
+    .exec(
+      "DELETE FROM issue_dependencies WHERE blocked = ? AND blocking = ? RETURNING blocked",
+      blocked,
+      blocking,
+    )
+    .toArray();
+  countLink(sql, blocked, blocking, -1);
+}
+
+/** The numbers of the issues `number` blocks: at most MAX_DEPENDENCIES. */
+function selectBlockedNumbers(sql: SqlStorage, number: number): number[] {
+  return sql
+    .exec<{ readonly blocked: number }>(
+      "SELECT blocked FROM issue_dependencies WHERE blocking = ? ORDER BY blocked",
+      number,
+    )
+    .toArray()
+    .map((r) => r.blocked);
+}
+
+/** What blocks `number` and what it blocks, the latest linked first: at most MAX_DEPENDENCIES each. */
+function selectDependencies(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.Dependencies {
+  const side = (own: string, other: string): Issues.Dependency[] =>
+    sql
+      .exec<{
+        readonly number: number;
+        readonly title: string;
+        readonly state: string;
+        readonly stateReason: string | null;
+        readonly createdAt: number;
+        readonly addedAt: number;
+      }>(
+        "SELECT i.number, i.title, i.state, i.state_reason AS stateReason, " +
+          "i.created_at AS createdAt, d.added_at AS addedAt " +
+          "FROM issue_dependencies d JOIN issues i ON i.number = d." +
+          other +
+          " WHERE d." +
+          own +
+          " = ? ORDER BY d.added_at DESC, i.number DESC",
+        number,
+      )
+      .toArray()
+      .map((r) => ({
+        repoId,
+        number: r.number,
+        title: r.title,
+        state: oneOf(STATES, r.state, "open"),
+        stateReason: orNull(STATE_REASONS, r.stateReason),
+        createdAt: r.createdAt,
+        addedAt: r.addedAt,
+      }));
+  return {
+    blockedBy: side("blocked", "blocking"),
+    blocking: side("blocking", "blocked"),
+  };
+}
+
+/**
+ * A page of the issues that block `number` (`blocked_by`) or that it blocks (`blocking`), whole, the
+ * latest linked first.
+ */
+function selectDependencyIssues(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  side: "blocked_by" | "blocking",
+  limit: number,
+  skip: number,
+): Issues.Val[] {
+  const [own, other] =
+    side === "blocked_by" ? ["blocked", "blocking"] : ["blocking", "blocked"];
+  return sql
+    .exec<IssueRow>(
+      "SELECT " +
+        ISSUE_COLUMNS +
+        " FROM issue_dependencies d JOIN issues i ON i.number = d." +
+        other +
+        " WHERE d." +
+        own +
+        " = ? ORDER BY d.added_at DESC, i.number DESC LIMIT ? OFFSET ?",
+      number,
+      limit,
+      skip,
+    )
+    .toArray()
+    .map((row) => fromIssueRow(sql, repoId, row));
 }
 
 /** `parent`'s sub-issues' numbers in their order: at most Issues.MAX_SUB_ISSUES. */
@@ -1098,6 +1380,10 @@ function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
   const where: string[] = [];
   const values: (string | number)[] = [];
   if (query.pulls !== true) where.push("i.is_pull = 0");
+  if (query.numbers !== undefined) {
+    where.push("i.number IN (SELECT value FROM json_each(?))");
+    values.push(JSON.stringify(query.numbers));
+  }
   if (query.author !== undefined) {
     where.push("i.author_id = ?");
     values.push(query.author);
@@ -1301,6 +1587,23 @@ function selectLinkFacts(
   };
 }
 
+/** The text of each of `numbers` that's an issue or pull request here. */
+function selectTexts(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly isPull: number;
+  readonly body: string;
+}[] {
+  return sql
+    .exec<{ number: number; isPull: number; body: string }>(
+      "SELECT number, is_pull AS isPull, body FROM issues WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers.slice(0, Issues.MAX_TEXTS)),
+    )
+    .toArray();
+}
+
 /**
  * How many open pulls the repository has: the repo header's count, and its Tenant row's. One row
  * the triggers keep (migration 0007), never a count over the issues.
@@ -1343,29 +1646,59 @@ function selectLabelRow(
     .toArray()[0];
 }
 
-/** One page of the repository's live labels, by name. */
+/**
+ * One page of the repository's live labels, by name, or by when each was made (`created`: its id,
+ * the order it was made in), either way up. The cursor is the last name, or the last id.
+ */
 function selectLabels(
   sql: SqlStorage,
   repoId: number,
   after: string | undefined,
   limit: number,
   skip = 0,
+  order: LabelOrder = { sort: "name", direction: "asc" },
 ): Repo.Page<Issues.LabelVal> {
+  const asc = order.direction === "asc";
+  const byName = order.sort === "name";
+  const key = byName ? "l.name" : "l.label_id";
+  const from =
+    after === undefined || after === ""
+      ? ""
+      : " AND " + key + (asc ? " > ?" : " < ?");
+  const args: (string | number)[] =
+    from === "" ? [] : [byName ? (after ?? "") : Number(after)];
   const rows = sql
     .exec<LabelRow>(
       "SELECT " +
         LABEL_COLUMNS +
-        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
-      after ?? "",
+        " FROM labels l WHERE l.deleted_at IS NULL" +
+        from +
+        " ORDER BY " +
+        key +
+        (asc ? "" : " DESC") +
+        " LIMIT ? OFFSET ?",
+      ...args,
       limit + 1,
       skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
   return {
     items: page.map((row) => fromLabelRow(repoId, row)),
-    next: rows.length > limit ? (page[page.length - 1]?.name ?? null) : null,
+    next:
+      rows.length > limit && last !== undefined
+        ? byName
+          ? last.name
+          : String(last.labelId)
+        : null,
   };
+}
+
+/** The order a page of labels is read in. */
+interface LabelOrder {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
 }
 
 function insertLabel(
@@ -3223,7 +3556,7 @@ function withMentionedPage<
   };
 }
 
-export type { MentionHeard };
+export type { LabelOrder, MentionHeard };
 export {
   KEPT_FOR_GOOD,
   selectFilePaths,
@@ -3266,6 +3599,12 @@ export {
   selectSubIssues,
   selectSubIssueNumbers,
   selectFamily,
+  hasDependency,
+  insertDependency,
+  deleteDependency,
+  selectBlockedNumbers,
+  selectDependencies,
+  selectDependencyIssues,
   selectTypesReadAt,
   anyTyped,
   holdTypes,
@@ -3341,6 +3680,8 @@ export {
   countStates,
   countOpenPulls,
   selectLinkFacts,
+  selectTexts,
+  sentenceFrom,
   fromLabelRow,
   fromMilestoneRow,
 };

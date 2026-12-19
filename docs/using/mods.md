@@ -149,6 +149,7 @@ an issue, `"issues.labeled"` that one.
 | `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`, `typed`, `untyped` (with the `type`), and `deleted` for an issue file                                         |
 | `issue_comment`                      | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                               |
 | `sub_issues`                         | An issue's sub-issues, told on both ends: `sub_issue_added`, `sub_issue_removed` (the parent's), `parent_issue_added`, `parent_issue_removed` (the sub-issue's), with `parent_issue` and `sub_issue` whole                                                              |
+| `issue_dependencies`                 | An issue's dependencies, told on both ends: `blocked_by_added`, `blocked_by_removed` (the blocked issue's), `blocking_added`, `blocking_removed` (its blocker's), with `blocked_issue` and `blocking_issue` whole                                                       |
 | `pull_request`                       | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true |
 | `pull_request_review`                | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                            |
 | `pull_request_review_comment`        | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                   |
@@ -267,7 +268,8 @@ an issue, `"issues.labeled"` that one.
   hold:
   - whoever set the hook off can push here: someone whose role lets them write, on a token or grant
     without `contents: write`, is heard by every hook, but sets off no start;
-  - whoever landed `register.ts` could start the agent by hand;
+  - whoever landed `register.ts` could start the agent by hand, with the credential they landed it
+    with: signed in, an agent's session, or a full-access token;
   - the agent has a budget with some of it left;
   - nobody has stopped it;
   - it isn't already running;
@@ -370,7 +372,8 @@ only while that person or agent has access to the repository and could comment t
 `GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem,
 start_problem}`. `problem` says why its comments can't be made, when how it landed decides that.
 `start_problem` says the credential it landed with couldn't start an agent by hand (a fine-grained
-token's, or a connected app's), when a hook in it starts one.
+token's, or a connected app's), when a hook in it starts one. Then its hooks start nothing, and each
+run says why, until someone lands the file again signed in or with a full-access token.
 
 ## On a schedule
 
