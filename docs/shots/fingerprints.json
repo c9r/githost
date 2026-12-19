@@ -1,101 +1,113 @@
 {
-  "taken": "2f395052b1b240e46affcbcef25898f1f865158b",
+  "taken": "f81c061096b2aa4794e3a8ad3f489148738f346e",
   "shots": {
     "agent-activity": {
-      "light.1440": "3f0db37b4ca3f264c8350daf534116ea",
-      "dark.1440": "85397d9f5aae3e2dd5db65be0875cc87",
-      "light.390": "f45fb0786d9dd54658de49be5e01abb2",
-      "dark.390": "fdb10cb21f9a2c44b372056093b7abba"
+      "light.1440": "44b6eefcf0c77fe1b764b1fe54595383",
+      "dark.1440": "2733321958520375389a95915f2748e1",
+      "light.390": "2e4051cc5d870d49772dc5d477389bf8",
+      "dark.390": "1cdff9a2bcc28a7a739c3ee3e236985d"
+    },
+    "board": {
+      "light.1440": "4ea019eed0cbaa9940671ac981feb5db",
+      "dark.1440": "555f199c6f9e39a5057be41a0f60ca22",
+      "light.390": "068abb863816e23c2ddcd9b30f736a69",
+      "dark.390": "44c045f69a4bfc83ecefc33a31ae6e9e"
     },
     "commit": {
-      "light.1440": "2e58e437e8096e8e74bda77711e9cc22",
-      "dark.1440": "f8df33e8edda58b288968deed82027a9",
-      "light.390": "319032bc55debdca0f1c904487ec162b",
-      "dark.390": "ba8b100d5415006bcd8e82b94e13b8f0"
+      "light.1440": "5c8ce8fc1be66ccf2bbc7d15ecc6b4cb",
+      "dark.1440": "ee755edee7d77a62e91d139022fc0caf",
+      "light.390": "ce2ddd18dc0cc04cc17d45200573503e",
+      "dark.390": "e0df6e88f2d7f70907ccce3e14e3ea69"
     },
     "issue": {
-      "light.1440": "103b05c6772715ac682ecb1f7a3905f5",
-      "dark.1440": "6ac3d31f6f5a7271829aa6fb279ea3ca",
-      "light.390": "8d0729c0f9dd1923b235e7e7e3813c80",
-      "dark.390": "3742c435813427f2aa298531de0c6a90"
+      "light.1440": "20d3cb1b4d12a026be50560804370fe9",
+      "dark.1440": "4f29e979f5ad532afb9048a42b023c12",
+      "light.390": "d8d7f8b198b585d70799e6293bf04b35",
+      "dark.390": "fbc4085c56b201dbea4a131046ccf973"
     },
     "issues-filtered": {
-      "light.1440": "2a00c4aaa1f7f0739fe3c8bc53365a84",
-      "dark.1440": "27f9f7f4f4932a003dbf485264e89a29",
-      "light.390": "05c6470e21655c4b7e078af20fd83d66",
-      "dark.390": "57010914addc28dcb5ee4f03f7602160"
+      "light.1440": "d6e0356de147693ab642df285ca16c2a",
+      "dark.1440": "f9ad04c385c62bfb698c1c354dece0ce",
+      "light.390": "4d7b9119e4ca0e6c257abaf5199e14e5",
+      "dark.390": "a33222e32655cca828db79b206c287bf"
     },
     "needs-you": {
-      "light.1440": "8830ce2c50fb8885b17bf33d9449d5e1",
-      "dark.1440": "70da7ab3995ec9e8d0246b62b7cfc573",
-      "light.390": "fe39381114f568ef6f217cc940365ab7",
-      "dark.390": "47dc856ac3130b72b1c586f2d5967f1b"
+      "light.1440": "9d7aac5220ed5be3042805c0c69c01e9",
+      "dark.1440": "178a871ef7f4874c33a2983dbb18a5e7",
+      "light.390": "3a07b1e1cb9c66f715f839811d07271d",
+      "dark.390": "8b7d89f3c2168a3ab72582618796dd6f"
     },
     "new-repo": {
-      "light.1440": "d714f1523329e61c1d4f087c7fd4a232",
-      "dark.1440": "241181d3c4e0e6c475bdcf920ef5f8cd",
-      "light.390": "afd3a47bf36377e75a0bd81465d0c130",
-      "dark.390": "f7c87f922b838ceca05f353b1026d221"
+      "light.1440": "6a72decd751d9ba19aeffdc5777a5aeb",
+      "dark.1440": "cd3e3b59f78bdb36a34e5716259ea117",
+      "light.390": "6bdbd23e062752a52dd9f6abfb8be122",
+      "dark.390": "744e3f40d4c78f0f6fe7b4b5540e5ed3"
     },
     "notifications": {
-      "light.1440": "deba2a71ba8047aefba36fbaa4b1e2bc",
-      "dark.1440": "76846fd9100d64c7b1145a2af9c6ac65",
-      "light.390": "ca84c8272a379bb5e5336f8a44b48e2b",
-      "dark.390": "a7338762eff54b30fdfa10ecefc80ec0"
+      "light.1440": "79b6839401ed6e60589523ad21442103",
+      "dark.1440": "664e878920a460571d07537e068e6c7e",
+      "light.390": "97097508acd88416ea18aba53357304c",
+      "dark.390": "f9a4ad89ead239223e221e06eade3ee2"
     },
     "org-people": {
-      "light.1440": "f13bb4ff757a94e7b3bd393c8db9cde5",
-      "dark.1440": "e1213c2e2d36e515d5edd82002a9fc6f",
-      "light.390": "4374f07e427ace1ab12ec86658dd8165",
-      "dark.390": "04f125a83e0e24b15f052c8782a22bd2"
+      "light.1440": "9333b98686e6077a72fbe80334f6a526",
+      "dark.1440": "19e3a1da3fe73ca214387bfc87bbf235",
+      "light.390": "c833185b4fea6ee532f31ed138005302",
+      "dark.390": "17a7f984bc01f91a7d83ad1d403e4c01"
+    },
+    "project": {
+      "light.1440": "5307e1ee88dde10dc6f2f0600d6adc84",
+      "dark.1440": "464bbc0571b3b2fb3edea58af2422dec",
+      "light.390": "37c75f931665a250c2311785e5d769e8",
+      "dark.390": "94058611aef03f16e52b136fb6e9bd41"
     },
     "pull-branch": {
-      "light.1440": "93cae1b07d5f73009bad788a5567fbdd",
-      "dark.1440": "45cc4fc4f19915d44a8d2f435ff6cade",
-      "light.390": "fd0847b863095bf2a28d5b885ba042e5",
-      "dark.390": "670d37e645df1441ace8d79f0f35d9ef"
+      "light.1440": "f01b08f311e3887622e6c997287d4f78",
+      "dark.1440": "5dd5ea726871b8fa9de51f6a35ce3213",
+      "light.390": "4939efe7993fd5d037eac2bc0e50c926",
+      "dark.390": "ccff591c88b22f194b89afe0c278b901"
     },
     "queue": {
-      "light.1440": "ff363754f76164491f0598c574b8069c",
-      "dark.1440": "43a93a60b06fecdad0da61eb2dbe5e1a",
-      "light.390": "d712a98b17caf0d0fc25e48c9a968a3f",
-      "dark.390": "a74af0d189ece20fc6e7f41fa95ce6c9"
+      "light.1440": "990836dcf53b6b8c11d8e5b3c3c89c90",
+      "dark.1440": "36b27a14933498f493c805652b2819fd",
+      "light.390": "b102e8de837aa284dff5fee8d4925c00",
+      "dark.390": "5df3694835ce876cfb1c14be5c69838e"
     },
     "record": {
-      "light.1440": "989c84e3511c11fc2980346206be5516",
-      "dark.1440": "b178c9ebdb1a409267b29fdb2631d1cf",
-      "light.390": "270c4a1ca1e26ae4a8896a93bba7b6af",
-      "dark.390": "6152cee6a190ececf2930c691c9cf7a9"
+      "light.1440": "cb4a45aaab0e8f9f6a51ca6f5378f4ba",
+      "dark.1440": "b39c525a47d2ad91b1f8d79750dc75f7",
+      "light.390": "8d85eb592a1592149107287ab1542c22",
+      "dark.390": "549148ac4c4672f80ca302041d453567"
     },
     "release": {
-      "light.1440": "fba0066ea459dd8a124109af5fa4b6f8",
-      "dark.1440": "5efd15172d15691b89b403d1ace36372",
-      "light.390": "8d5b9f49a5abf1e1b2fe41172557d912",
-      "dark.390": "ba35e74dadc5180b63a05ad4e5ccaa80"
+      "light.1440": "96ddfabf29aa411c021476eb842601e3",
+      "dark.1440": "203663b5f915c48e4b7d8ae7338096a4",
+      "light.390": "90122b348cfe362174466f975b95adee",
+      "dark.390": "9159819899559dad127941661d7643e5"
     },
     "repo": {
-      "light.1440": "353e22f5665902648514bfa6057b7131",
-      "dark.1440": "3f878e639dee404d81cb2816ca6cc26d",
-      "light.390": "0837b2b2d011097aa556632b7fdaa54f",
-      "dark.390": "71295be75316cf024df6d7230e979835"
+      "light.1440": "32b2a2b380a64214496f0eb2d03ae6d7",
+      "dark.1440": "c553b3bc68ee0037c9cd57957b6513d8",
+      "light.390": "ec6e948c31fb4f188c716599e9af5fa4",
+      "dark.390": "0258ee57d945646489963e255d6bc25f"
     },
     "repo-settings-access": {
-      "light.1440": "403f8cdf428a18d045748dfe245b2ed0",
-      "dark.1440": "fb44d83fd9d8e1d5fbaad1e6e21f70e2",
-      "light.390": "b87c6b283ffc58842588ceace4617d62",
-      "dark.390": "f4af986a137b0ca24b1691dc16dfe4e2"
+      "light.1440": "c0af5f239fb8fa5b330624cc98c9b3cc",
+      "dark.1440": "b419adaacc7fec8240f7f3e81709f8c5",
+      "light.390": "96862b433eb1d642d065c9a0f39c7797",
+      "dark.390": "3a439d5cc13564f987b2060c28af0e30"
     },
     "repo-settings-branches": {
-      "light.1440": "10012684b052edb776d68b75f93330c8",
-      "dark.1440": "a284d062a82ca6073321e643779082c5",
-      "light.390": "5a47fadff37f5c5ddf1b2234ea41c094",
-      "dark.390": "e7f183691eaebcc0fdb6ec2575e584a6"
+      "light.1440": "48c089b3bfc7a840e045b0dffcfaf59f",
+      "dark.1440": "de4946b03c520abd89c355458d3f7da2",
+      "light.390": "3e1d71d72e5cc971779fee8cff91c40c",
+      "dark.390": "80642e178c2872dda9276fcb8e664977"
     },
     "review-open": {
-      "light.1440": "736324024f0c3e8d2cc1a69a2fbb97f1",
-      "dark.1440": "e71c77b1f0da537b4e3b1cd1faba0423",
-      "light.390": "8170bcbc6b0c428c49ece1d13c0f4d94",
-      "dark.390": "5fc44756031eb2d59d511e8b39ad6c29"
+      "light.1440": "194599de2462fa560a8f33cf2c6427f6",
+      "dark.1440": "58dfccf25ff4215cc87c5ce9c088bc10",
+      "light.390": "fe5a7d977ab8f47db09fbd75d6a55c8e",
+      "dark.390": "60ab96f65fe40d4f09b16603e87766e7"
     },
     "run-failed": {
       "light.1440": "aca5859d13d09f977b58c91286faf33b",
@@ -104,22 +116,10 @@
       "dark.390": "8eb81dbfed7a7746995223dadd6bbbe0"
     },
     "search-code": {
-      "light.1440": "3335c37cad43a0207c3a6fc14ddd85d0",
-      "dark.1440": "2da4b4534a6ab4aed46183c0064be751",
-      "light.390": "63d68299ead142369a5f6903ee1a9266",
-      "dark.390": "0d35f168c8b7fc53b55a3beeff813899"
-    },
-    "settings-agents": {
-      "light.1440": "9e752cb6bcd8bef6633c7a76cc81bbea",
-      "dark.1440": "3ef6584de0746ca66b99f045a565312c",
-      "light.390": "45dd15fc8d9ea9d625d83830e9d02d7f",
-      "dark.390": "bb0eb6ec163f59365b8ccfe2955f4290"
-    },
-    "settings-tokens-new": {
-      "light.1440": "2f3f9e28376195f05dba30d1b1bbac17",
-      "dark.1440": "a9c80561d7bca9e2a2c8a698e1b44536",
-      "light.390": "712cc983db781b14d7e51991c13cb90b",
-      "dark.390": "2770b4eb5a033a37b088d7f2acfcd0f7"
+      "light.1440": "f7e011d3a675e0abffb7665675727347",
+      "dark.1440": "71c806811a18da5a770c083aaf0287fe",
+      "light.390": "cc2b34e11be162bd539b4a698235231e",
+      "dark.390": "6075f9a2514d609dcd5fc3f6b99bb178"
     },
     "session-live": {
       "light.1440": "20b27217d750d4f1da9aaecf29526490",
@@ -127,29 +127,29 @@
       "light.390": "c9e679296b422cab26893045e74bbd2a",
       "dark.390": "9961e40648b132a777179cffd7c40459"
     },
-    "settings-runner": {
-      "light.1440": "007cd18fb4a231be26c62c0fc5b0574e",
-      "dark.1440": "be22b394b5752e29f156233453ca3897",
-      "light.390": "c7fca1c697bc8c5ac6fe20e1d42c4b21",
-      "dark.390": "1c234a3beb6b597d12c1b374fc2e1f50"
-    },
     "session-out-of-budget": {
-      "light.1440": "128eea461e9c767630b3298453dd9a16",
-      "dark.1440": "cb08686b337b82470eabda853afd844f",
-      "light.390": "d957d291b6bb27fe42c46560abbf2fcc",
-      "dark.390": "711f0ada4c4d53bfe06e4e4b457a1687"
+      "light.1440": "5ac0cc8719ea96f0e014f1d5a15fe5d4",
+      "dark.1440": "fce801ec003db7939ee13ad096bf8fac",
+      "light.390": "43dd88fb964e3a755af404fe2aee37ca",
+      "dark.390": "a7b6f6b4f629c09599f57558a20a1e45"
     },
-    "board": {
-      "light.1440": "4ea019eed0cbaa9940671ac981feb5db",
-      "dark.1440": "555f199c6f9e39a5057be41a0f60ca22",
-      "light.390": "068abb863816e23c2ddcd9b30f736a69",
-      "dark.390": "44c045f69a4bfc83ecefc33a31ae6e9e"
+    "settings-agents": {
+      "light.1440": "dba0a65d7165bb7ef8cd8366a956848e",
+      "dark.1440": "71282ac860e93556cff5dd406b280024",
+      "light.390": "e8ab0264ad8de66aadb2a7b779a90722",
+      "dark.390": "6994056b165b53877a7f130047dbf76b"
     },
-    "project": {
-      "light.1440": "4106e0b8f8b2cc95f14caadd71da9c60",
-      "dark.1440": "d0731c900a79df4ab6c372bbcad4ceec",
-      "light.390": "e2854624406f34df7ab8bcb52e9bfd85",
-      "dark.390": "67a9bb740d08d83a8216eed302440db9"
+    "settings-runner": {
+      "light.1440": "4665eee0dc8ac8af6911da94ec7660dd",
+      "dark.1440": "82be0777573118a05942d11d41c14660",
+      "light.390": "93d23060b9fc29a642640f119959e0fb",
+      "dark.390": "f1d3b8f9941ab597d1e33ddbf0638b8c"
+    },
+    "settings-tokens-new": {
+      "light.1440": "0e5c3a85153fad3da8a6709aed6c2ee7",
+      "dark.1440": "4e8f3e95104ff74e757f1ceda51e4750",
+      "light.390": "cecd068630252bdd1dff4e95fc02e363",
+      "dark.390": "8e33d83a0dd060b01753319008198377"
     }
   }
 }
