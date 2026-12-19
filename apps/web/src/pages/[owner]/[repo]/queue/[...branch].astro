@@ -56,7 +56,9 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
   if (e.state === "AWAITING_CHECKS")
     return e.checks?.state === "failure"
       ? { text: `Failing on its queued merge: ${e.checks.contexts.filter((c) => c.state === "failure").map((c) => c.name).join(", ")}`, tone: "bad", icon: "x" }
-      : { text: "Checks running on its queued merge", tone: "author", icon: "clock" };
+      : e.checks?.waiting === true
+        ? { text: "Waiting for a runner: its checks' time limit starts when one picks them up", tone: "author", icon: "clock" }
+        : { text: "Checks running on its queued merge", tone: "author", icon: "clock" };
   return { text: "Queued", tone: null, icon: "clock" };
 };
 ---
