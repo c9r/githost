@@ -20,7 +20,7 @@ type Cause =
   /** Its budget is spent. */
   | "budget"
   /** Its owner's Claude usage limit: asleep until it resets. */
-  | "claude-limit"
+  | "limit"
   /** Its machine stopped answering, or lost its session (a replaced or restarted machine). */
   | "machine-lost"
   /** It couldn't fetch a repository it works from (a clone or fetch failed). */
@@ -34,13 +34,13 @@ type Cause =
   /** No machine ever took its start. */
   | "never-taken"
   /** Its machine isn't signed in to Claude. */
-  | "claude-login"
+  | "credential"
   /** Its machine's disk is full. */
   | "disk-full"
   /** Its saved memory couldn't be restored or saved. */
   | "memory-failed"
   /** Claude refused its last turn for good. */
-  | "turn-failed"
+  | "turn-refused"
   /** Its machine refused to wake it, for a reason none of the above names. */
   | "wake-refused"
   /** Its start failed, for a reason none of the above names. */
@@ -55,17 +55,17 @@ const CAUSES: readonly Cause[] = [
   "revoked",
   "renewed",
   "budget",
-  "claude-limit",
+  "limit",
   "machine-lost",
   "fetch-failed",
   "role-unread",
   "no-machine",
   "machine-minutes",
   "never-taken",
-  "claude-login",
+  "credential",
   "disk-full",
   "memory-failed",
-  "turn-failed",
+  "turn-refused",
   "wake-refused",
   "start-failed",
   "ended",
@@ -82,7 +82,7 @@ interface Ending {
   /** A short sentence a person reads, lower case: "lost contact with its machine". */
   readonly why: string;
   /**
-   * Until when it waits (ms), for `claude-limit`: the session's `waitsUntil`, the same instant. The
+   * Until when it waits (ms), for `limit`: the session's `waitsUntil`, the same instant. The
    * page says the time in the reader's zone.
    */
   readonly until: number | null;
@@ -106,8 +106,8 @@ const folds = (cause: Cause): boolean => !TABLE[cause].asked;
  */
 const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
   [/budget (is )?spent|out of budget/i, "budget"],
-  [/usage limit|weekly limit|hit your .*limit|rate limit/i, "claude-limit"],
-  [/not logged in|claude login/i, "claude-login"],
+  [/usage limit|weekly limit|hit your .*limit|rate limit/i, "limit"],
+  [/not logged in|claude login/i, "credential"],
   // Before fetch-failed: a role's guide that couldn't be fetched is its role, not its repository.
   [/role'?s guide|^role: /i, "role-unread"],
   [
@@ -123,7 +123,7 @@ const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
   ],
   [/disk is (nearly )?full|no space left/i, "disk-full"],
   [/memory .*(restore|save)|(restore|save) .*memory/i, "memory-failed"],
-  [/its last turn failed|API Error/i, "turn-failed"],
+  [/its last turn failed|API Error/i, "turn-refused"],
 ];
 
 const causeOfText = (text: string): Cause | null =>
@@ -158,7 +158,7 @@ function sentence(
       return "ended for a fresh session" + by(who);
     case "budget":
       return "ran out of budget";
-    case "claude-limit":
+    case "limit":
       return waking
         ? "out of Claude usage"
         : "out of Claude usage, and no longer woken by itself";
@@ -178,13 +178,13 @@ function sentence(
       return "its owner's machine minutes are used up";
     case "never-taken":
       return "no machine picked it up";
-    case "claude-login":
+    case "credential":
       return "its machine isn't signed in to Claude";
     case "disk-full":
       return "its machine's disk is full";
     case "memory-failed":
       return "couldn't restore or save its memory";
-    case "turn-failed":
+    case "turn-refused":
       return "Claude refused its last turn";
     case "wake-refused":
       return "its machine wouldn't wake it";
@@ -224,7 +224,7 @@ const TABLE: Readonly<Record<Cause, Told>> = {
   revoked: { asked: true, words: "its access was revoked", act: "start" },
   renewed: { asked: true, words: null, act: "start" },
   budget: { asked: false, words: "ran out of budget", act: "fund" },
-  "claude-limit": {
+  limit: {
     asked: false,
     words: "is out of Claude usage",
     act: "start",
@@ -247,7 +247,7 @@ const TABLE: Readonly<Record<Cause, Told>> = {
     act: "billing",
   },
   "never-taken": { asked: false, words: null, act: "start" },
-  "claude-login": {
+  credential: {
     asked: false,
     words: "can't use your Claude login",
     act: "login",
@@ -258,7 +258,7 @@ const TABLE: Readonly<Record<Cause, Told>> = {
     words: "couldn't restore or save its memory",
     act: "start",
   },
-  "turn-failed": {
+  "turn-refused": {
     asked: false,
     words: "had its last turn refused by Claude",
     act: "start",
@@ -293,7 +293,7 @@ function ending(
   return {
     cause,
     why: sentence(cause, who, text, waking),
-    until: cause === "claude-limit" && waking ? until : null,
+    until: cause === "limit" && waking ? until : null,
     detail: TABLE[cause].asked && text === "" ? null : detailOf(text),
     next: nextOf(cause, waking),
   };
@@ -351,7 +351,7 @@ function endingOf(f: EndingFacts): Ending | null {
     return ending("budget", null, "", null, false);
   if (f.state !== "asleep") return null;
   if (f.waitsUntil !== null)
-    return ending("claude-limit", null, "", f.waitsUntil, true);
+    return ending("limit", null, "", f.waitsUntil, true);
   if (f.wakeRefused === null) return null;
   const text = f.wakeRefused.replace(/^failed: /, "");
   // A turn the model proxy refused for a spent budget waits on funds, whatever the runner called it:
@@ -369,7 +369,7 @@ function endingOf(f: EndingFacts): Ending | null {
   if (turn.test(text)) {
     const rest = text.replace(turn, "");
     return ending(
-      causeOfText(rest) === "claude-limit" ? "claude-limit" : "turn-failed",
+      causeOfText(rest) === "limit" ? "limit" : "turn-refused",
       null,
       rest,
       null,
@@ -426,11 +426,10 @@ function momentEnding(m: MomentFacts): Ending | null {
   const text = m.detail ?? "";
   const fromText = (fallback: Cause, waking = false): Ending =>
     ending(causeOfText(text) ?? fallback, m.by, text, m.until, waking);
-  if (m.moment === "waiting")
-    return ending("claude-limit", null, text, m.until, true);
+  if (m.moment === "waiting") return ending("limit", null, text, m.until, true);
   if (m.moment === "failed")
     return m.why === "turn"
-      ? fromText("turn-failed")
+      ? fromText("turn-refused")
       : m.why === "wake-refused"
         ? fromText("wake-refused")
         : fromText("start-failed");

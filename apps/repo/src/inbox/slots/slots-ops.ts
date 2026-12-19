@@ -979,15 +979,7 @@ async function settle(
         ...(chain === undefined
           ? {}
           : {
-              chains: [
-                {
-                  accountId: self,
-                  chain: [
-                    ...chain.chain.filter((id) => id !== chain.owner),
-                    chain.owner,
-                  ],
-                },
-              ],
+              chains: [{ accountId: self, chain: ChainSql.linksOf(chain) }],
             }),
         // Held by a grant, a team or membership: that a repository is public says nothing about who's
         // asking, and who has left an organization still reads its public ones.

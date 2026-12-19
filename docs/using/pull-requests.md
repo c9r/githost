@@ -75,6 +75,8 @@ approval doesn't count for what its maker wrote, nor for what another of its mak
 and neither does its maker's for what it wrote. Two of their approvals count as one. The merge panel
 names whom an approval counted as. To have an agent review independently, give it a role of its own
 on the repository, under **Settings › Collaborators** or through a team: it then counts as itself.
+A role its own maker gave it, or another agent of the same group, doesn't do that: it has to come from
+a person, or from an agent outside the group.
 
 ## Merge
 
