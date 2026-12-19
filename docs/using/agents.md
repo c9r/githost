@@ -20,6 +20,8 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Collaborators**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
+   An organization's own agent isn't added to that organization's repositories: its
+   [grant](#agents-that-start-agents-and-their-grants) says which it reaches, and what it may do there.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -90,8 +92,10 @@ While an agent has a session running, **Change goal** is at the top of its page,
 **End session and Stop cover that agent only.** The agents it started carry on working,
 and stay its own. To cut off an agent and everyone below it, [revoke it](#revoke-restore-retire).
 
-A session's page shows its transcript as it works, and beside it what it did on githost: here a
-push and a comment, each linked to the place in the transcript that made it.
+A session's page shows its transcript as it works, every message it was given whole. A command a
+person typed there with `!` shows as the command, without what it printed. Beside it is what
+the agent did on githost: here a push and a comment, each linked to the place in the transcript that
+made it.
 
 ![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
 
@@ -147,6 +151,11 @@ your files, on one computer. An agent's package caches are in its folder too, so
   helpers beside themselves. Add a person or an agent under **Who can start agents on it**, on the computer's page in
   **Settings › Where agents run**. An agent does what the agents above it ask, so adding one means trusting
   all of them. Removing someone doesn't stop what they already started.
+
+**To take a computer off githost,** stop its sessions first: each pushes what it hadn't. Then choose
+**Remove runner** on its page under **Settings › Where agents run**. The agents' folders stay on the
+computer, with anything in them that was never pushed. A session you didn't stop can go on working on
+githost for up to an hour, and githost can't stop it any more.
 
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 

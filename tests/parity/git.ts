@@ -1243,7 +1243,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1898",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1909",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -2843,7 +2843,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:169",
     check:
       "a capacity change is written to the RunnerQueue too, so takeJob's room follows it.",
-    system: "apps/web/src/lib/account/runners.ts:330",
+    system: "apps/web/src/lib/account/runners.ts:371",
     anchor: "return RunnerQueueClient.setCapacity(",
     status: "same",
     how: "[G-ci-70] Same: the runner settings pages (account/runners.ts runnersPost, used by the person's and the org's pages) set the capacity on auth's row, then on the runner's RunnerQueue (PUT /capacity), whose take leases no more than it (jobs-ops.ts takeJob's room). lib/sessions.ts's older runnersPost, which wrote auth's row only, is no page's.",
@@ -2855,7 +2855,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:181",
     check:
       'remove revokes the credential and calls RunnerQueue.revoke, so take returns null and enqueue refuses "revoked".',
-    system: "apps/web/src/lib/account/runners.ts:360",
+    system: "apps/web/src/lib/account/runners.ts:401",
     anchor: "return RunnerQueueClient.revoke(",
     status: "same",
     how: '[G-ci-71] Same: removing a runner revokes auth\'s row (the credential stops verifying), then the RunnerQueue (POST /revoke), so take returns nothing and enqueue refuses "revoked", even on a runner seal minted before.',
@@ -2866,7 +2866,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:121",
     check: "registration constructs the runner's queue (init with its owner)",
-    system: "apps/web/src/lib/account/runners.ts:298",
+    system: "apps/web/src/lib/account/runners.ts:339",
     anchor: "return RunnerQueueClient.create(await queueAccess(s, on), {",
     status: "same",
     how: "[G-ci-72] Registration constructs the runner's queue with its owner (409 when it already is).",
@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:645",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:655",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:601",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:611",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:585",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:595",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -4062,7 +4062,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1992",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2045",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4074,7 +4074,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1989",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2042",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4245,7 +4245,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:391",
     check: 'GET collaborators: public-only reader 403 "Must have push access".',
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1469",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1474",
     anchor: "ViewsOps.standingChanged(context, accountId, now);",
     status: "same",
     how: "[G-rest-78] Ranked within token and grant.",
@@ -4257,7 +4257,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:397",
     check:
       "GET collaborators: outsider of owning org without write sees direct grants only; `affiliation=outside` 403; site admins exempt.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1564",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1617",
     anchor: "const PEOPLE_WINDOW = 1_000;",
     status: "different",
     how: "[G-rest-79] Stricter: site admins aren't exempt, so a site admin's GET ?affiliation=outside on an org repository they aren't in gets 403 where main answered 200.",
@@ -4483,7 +4483,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:522",
     check:
       "Legacy GET /api/repos/:name: grants listed only to callers inside the repo; teams only to org members/writers/site admins; first LISTED_GRANTS=500.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1616",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1669",
     anchor: "if (own === 0)",
     status: "different",
     how: "[G-rest-98] Stricter: GET /repos/:owner/:repo carries no grants or teams. Grants are listed only by GET /repos/:owner/:repo/collaborators, which refuses a reader with no role of their own (403 \"Must have push access\"), outsiders seeing direct grants only, paged at most 100 at a time rather than cut at 500; teams by GET …/teams, which only the repository's maintainers read (narrower than main's org members and writers). The legacy route itself is 404.",
@@ -4605,7 +4605,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2055",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2108",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1724",
+    system: "apps/api/src/service.ts:1734",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

@@ -693,7 +693,8 @@ async function deleteTenantTeamGrant(
 
 /**
  * `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant, a limit left out kept
- * as it is. Answers the grant in force.
+ * as it is, and with `was`, refused (409 `access-changed`) where someone else changed the same part
+ * since. Answers the grant in force.
  */
 async function putTenantAccess(
   access: Tenant.DomainAccess,

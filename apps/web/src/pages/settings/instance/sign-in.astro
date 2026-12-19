@@ -11,6 +11,7 @@ import * as ServiceClient from "@githost/auth/service-client";
 import type * as Service from "@githost/auth/service";
 import { namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import BoxWas from "../../../components/BoxWas.astro";
 import Button from "../../../components/Button.astro";
 import CloneUrl from "../../../components/CloneUrl.astro";
 import Flash from "../../../components/Flash.astro";
@@ -20,7 +21,8 @@ import ProviderMark from "../../../components/ProviderMark.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import SettingsLayout from "../../../layouts/SettingsLayout.astro";
-import { flash, unsent } from "../../../lib/page";
+import { box, unsent } from "../../../lib/form-fields";
+import { flash } from "../../../lib/page";
 
 const { services, me } = Astro.locals;
 if (!me?.admin) return Astro.rewrite("/404");
@@ -45,12 +47,14 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   try {
     if (action === "policy") {
-      const gone = unsent(form, { join: "way to join", domains: "domains" });
+      const gone = unsent(form, { join: "way to join", domains: "domains", verifiedEmail_was: "verified email box" });
       if (gone !== null) return back("failed", gone);
       const join = String(form.get("join") ?? "") as Service.JoinMode;
       const domains = String(form.get("domains") ?? "").split(/[\s,]+/).map((d) => d.trim()).filter(Boolean);
+      // Left alone, auth keeps it as it is, whoever set it since the form opened.
+      const verified = box(form, "verifiedEmail");
       services.budget.spend("auth sign-in policy");
-      await ServiceClient.setSignInPolicy(await access(), { join, domains, verifiedEmail: form.get("verifiedEmail") === "on" });
+      await ServiceClient.setSignInPolicy(await access(), { join, domains, ...(verified?.changed === true ? { verifiedEmail: verified.on } : {}) });
       return back("done", "Saved. It applies from the next sign-in.");
     }
     if (action === "name") {
@@ -158,6 +162,7 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
               )}
               {m.value === "open" && (
                 <label class="join-choice join-detail">
+                  <BoxWas name="verifiedEmail" on={s.verifiedEmail} />
                   <input type="checkbox" name="verifiedEmail" checked={s.verifiedEmail} aria-describedby="verified-hint" />
                   <span><span class="join-label">Only people with a verified email address</span><span class="join-hint" id="verified-hint">Refuse provider accounts that have no email address the provider has verified.</span></span>
                 </label>

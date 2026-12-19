@@ -6,6 +6,7 @@
 // - `GET /user/mutes`, `DELETE /user/mutes?kind=&target=`: what's muted, and unmuting
 //   (@githost/rest/watches);
 // - `GET /user/watches`: the caller's watches everywhere (@githost/rest/watches);
+// - `GET /user/subscriptions`: the repositories the caller watches (@githost/rest/watches);
 // - `PUT /user/marks/*thing {at?}`: move a read marker, answering where it stood.
 // Each authenticates the caller, then makes rest's calls (each's BOUNDS): the Inbox, and for a list
 // the directory's names. A stranger is 401 before any call.
@@ -127,6 +128,14 @@ async function getWatches(call: RestCall): Promise<Response> {
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/user/subscriptions */
+async function getSubscriptions(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  inboxOf(deps);
+  const page = await Watches.listUserSubscriptions(deps, pageQueryOf(call.url));
+  return pageResponse(deps.origin, call.url, page);
+}
+
 /** `at` in a marker's body: ms or an ISO time, never past now; now when absent. */
 function markAtOf(
   body: Readonly<Record<string, unknown>>,
@@ -171,6 +180,7 @@ export {
   getDevices,
   getMutes,
   getPush,
+  getSubscriptions,
   getWatches,
   patchDevice,
   postDevice,
