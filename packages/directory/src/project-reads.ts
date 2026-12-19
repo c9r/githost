@@ -219,6 +219,8 @@ export interface ListQuery {
   readonly closed: boolean | undefined;
   /** Only public (`is:public`) or only private (`is:private`) ones; undefined for both. */
   readonly visibility?: "public" | "private" | undefined;
+  /** Only templates (`is:template`). */
+  readonly template?: boolean | undefined;
   /** RECENTLY_UPDATED when undefined. */
   readonly sort?: ListSort | undefined;
   /** How many, ≤ MAX_PROJECTS_PAGE. */
@@ -253,10 +255,10 @@ const SORT_COLUMN = {
  * (public ones, the caller's own, and `seen.insideOf`'s). The page and the counts in one batch: one
  * subrequest, however many there are.
  *
- * Rows read: the counts read every row of the owner's (projects_owner_number) or the repository's
- * links (project_links' key), as a count must. An owner's page walks the index for its order
- * (projects_owner_number, _updated, _created, _title: owner_id, the column, then the rowid) from the
- * cursor, so it reads about the page in any order. A repository's page sorts its linked Projects in a
+ * Rows read: an owner's counts are one kept row (project_counts) unless the list searches titles;
+ * a search's counts, and a repository's, read every row they count (the owner's, or the links). An
+ * owner's page walks the index for its order (projects_owner_number, _updated, _created, _title:
+ * owner_id, the column, then the rowid) from the cursor, so it reads about the page in any order. A repository's page sorts its linked Projects in a
  * temporary b-tree: a repository links few, so no index holds those orders.
  */
 export async function listedProjects(
@@ -279,25 +281,31 @@ export async function listedProjects(
       : q.visibility === "private"
         ? " AND p.public = 0"
         : "";
+  const templates = q.template === true ? " AND p.template = 1" : "";
   const where =
     (scope.repo !== undefined ? "l.repo_id = ?" : "p.owner_id = ?") +
     " AND p.title_lc LIKE ? ESCAPE '\\' AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
-    visible;
+    visible +
+    templates;
   const params = [
     scope.repo ?? scope.owner,
     like(q.query),
     seen.viewerId ?? null,
     seen.insideOf ?? null,
   ];
-  // One aggregate row, not GROUP BY closed: a group needs a temporary b-tree, billed as its rows again.
-  const counted: Query<{ n: number; closed: number }[]> = {
-    sql:
-      "SELECT count(*) AS n, coalesce(sum(p.closed), 0) AS closed FROM " +
-      from +
-      " WHERE " +
-      where,
-    params,
-  };
+  const counted: Query<{ n: number; closed: number }[]> =
+    scope.owner !== undefined && q.query === ""
+      ? keptCounts(scope.owner, seen, q.visibility)
+      : // One aggregate row, not GROUP BY closed: a group needs a temporary b-tree, billed as its
+        // rows again. A repository links few; a title search counts what it matches.
+        {
+          sql:
+            "SELECT count(*) AS n, coalesce(sum(p.closed), 0) AS closed FROM " +
+            from +
+            " WHERE " +
+            where,
+          params,
+        };
   const col = SORT_COLUMN[sort.by];
   const past = sort.dir === "desc" ? "<" : ">";
   const dir = sort.dir === "desc" ? "DESC" : "ASC";
@@ -333,6 +341,62 @@ export async function listedProjects(
     open: n - closed,
     closed,
     next: rows.length > first && last !== undefined ? last.id : undefined,
+  };
+}
+
+/** The most templates New project offers. */
+export const MAX_TEMPLATES = 50;
+
+/**
+ * The templates an owner's New project starts from: its open ones the caller may see, by title. One
+ * subrequest.
+ */
+export async function ownerTemplates(
+  r: Reads,
+  ownerId: number,
+  seen: ProjectsSeen,
+): Promise<readonly DirectoryProject[]> {
+  const rows = await query<ProjectRow>(r, {
+    sql:
+      "SELECT " +
+      COLUMNS +
+      " FROM projects p JOIN accounts a ON a.id = p.owner_id" +
+      " WHERE p.owner_id = ? AND p.template = 1 AND p.closed = 0" +
+      " AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
+      " ORDER BY p.title_lc, p.id LIMIT ?",
+    params: [
+      ownerId,
+      seen.viewerId ?? null,
+      seen.insideOf ?? null,
+      MAX_TEMPLATES,
+    ],
+  });
+  return rows.map(project);
+}
+
+/**
+ * An owner's counts, kept on its project_counts row (directory 0018): all of them for a caller who
+ * sees its private Projects (the owner, or one inside it), the public ones for anyone else. One row.
+ */
+function keptCounts(
+  owner: number,
+  seen: ProjectsSeen,
+  visibility: ListQuery["visibility"],
+): Query<{ n: number; closed: number }[]> {
+  const whole = seen.viewerId === owner || seen.insideOf === owner;
+  const [n, closed] =
+    visibility === "public"
+      ? ["public", "public_closed"]
+      : !whole
+        ? visibility === "private"
+          ? ["0", "0"]
+          : ["public", "public_closed"]
+        : visibility === "private"
+          ? ["n - public", "closed - public_closed"]
+          : ["n", "closed"];
+  return {
+    sql: `SELECT ${n} AS n, ${closed} AS closed FROM project_counts WHERE owner_id = ?`,
+    params: [owner],
   };
 }
 

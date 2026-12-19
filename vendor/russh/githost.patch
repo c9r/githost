@@ -1,0 +1,44 @@
+--- a/src/server/encrypted.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/server/encrypted.rs	2026-12-17 13:07:20.190539041 +0000
+@@ -2006,8 +2006,16 @@
+                         }
+                         Ok(())
+                     }
+-                    _ => {
+-                        self.request_failure();
++                    other => {
++                        // githost's patch (vendor/russh/README.md): ask the handler.
++                        let name = other.to_owned();
++                        let mut payload = vec![0u8; r.remaining_len()];
++                        map_err!(r.read(&mut payload))?;
++                        if handler.global_request(&name, &payload, self).await? {
++                            self.request_success();
++                        } else {
++                            self.request_failure();
++                        }
+                         Ok(())
+                     }
+                 }
+--- a/src/server/mod.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/server/mod.rs	2026-12-17 13:07:20.193090601 +0000
+@@ -817,6 +817,20 @@
+         async { Ok(false) }
+     }
+ 
++    /// githost's patch: a global request russh doesn't know, such as Dev Tunnels' `RefreshPorts`.
++    /// `payload` is the request's data after its name and want-reply flag. Answer `true` for
++    /// SSH_MSG_REQUEST_SUCCESS (with no data), `false` for SSH_MSG_REQUEST_FAILURE; the reply is
++    /// sent only if the client asked for one.
++    #[allow(unused_variables)]
++    fn global_request(
++        &mut self,
++        name: &str,
++        payload: &[u8],
++        session: &mut Session,
++    ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
++        async { Ok(false) }
++    }
++
+     /// Used to stop the reverse-forwarding of a port, see
+     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-7).
+     #[allow(unused_variables)]
