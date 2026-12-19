@@ -14,6 +14,8 @@ import type {
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import { AGENT_IDS } from "@githost/directory/read";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -167,6 +169,26 @@ describe("the owner's listing row", () => {
   beforeEach(freshTenant);
 
   it("is kept from the agent's stream and answered in tree order, newest change first and by id", async () => {
+    // The repository its goal is in: what it's on shows to those who read it.
+    await ok(
+      "POST",
+      "/replication/deliver",
+      await serviceSeal("replication", null),
+      {
+        stream: { kind: "repo", id: 9000 },
+        events: [
+          {
+            type: "repo/created",
+            seq: 1,
+            at: 1,
+            repoId: 9000,
+            name: "kiosk",
+            ownerId: A.person,
+            visibility: "private",
+          },
+        ],
+      },
+    );
     await deliver(AGENT, [
       {
         type: "account/created",
@@ -1740,13 +1762,23 @@ describe("the owner's listing row", () => {
       runInDurableObject(org, (_i: TenantDomain, state: DurableObjectState) =>
         run(state.storage.sql),
       );
-    await inOrg((sql) => {
-      sql.exec(
-        "INSERT OR REPLACE INTO members (account_id, role) VALUES (?, 'member')",
-        A.member,
-      );
-      sql.exec("DELETE FROM base");
-    });
+    // Written directly, so inside an act: who has access changes in no other way.
+    await runInDurableObject(
+      org,
+      (_i: TenantDomain, state: DurableObjectState) => {
+        AuditSql.act(
+          state.storage,
+          { actor: Audit.NOBODY, now: Date.now() },
+          () => {
+            state.storage.sql.exec(
+              "INSERT OR REPLACE INTO members (account_id, role) VALUES (?, 'member')",
+              A.member,
+            );
+            state.storage.sql.exec("DELETE FROM base");
+          },
+        );
+      },
+    );
     const person = (id: number): Promise<string> =>
       testSeal({
         iss: "auth",
