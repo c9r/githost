@@ -254,9 +254,10 @@ const SORT_COLUMN = {
  * subrequest, however many there are.
  *
  * Rows read: the counts read every row of the owner's (projects_owner_number) or the repository's
- * links (project_links' key), as a count must. An owner's page by number walks projects_owner_number
- * from the cursor, so it reads about the page; by any other column, and any repository's page, SQLite
- * sorts the scope's rows in a temporary b-tree (no index holds those orders).
+ * links (project_links' key), as a count must. An owner's page walks the index for its order
+ * (projects_owner_number, _updated, _created, _title: owner_id, the column, then the rowid) from the
+ * cursor, so it reads about the page in any order. A repository's page sorts its linked Projects in a
+ * temporary b-tree: a repository links few, so no index holds those orders.
  */
 export async function listedProjects(
   r: Reads,
@@ -266,6 +267,8 @@ export async function listedProjects(
 ): Promise<ListPage> {
   const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
   const sort = q.sort ?? RECENTLY_UPDATED;
+  // A repository's page sorts its linked Projects (few) in a temporary b-tree; the DO SQL plan
+  // check doesn't see D1, so this is said here rather than checked there.
   const from =
     scope.repo !== undefined
       ? "project_links l JOIN projects p ON p.id = l.project_id"
@@ -308,8 +311,8 @@ export async function listedProjects(
       " JOIN accounts a ON a.id = p.owner_id WHERE " +
       where +
       (q.closed === undefined ? "" : " AND p.closed = ?") +
-      // A row value, so an owner's page by number seeks projects_owner_number (owner_id, number, then
-      // the rowid) to the cursor rather than reading every row before it.
+      // A row value, so an owner's page seeks its order's index (owner_id, the column, then the
+      // rowid) to the cursor rather than reading every row before it.
       (after === undefined
         ? ""
         : ` AND (${col}, p.id) ${past} (SELECT ${col}, p.id FROM projects p WHERE p.id = ?)`) +
