@@ -2,6 +2,7 @@
 // who made whom. An owned agent has no directory row: its name is UNIQUE among the owner's live
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
+import type { OrgsWithoutOwner } from "@githost/directory/org-owners";
 import { tokenMakesRepos } from "@githost/lib/grant";
 import { utf8Length } from "@githost/lib/bytes";
 import {
@@ -459,6 +460,8 @@ interface AgentsReplaced {
 interface TreeRevoked {
   readonly accountId: number;
   readonly revokedAt: number;
+  /** The organizations this leaves with no owner who can act: a person's; null for an agent, which owns none. */
+  readonly withoutOwner: OrgsWithoutOwner | null;
 }
 
 /** A grant's ref pattern or path entry, at most this many characters (lib's byte caps are larger). */

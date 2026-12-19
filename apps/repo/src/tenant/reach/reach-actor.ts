@@ -6,6 +6,7 @@ import type { MemberLeftMessage } from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
 import { TOLD_AT_ONCE } from "./reach-askers.ts";
+import * as OwnersOps from "./owners-ops.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
@@ -26,10 +27,16 @@ interface ReachForgetMessage {
   readonly type: "reach/forget";
 }
 
+/** The owners changed: the directory's copy of them is written. */
+interface ReachOwnersMessage {
+  readonly type: "reach/owners";
+}
+
 type ReachMessage =
   | ReachLoginsMessage
   | ReachMemberLeftMessage
   | ReachForgetMessage
+  | ReachOwnersMessage
   | ReachInvitedOps.InvitedMessage;
 
 const reachPolicies: Queue.Policies<ReachMessage> = {
@@ -48,6 +55,11 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     why: "Queued in the change's transaction, one page of repositories a message: until a repository is told, a removed member's reads of it go on for up to a minute. A failed call throws, and the drain tries it again.",
     cost: TOLD_AT_ONCE,
   },
+  "reach/owners": {
+    kind: "must-not-be-lost",
+    why: "Queued with a change of owners: until it runs, a revoke may not say it leaves this organization without one. The receiver never throws: a failed write queues the next try a minute on, and one that was lost is queued again when the object next wakes.",
+    cost: 1,
+  },
   "reach/invited": {
     kind: "must-not-be-lost",
     why: "Queued in the invitation's transaction: the only way the invitee, or an invited agent's person, hears of it in their Inbox (it still lists, unannounced, if lost). A failed call throws, and the drain tries it again; the Inbox keeps one per event.",
@@ -65,6 +77,9 @@ async function receiveReachMessage(
       return;
     case "reach/forget":
       await ReachAskersOps.tellQueued(access.context);
+      return;
+    case "reach/owners":
+      await OwnersOps.tellQueued(access.context, Date.now());
       return;
     case "reach/invited":
       await ReachInvitedOps.tell(access.context, message);

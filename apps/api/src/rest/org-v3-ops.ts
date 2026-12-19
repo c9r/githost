@@ -3,7 +3,8 @@
 // callers keep working:
 //
 //   PATCH  /orgs/:org {name, description, default_repository_permission, …} → the org (owners)
-//   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners)
+//   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners; a site
+//          administrator, to name an owner where none can act)
 //   DELETE /orgs/:org/members/:username, /memberships/:u    → 204                (owners; self)
 //   POST   /orgs/:org/teams {name}                          → 201 the team       (owners)
 //   DELETE /orgs/:org/teams/:team_slug                      → 204                (owners)
@@ -55,13 +56,15 @@ import {
   depsFor,
   depsOf,
   type RestCall,
+  type RestCaller,
 } from "./rest-ops.ts";
+import { adminTenant, isSiteAdmin } from "./org-people-ops.ts";
 import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
 /** Each route's subrequests beyond the caller's. */
 const BOUNDS = {
   patchOrg: 3 + Orgs.BOUNDS.getOrg,
-  putMembership: 2,
+  putMembership: 4,
   deleteMember: 2,
   postTeam: 2,
   deleteTeam: 3,
@@ -259,13 +262,46 @@ async function patchOrg(call: RestCall, login: string): Promise<Response> {
   return json(await Orgs.getOrg(deps, org.login));
 }
 
+/** The Tenant refused whoever asked: they're outside the organization, or not its owner. */
+const refusedCaller = (error: unknown): boolean =>
+  error instanceof HttpError && (error.status === 403 || error.status === 404);
+
+/**
+ * An owner named by a site administrator, for an organization with no owner who can act (auth's
+ * word that they administer 1, the Tenant 1, which asks the directory itself). Undefined for anyone
+ * else, and where an owner can act: the Tenant's first refusal stands, so neither is told more than
+ * a stranger is.
+ */
+async function nameOwner(
+  call: RestCall,
+  caller: RestCaller,
+  orgId: number,
+  personId: number,
+): Promise<Awaited<ReturnType<typeof TenantClient.nameOwner>> | undefined> {
+  const p = caller.principal;
+  if (p === undefined || !(await isSiteAdmin(call, caller, p)))
+    return undefined;
+  try {
+    return await TenantClient.nameOwner(
+      await adminTenant(call, caller, p.id),
+      { tenantId: orgId },
+      personId,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.type === "has-owner")
+      return undefined;
+    throw error;
+  }
+}
+
 /** @route PUT /api/v3/orgs/:org/memberships/:username */
 async function putMembership(
   call: RestCall,
   orgLogin: string,
   login: string,
 ): Promise<Response> {
-  const deps = await depsOf(call, WRITE_METER);
+  const caller = await callerOf(call, WRITE_METER);
+  const deps = await depsFor(call, caller);
   const body = await bodyOf(call.request);
   const r = body["role"];
   const role =
@@ -281,7 +317,14 @@ async function putMembership(
     { tenantId: org.id },
     person.id,
     { role },
-  );
+  ).catch(async (error: unknown) => {
+    const named =
+      role === "owner" && person.type === "User" && refusedCaller(error)
+        ? await nameOwner(call, caller, org.id, person.id)
+        : undefined;
+    if (named === undefined) throw error;
+    return named;
+  });
   return json({
     ...orgMembershipShape(deps.origin, org, person, m.role),
     // An invitation to accept until they do (GitHub's `pending`); active when they joined at once.

@@ -581,6 +581,8 @@ interface PeopleAnswer {
 /** The refusals reach's writes make, as HttpError `type`s. */
 type Refusal =
   | "last-owner"
+  | "has-owner"
+  | "owners-changed"
   | "not-a-user"
   | "not-a-member"
   | "not-the-invitee"

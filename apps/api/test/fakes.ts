@@ -1335,6 +1335,7 @@ function fakeAccount(s: Sent): Answer {
       body: {
         accountId: Number(s.name.replace(/^\D+/, "")),
         revokedAt: 1_700_000_000_000,
+        withoutOwner: null,
       } satisfies Agents.Revoked,
     };
   if (s.method === "POST" && s.path === "/retire")
@@ -2238,6 +2239,19 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         members: 0,
       } satisfies Reach.Team,
     };
+  // An owner named by a site administrator, where none can act.
+  const namedOwner = /^\/reach\/owners\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && namedOwner !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(namedOwner[1]),
+        role: "owner",
+        state: "active",
+      } satisfies Reach.Member,
+    };
+  if (s.method === "POST" && s.path === "/reach/owners/tell")
+    return { status: 204, body: null };
   // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
   const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && put !== null)
@@ -4999,6 +5013,13 @@ function directoryRows(
         created_at: 1,
       }));
   }
+  // Organizations with no owner who can act (org-owners.ts): one, while another hasn't told its owners.
+  if (sql.includes("EXISTS (SELECT 1 FROM org_owners x"))
+    return [{ id: 501, login: "acceptance" }];
+  if (sql.includes("org_owners_told WHERE at IS NULL) AS complete"))
+    return [{ complete: 0 }];
+  if (sql.includes("FROM org_owners_told WHERE at IS NULL ORDER BY random()"))
+    return [{ id: 501 }];
   // The site administrators by login (siteAdminsBetween), from the start: `siteAdmins`' accounts.
   if (sql.includes("WHERE a.site_admin = 1 AND a.login_lc > ?")) {
     const n = Number(params.at(-1));

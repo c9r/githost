@@ -110,6 +110,8 @@ const TENANT_TABLES: OwnerTables = {
     review_queue: "derived, with reviews",
     repo_labels: "derived, with reviews",
     facts_out: "facts in flight to the directory",
+    owners_told:
+      "whether the directory has this organization's owners: the target's starts untold and tells it",
     facts_state: "how far those are sent",
     agent_listing: "derived: what each agent's account and its statuses say",
     agent_listing_fill: "work in flight: the listing's backfill",

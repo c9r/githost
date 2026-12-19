@@ -84,6 +84,7 @@ const WHAT: Readonly<Record<string, string>> = {
 const WHY: Readonly<Record<string, string>> = {
   "already-there": "already there when recording began",
   restored: "restored from a backup",
+  "no-owner": "as no owner could act",
   "organization-made": "as the organization was made",
   "repository-made": "as the repository was made",
   "chain-roles-removed": "chain roles taken back",

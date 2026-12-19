@@ -303,16 +303,16 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 3 + TOLD_AT_ONCE,
+    subrequests: 4 + TOLD_AT_ONCE,
     summary:
-      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). An agent the org or the caller owns joins at once, as a member only: its owner is read from the directory when it isn't known here (≤1). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). An agent the org or the caller owns joins at once, as a member only: its owner is read from the directory when it isn't known here (≤1). An owner's demotion asks the directory whether another owner can act (1), and clears the member's source at their home in the request (1). Refuses last-owner (none of the others can act: their accounts are revoked) and not-a-user.",
   },
   {
     aspect: "reach",
     method: "PUT",
     path: "/reach/members/:accountId/restore",
     accepts: [service(["api"], "admin")],
-    subrequests: 2 + TOLD_AT_ONCE,
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
       "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. An agent's owner is read from the directory (≤1), and must be a member here first. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
   },
@@ -321,9 +321,27 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/members/:accountId",
     accepts: [principal],
+    subrequests: 3 + TOLD_AT_ONCE,
+    summary:
+      "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). An owner's asks the directory whether another can act (1). Refuses last-owner.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/owners/:accountId",
+    accepts: [service(["api"], "admin")],
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). Refuses last-owner.",
+      "A site administrator (whom api has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/owners/tell",
+    accepts: [service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
   },
   {
     aspect: "reach",
