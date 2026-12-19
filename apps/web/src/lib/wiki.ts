@@ -176,7 +176,7 @@ export function wikiLinks(
           const r = resolveLink(plain, o.index);
           if ("name" in r)
             return `<a class="wk-link" href="${escape(wikiPath(o.repo, r.name))}">${shown}</a>`;
-          return `<a class="wk-link wk-new" href="${escape(unwrittenPath(o, r.missing))}" title="Not written yet${o.canWrite ? ": start it" : ""}">${shown}</a>`;
+          return `<a class="wk-link wk-new" href="${escape(unwrittenPath(o, r.missing))}" title="Not written yet${o.canWrite ? ": create it" : ""}">${shown}</a>`;
         },
       );
     },

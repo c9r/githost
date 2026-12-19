@@ -56,9 +56,12 @@ describe("an account's codespace secrets", () => {
       expect(
         (await claim("org", await seal("stranger"), { write })).status,
       ).toBe(403);
-      expect(
-        (await claim("person", await seal("agent"), { write })).status,
-      ).toBe(403);
+      const byAgent = await claim("person", await seal("agent"), { write });
+      expect(byAgent.status).toBe(403);
+      // In codespaces' words, not the runners guard's.
+      expect(String(field(byAgent.body, "message"))).toContain(
+        "Codespaces secrets",
+      );
       for (const bearer of [
         await principalSeal("person", "fine-grained"),
         await principalSeal("person", "session", true),
