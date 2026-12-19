@@ -2277,6 +2277,7 @@ function readIssuePage(
       PICKER_LIMIT,
     ),
     types: IssuesSql.selectHeldTypes(sql),
+    dependencies: IssuesSql.selectDependencies(sql, repoId, number),
   };
 }
 

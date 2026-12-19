@@ -38,7 +38,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 2,
     summary:
-      "A page of pull requests, with open and closed counts under the same filters (Issues.List): state, head (repoId and ref), base, sort, direction, cursor, limit (at most 100). Each row carries its head's checks (rolled up, and the failing ones, required first) to a caller with checks:read (1), else null.",
+      "A page of pull requests, with open and closed counts under the same filters (Issues.List): state, head (repoId and ref), base, numbers (these alone, at most 100), sort, direction, cursor, limit (at most 100). With `status=true`, at most 30 a page, each row's `status` too: the merge gate's state, its reviews' decision, auto-merge, checks as counts and each reviewer's standing review. Each row carries its head's checks (rolled up, and the failing ones, required first) to a caller with checks:read (1), else null.",
   },
   {
     aspect: "pulls",
