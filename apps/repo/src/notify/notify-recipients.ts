@@ -30,6 +30,11 @@ interface RecipientsInput {
   readonly teamMentions: readonly number[];
   /** The account the event names: an assigned account, or a requested reviewer. */
   readonly named: number | null;
+  /**
+   * A retired agent's work handed on: done as the account it names, which
+   * is told all the same (docs/api/accounts.md), since githost did it, not that account.
+   */
+  readonly handedBack?: boolean;
   /** Whom an event tells by name, and why (a decision's holder and delegators). */
   readonly told: readonly {
     readonly accountId: number;
@@ -178,7 +183,9 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
   // being assigned, mentioned or named by the event stay the closer reason.
   for (const m of input.teamMentions)
     if (!out.has(m) || onlyInThread.has(m)) out.set(m, "team_mention");
-  if (input.actorId !== null) out.delete(input.actorId);
+  const handedToActor =
+    input.handedBack === true && input.named === input.actorId;
+  if (input.actorId !== null && !handedToActor) out.delete(input.actorId);
   return out;
 }
 

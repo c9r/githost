@@ -1,6 +1,6 @@
 // GitHub's branch protection JSON (docs/api/repositories.md "Branch protection"), from Repo's rule
 // (apps/repo's Protection.Val) and the names a front resolved for it. Our additions are extra
-// fields only: the merger-approval rule, the merge queue (a ruleset's parameters, in GitHub), and
+// fields only: the merge queue (a ruleset's parameters, in GitHub), and
 // the pattern as Repo normalized it.
 import { repoApiUrl, type Shaping } from "./people.ts";
 import { simpleUser } from "./users.ts";

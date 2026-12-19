@@ -540,7 +540,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged. With ?sort=tree|changed (below=<agent>, ready_for_you=true; per_page ≤100), the listing rows of MECHANISMS.md §1, each with creator, depth, agents_count, suspended, run, unreachable, machine, spend, status, ready_for_you and changed_at: the owner's Account's GET /agents?sort= (1, one index range: ≤ per_page + 1 rows), the owner's and creators' names (1), the Tenant's stats and newest statuses (1); an agent's own Account first (1): rest listOwnListing (≤4).",
+      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged. With ?sort=tree|changed (below=<agent>, ready_for_you=true; per_page ≤100), the listing rows of MECHANISMS.md §1, each with creator, depth, agents_count, suspended, run, unreachable, machine, spend, status, ready_for_you and changed_at: the owner's Tenant's GET /agents/listing (1, one index range: ≤ per_page + 1 rows), the owner's and creators' names (1), the Tenant's activity counts (1); an agent's own Account first (1): rest listOwnListing (≤4).",
   },
   {
     aspect: "rest",
@@ -5137,9 +5137,9 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/users/:agent/retire",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 2,
     summary:
-      "{reason?}: end an agent for good: its owner by login (1), the agent at its owner (1), auth's POST /retire at its Account (1), which decides who may and hands what it held up in its own saga. 202.",
+      "{reason?}: end an agent for good: the agent by owner/name in the directory, retired too (1), then auth's POST /retire at its Account (1), which decides who may, answers a repeat as the first, and hands what it held up in its own saga. 202.",
   },
   {
     aspect: "principals",

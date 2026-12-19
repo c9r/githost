@@ -506,6 +506,7 @@ function deliver(
     ]),
     teamMentions,
     named,
+    handedBack: event.payload.handedFrom !== undefined,
     told,
   };
   const recipients = NotifyRecipients.recipients(input);
@@ -583,10 +584,13 @@ function deliver(
     });
   }
   // The actor's own change is a look: their thread on the item is read up to it. Not a reference
-  // from another repository: its writer acted there, and may not read here (issues-xref.ts).
+  // from another repository: its writer acted there, and may not read here (issues-xref.ts). Nor a
+  // retired agent's work handed on: done as its heir, who hasn't seen it, and whose look would read
+  // the agent's own unheard line, passed to them just before (heir/handoff-ops.ts), unsettled.
   if (
     event.actor !== null &&
     pass.kind === "all" &&
+    input.handedBack !== true &&
     !(
       event.type === "issues.cross_referenced" &&
       event.payload["from"] !== "here"

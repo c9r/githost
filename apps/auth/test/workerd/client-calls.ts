@@ -764,6 +764,11 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.putSessionListed(access, ref, f.body);
   },
+  "POST /session/retell": (f: Fixture<null, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.retell(access, ref);
+  },
   "POST /session/usage": (
     f: Fixture<Session.UsageBody, unknown>,
     sent: Sent[],

@@ -7,7 +7,6 @@
 import { getAccount } from "@githost/auth/account-client";
 import {
   listAgents,
-  listListing,
   resolveAgent,
   restoreAgent,
   revokeAccount,
@@ -395,40 +394,72 @@ const RUN_STATUS = {
 
 /**
  * Its run in agent-life's shape, from today's compact state: an ended one's conclusion, cause and
- * message aren't on the row yet (null), until step 5's source replaces this mapping. None: null.
+ * message aren't on the row yet (null), until step 5's run transitions replace this mapping. None:
+ * null.
  */
-function runOf(s: Agents.Listed["session"]) {
-  if (s.state === "none" || s.session === null) return null;
+function runOf(r: Tenant.Listing.Run) {
+  if (r.state === "none" || r.session === null) return null;
   return {
-    id: s.session,
-    status: RUN_STATUS[s.state],
+    id: r.session,
+    status: RUN_STATUS[r.state],
     conclusion: null,
     cause: null,
     until: null,
     message: null,
-    since: iso(s.since),
+    since: iso(r.since),
   };
 }
 
 /** Whether what's sent to it is reaching it (liveness.md): today's `unheard` is `not-taking`. */
-function unreachableOf(s: Agents.Listed["session"]) {
-  return s.state === "unheard"
-    ? { cause: "not-taking" as const, since: iso(s.since) }
+function unreachableOf(r: Tenant.Listing.Run) {
+  return r.state === "unheard"
+    ? { cause: "not-taking" as const, since: iso(r.since) }
     : null;
 }
 
-/** An agent as the listing answers it: main's list shape, and the listing row's fields. */
+/** An agent as the listing answers it: main's list shape, and its home Tenant's listing row. */
 export function listedShape(
   origin: string,
   owner: Owner,
-  a: Agents.Listed,
+  a: Tenant.Listing.Listed,
   stats: Tenant.Feed.AgentStats | undefined,
   creator: { readonly login: string; readonly type: string } | undefined,
 ) {
-  const b = a.budget;
-  const s = stats?.status ?? null;
+  const b = a.spend;
+  const s = a.status;
   return {
-    ...agentShape(origin, owner, a, stats),
+    ...simpleUser(origin, {
+      id: a.accountId,
+      login: owner.login + "/" + a.login,
+      type: "Bot",
+    }),
+    name: textOrNull(a.name),
+    agent_owner: { login: owner.login, type: owner.type },
+    created_at: iso(a.createdAt),
+    revoked: a.revokedAt !== null,
+    // An organization's agent whose creator left it (as its user says, agentTree).
+    stopped: a.creatorLeft
+      ? { reason: "creator_left", org: owner.login }
+      : null,
+    ...(stats === undefined
+      ? {}
+      : {
+          repos_count: stats.repos,
+          pushed_at: iso(stats.lastPushAt),
+          last_active_at: iso(stats.lastAt),
+          // Where its newest session stands, as main's list says it (agentShape).
+          session_now:
+            stats.now === null
+              ? null
+              : {
+                  session: stats.now.session,
+                  moment: stats.now.moment,
+                  why: stats.now.why,
+                  until: stats.now.until === null ? null : iso(stats.now.until),
+                  detail: stats.now.detail,
+                  at: iso(stats.now.at),
+                },
+        }),
     // Who made it: the owner, one of its members, or one of its agents.
     creator:
       a.creatorId === null || creator === undefined
@@ -457,10 +488,17 @@ export function listedShape(
               reason: null,
             }
           : null,
-    run: runOf(a.session),
-    unreachable: unreachableOf(a.session),
+    run: runOf(a.run),
+    unreachable: unreachableOf(a.run),
     machine: null,
     goal: a.goal,
+    // What was chosen for it, null where nobody chose; what runs is its session's to say.
+    model: a.choice.model,
+    effort: a.choice.effort,
+    cap:
+      a.choice.modelsAllowed === null && a.choice.effortMax === null
+        ? null
+        : { models: a.choice.modelsAllowed, effort: a.choice.effortMax },
     spend:
       b === null
         ? null
@@ -487,7 +525,7 @@ export function listedShape(
                   : { repository: s.issue.repo, path: s.issue.path },
             at: iso(s.at),
           },
-    status_withheld: stats?.statusWithheld ?? true,
+    status_withheld: a.statusWithheld,
     ready_for_you: a.readyForYou,
     changed_at: iso(a.changedAt === 0 ? null : a.changedAt),
   };
@@ -495,27 +533,24 @@ export function listedShape(
 
 /**
  * A page of an owner's listing rows (GET /user/agents or /orgs/:org/agents with ?sort=), Link-paged
- * by the listing's own cursor. Calls (3, whatever the page): the owner's Account's GET /agents?sort=
- * (1), the names of the owner and each row's creator (1, one directory query), the owner's Tenant's
- * stats and newest statuses for the page's agents (1).
+ * by the listing's own cursor. Calls (3, whatever the page): the owner's Tenant's listing (1: one
+ * index range of the page), the names of the owner and each row's creator (1, one directory query),
+ * and the Tenant's activity counts for the page's agents (1).
  */
 async function listingPage(
   deps: Deps,
   ownerId: number,
   ask: ListingAsk,
   q: PageQuery,
-  creator: number | null,
-): Promise<{
-  readonly owner: Owner;
-  readonly page: Page<ReturnType<typeof listedShape>>;
-}> {
+  below: number | null,
+): Promise<Page<ReturnType<typeof listedShape>>> {
   const limit = limitOf(q);
-  const page = await listListing(
-    deps.auth,
-    { accountId: ownerId },
+  const page = await Tenant.listing(
+    deps.tenant,
+    { tenantId: ownerId },
     {
       sort: ask.sort,
-      below: ask.below ?? creator,
+      below: ask.below ?? below,
       ready: ask.readyForYou,
       after: keyOf(q, "agents") ?? null,
       limit,
@@ -529,27 +564,23 @@ async function listingPage(
     statsOf(
       deps,
       ownerId,
-      page.agents.map((a) => a.key.accountId),
+      page.agents.map((a) => a.accountId),
     ),
   ]);
   const o = names.get(ownerId);
   if (o === undefined) throw notFound();
   const owner: Owner = { login: o.login, type: o.type };
   return {
-    owner,
-    page: {
-      items: page.agents.map((a) =>
-        listedShape(
-          deps.origin,
-          owner,
-          a,
-          stats.get(a.key.accountId),
-          a.creatorId === null ? undefined : names.get(a.creatorId),
-        ),
+    items: page.agents.map((a) =>
+      listedShape(
+        deps.origin,
+        owner,
+        a,
+        stats.get(a.accountId),
+        a.creatorId === null ? undefined : names.get(a.creatorId),
       ),
-      next: page.next === null ? null : cursorOf("agents", page.next),
-      ...(page.total === null ? {} : { total: page.total }),
-    },
+    ),
+    next: page.next === null ? null : cursorOf("agents", page.next),
   };
 }
 
@@ -568,17 +599,15 @@ export async function listOwnListing(
       throw invalid("an agent lists those below it: sort=tree");
     const view = await getAccount(deps.auth, { accountId: viewer.accountId });
     if (view.ownerId === null) throw notFound();
-    return (
-      await listingPage(
-        deps,
-        view.ownerId,
-        ask,
-        q,
-        ask.below === null ? viewer.accountId : null,
-      )
-    ).page;
+    return await listingPage(
+      deps,
+      view.ownerId,
+      ask,
+      q,
+      ask.below === null ? viewer.accountId : null,
+    );
   }
-  return (await listingPage(deps, viewer.accountId, ask, q, null)).page;
+  return await listingPage(deps, viewer.accountId, ask, q, null);
 }
 
 /**
@@ -595,7 +624,7 @@ export async function listOrgListing(
   if (orgLogin.toLowerCase() === ACCEPTANCE_ORG) throw notFound();
   const org = await orgNamed(deps, orgLogin);
   try {
-    return (await listingPage(deps, org.id, ask, q, null)).page;
+    return await listingPage(deps, org.id, ask, q, null);
   } catch (e) {
     // Outside the org reads as no such org, as GitHub hides an org's private lists.
     if (e instanceof HttpError && e.status === 403) throw notFound();

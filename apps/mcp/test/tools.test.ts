@@ -1556,8 +1556,6 @@ const SCOUT_FAILED: Tenant.Feed.AgentStats = {
     by: null,
     at: Date.UTC(2026, 11, 16, 9),
   },
-  status: null,
-  statusWithheld: false,
 };
 
 /** A status's issue as sent: by number or by path in a repository found by id; null for anything else. */

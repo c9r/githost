@@ -893,7 +893,7 @@ async function main() {
       "human approves and merges (fast-forward), attributed to them",
       async () => {
         const as = { auth: bearer(hana) };
-        // main is protected (one approval of the head, the merger an approver), so an unapproved
+        // main is protected (one approval of the head), so an unapproved
         // merge is blocked, even for an admin, and the pull request says why.
         const early = await call<V3Merge>("PUT", `${V}/pulls/${rid}/merge`, {
           ...as,
@@ -1074,7 +1074,7 @@ async function main() {
     // Diverge: main gets a change on line 1 (via a pull request), a second edits line 3: a clean merge.
     const other = join(tmp, "o");
     await git(tmp, "clone", "-q", remote(R, alice), other);
-    // hana approves and merges: on the protected main the merger must be an approver.
+    // hana approves and merges: the protected main asks for an approval by someone other than the author.
     const approveAndMerge = (n: number, body: object) =>
       ok("POST", `${V}/pulls/${n}/reviews`, {
         auth: bearer(hana),

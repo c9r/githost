@@ -8,7 +8,6 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
-import * as SessionOps from "../session/session-ops.ts";
 import type * as Stop from "./stop.ts";
 import * as StopSql from "./stop-sql.ts";
 
@@ -121,10 +120,18 @@ function saidOf(context: Account.Context): Stop.Said | null {
     : { at: mark.at, by: mark.by.login, why: mark.why };
 }
 
-/** The stop as the agent's seal and its home Tenant are told it. */
+/** The stop as the agent's seal is told it. */
 function factOf(context: Account.Context): Stop.Fact | null {
   const mark = markOf(context);
   return mark === undefined ? null : { at: mark.at, by: mark.by.login };
+}
+
+/** The stop as its home Tenant is told it (account/grant): with why, which the owner's listing shows. */
+function homeFactOf(context: Account.Context): Stop.Said | null {
+  const mark = markOf(context);
+  return mark === undefined
+    ? null
+    : { at: mark.at, by: mark.by.login, why: mark.why };
 }
 
 /**
@@ -158,7 +165,6 @@ function putStop(
   const mark = { at: now, by: who, why };
   StopSql.putMark(context.sql, context.entity.accountId, mark);
   auditStop(context, held ?? null, mark);
-  SessionOps.relist(context);
   return true;
 }
 
@@ -174,7 +180,6 @@ function lift(context: Account.Context, sessionId: string): boolean {
     sessionId,
   );
   if (lifted && held !== undefined) auditStop(context, held, null);
-  if (lifted) SessionOps.relist(context);
   return lifted;
 }
 
@@ -190,7 +195,6 @@ function restore(context: Account.Context, sessionId: string): boolean {
   );
   const mark = restored ? markOf(context) : undefined;
   if (mark !== undefined) auditStop(context, null, mark);
-  if (restored) SessionOps.relist(context);
   return restored;
 }
 
@@ -230,7 +234,6 @@ function putRetired(
     by: { id: who.id, login: who.login, rank: "person" },
     why: "retired",
   });
-  SessionOps.relist(context);
 }
 
 /**
@@ -284,6 +287,7 @@ function requireSameStop(
 
 export {
   factOf,
+  homeFactOf,
   lift,
   markOf,
   putRetired,

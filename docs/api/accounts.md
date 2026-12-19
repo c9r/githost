@@ -390,14 +390,14 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`), and a
     pull request it put in a merge queue leaves it. Each event
     records whom it was handed from, and githost's issue and pull request pages say so ("…, handed back from <agent>").
-    REST's timeline doesn't carry it yet: `handed_from` (the retired agent, as a user object) is missing from
-    `GET …/issues/{number}/timeline`. The creator is notified of each (reasons `assign`,
+    REST's timeline carries it as `handed_from` (the retired agent, as a user object). The creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request
     write (the role it acts with, within its grant). Where it can't, the retired agent
     is removed and nobody is added;
-  - the creator gets one notice: "<agent> was retired: N open items were handed to you", and "M
-    items in repositories you can't reach were left unassigned", naming none of them.
+  - the creator gets one notice: "<agent> was retired: N open items were handed to you; M
+    items in repositories you can't reach were left unassigned; K agents it made report to you now", naming no
+    repository.
 - **What's addressed to it later** (a mention, an assignment in an issue file, a review request, a
   decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
   any retired or revoked ones, to the person it starts from. The reason stays what it was, and

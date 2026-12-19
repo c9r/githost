@@ -27,6 +27,7 @@ import type { Env } from "../cloudflare.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AgentsRetellOps from "../agents/agents-retell-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as BillingOps from "../billing/billing-ops.ts";
 import * as BillingSql from "../billing/billing-sql.ts";
@@ -196,6 +197,8 @@ class AccountDomain extends DurableObject<Env> {
       activeStream: undefined,
       rate: RateLimitMemory.empty(),
     };
+    // Once an instance wakes: what its migrations left pending is queued.
+    AgentsRetellOps.resume(this.context);
     return this.context;
   }
 
@@ -485,6 +488,9 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":
         return await SessionDomain.putListed(access, request);
+      case "POST /session/retell":
+        SessionOps.retell(access);
+        return new Response(null, { status: 204 });
       case "GET /transcripts/:session":
         return await TranscriptDomain.getTranscript(
           access,
