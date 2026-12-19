@@ -42,13 +42,14 @@ const short = repo.slice(repo.indexOf("/") + 1);
   <span class="hint sr-only" id="fe-name-hint">Type “/” to put it in a new folder.</span>
 </div>
 <input type="hidden" name="dir" value={dir} />
-<PreviewedText id="fe-content" name="content" label="Contents of the file" content={content} tabs={markdown ? "shown" : "ready"} preview={preview} mono />
+<PreviewedText id="fe-content" name="content" label="Contents of the file" content={content} tabs={markdown ? "shown" : "ready"} preview={preview} mono wraps={markdown} />
 <style>
   .fe-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-2); min-width: 0; }
   .fe-path { min-width: 0; flex: 0 1 auto; }
   .fe-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) 0; font-size: var(--text-md); }
   .fe-path li { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; }
-  .fe-path li + li::before { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  /* Each "/" ends the part before it, so none starts a line where the path wraps. */
+  .fe-path li:not(:last-child)::after { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
   .fe-path a { color: var(--fg-accent); text-decoration: none; }
   .fe-path li:first-child a { font-weight: var(--fw-semibold); }
   .fe-path a:hover { text-decoration: underline; }

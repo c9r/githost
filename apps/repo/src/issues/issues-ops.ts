@@ -20,6 +20,7 @@ import {
   RESTORE_WINDOW_MS,
   sweepVersions,
 } from "@githost/lib/versions";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
@@ -536,6 +537,7 @@ function setState(
     closedBy: closing ? (acting?.actor ?? null) : null,
     updatedAt: now,
   });
+  DefaultChecksOps.itemChanged(access.context, row.number, now);
   // A pull request closed or merged is no longer active work: its rows leave the overlap index.
   // Its overlaps row goes, and the pull requests its check named are checked again.
   if (closing && row.isPull !== 0) {
@@ -968,6 +970,7 @@ function applyIssueEdit(
         title,
         updatedAt: now,
       });
+      DefaultChecksOps.itemChanged(context, row.number, now);
       happened(
         access,
         acting,

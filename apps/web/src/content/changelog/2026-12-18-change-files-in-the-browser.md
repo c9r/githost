@@ -1,7 +1,7 @@
 ---
 title: "Change files in the browser"
 date: "2026-12-18"
-order: 7
+order: 8
 docs:
   label: "Change files in the browser"
   href: "/docs/using/repositories#change-files-in-the-browser"

@@ -931,6 +931,7 @@ describe("an instance_export token (program#375)", () => {
       tokenId: string,
       seal: string,
       repository: number | null,
+      body: unknown = { repository },
     ): Promise<number> =>
       await status(
         await stubOf("admin").fetch(`https://auth/tokens/${tokenId}/exported`, {
@@ -939,7 +940,7 @@ describe("an instance_export token (program#375)", () => {
             Authorization: "Bearer " + seal,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ repository }),
+          body: JSON.stringify(body),
         }),
       );
     const forAdmin = await serviceSeal("api", "instance-export", {
@@ -947,6 +948,18 @@ describe("an instance_export token (program#375)", () => {
     });
     expect(await record(view.tokenId, forAdmin, 501)).toBe(204);
     expect(await record(view.tokenId, forAdmin, null)).toBe(204);
+    expect(await record(view.tokenId, forAdmin, 0, { project: 7 })).toBe(204);
+    // One kind at a time, and an id for a Project.
+    for (const body of [
+      {},
+      { project: null },
+      { project: "7" },
+      { project: 7, repository: 501 },
+    ])
+      expect([body, await record(view.tokenId, forAdmin, 0, body)]).toEqual([
+        body,
+        422,
+      ]);
     // Acting for someone else, on another purpose, or a token that isn't a backup's: nothing.
     expect(
       await record(
@@ -972,6 +985,7 @@ describe("an instance_export token (program#375)", () => {
     expect(exports.map((e) => e.after)).toEqual([
       { token: view.tokenId, repository: 501 },
       { token: view.tokenId, repository: null },
+      { token: view.tokenId, project: 7 },
     ]);
     for (const e of exports)
       expect(e).toMatchObject({
