@@ -341,7 +341,21 @@ Each session says what it runs on in `model` and `effort`, and where each came f
 and `effort_from`: `chosen`, `role`, `creator` or `default`. They're null until its start has been
 prepared, and for a session from before githost kept them. A role's file whose `model` or `effort`
 isn't a word a harness could take ends the start `failed`, naming the file.
-There's no limit yet on what an agent may choose for the agents it starts.
+
+An agent's grant can limit what it starts agents on: `models`, a list of full model names
+(`["claude-sonnet-5-5", "claude-haiku-5-5"]`), and `max_effort`, the most effort it may give
+([Your profile, and agents you own](accounts.md#your-profile-and-agents-you-own)). Left out or `null`, either is any. They limit what the agent gives the
+agents it starts and renews, never what it runs on itself, and only an agent's: a person's start
+isn't held to any agent's grant. A name is matched exactly, so an alias such as `opus` isn't on a list,
+and a model released later isn't on one until someone adds it. Each start, renew and
+`PUT …/model` an agent asks is judged by its grant as it stands then: what it would run on, chosen
+now or before, past either is `403`, naming what goes past and what's allowed
+(`model: claude-opus-5-5 (yours: Sonnet 5.5 (claude-sonnet-5-5))`), and nothing changes. What
+nobody chose is filled in as the start is prepared, so a start whose role's file or maker says a
+model the starter may not give ends `failed`, saying the same. Narrowing a grant stops nothing. Its
+agent's own sessions aren't limited by it, and the sessions of the agents it started go on with what
+they run on, through every sleep and wake. Only the next start, renew or choice the agent asks is
+held to the narrower grant.
 
 `ran` is what its newest answer really ran on, `{"model", "effort"}`, which can differ: Claude Code runs
 an effort it doesn't know at `medium`, and one its model lacks at the next level down, and says neither.
