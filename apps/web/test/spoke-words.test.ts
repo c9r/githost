@@ -1,7 +1,7 @@
 // What /agents says beside an agent's words (lib/account/spoke-words.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { causeWords } from "../src/lib/account/cause-words.ts";
+import { causeOfMany, causeWords } from "../src/lib/account/cause-words.ts";
 import {
   actOf,
   mentionOf,
@@ -57,4 +57,12 @@ void test("a spent budget is funded, anything else started again, and one that g
   assert.equal(actOf("runner-lost", null), "start");
   assert.equal(actOf("claude-limit", 99), "wait");
   assert.equal(causeWords("budget-spent"), causeWords("budget"));
+});
+
+void test("what stopped several agents is said of them all", () => {
+  assert.equal(
+    causeOfMany("credential"),
+    "their machine isn't signed in to Claude",
+  );
+  assert.equal(causeOfMany("creator-left"), "the person they worked for left");
 });
