@@ -318,6 +318,11 @@ const RESTORE_AGAIN: [Duration; 4] = [
     Duration::from_secs(60),
 ];
 
+/// How long a stop or a retire waits for the clones its agent's unpushed work is in. Past the 203 s the
+/// largest home measured took, and short of the 20 minutes after which githost takes a job it has
+/// offered ten times as never answered (jobs-sql.ts MAX_TRIES).
+const ENDING_WAIT: Duration = Duration::from_secs(15 * 60);
+
 /// Beside a clone that couldn't be made, or put back: why.
 fn failed_note(dest: &Path) -> PathBuf {
     let mut n = dest.as_os_str().to_owned();
@@ -509,6 +514,8 @@ pub struct Runner {
     coming: Option<crate::memory::Coming>,
     /// [`Runner::restore_behind`] is at work: a clone not back yet may still come.
     restoring: AtomicBool,
+    /// Of those, the ones that won't be back in this container, and why.
+    not_back: Mutex<BTreeMap<PathBuf, String>>,
     pub home: PathBuf,
     pub cfg: Config,
     pub api: Client,
@@ -1370,6 +1377,7 @@ impl Runner {
             person: person_home(),
             coming: memory.as_ref().map(Memory::coming),
             restoring: AtomicBool::new(false),
+            not_back: Mutex::default(),
             memory: memory.map(Mutex::new),
             behind: Mutex::default(),
         })
@@ -3369,7 +3377,8 @@ impl Runner {
                         Err(_) if !coming() => break None,
                         Err(e) => {
                             record(&r.home, json!({ "clone_back": false, "folder": rel, "why": e }));
-                            match tries.next() {
+                            let again = (!crate::memory::Behind::for_good(&e)).then(|| tries.next());
+                            match again.flatten() {
                                 Some(wait) => std::thread::sleep(*wait),
                                 None => break Some(e),
                             }
@@ -3379,6 +3388,10 @@ impl Runner {
                 if let Some(e) = why
                     && let Some(home) = r.coming.as_ref().map(|c| c.root().join(rel))
                 {
+                    r.not_back
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(home.clone(), e.clone());
                     let _ = std::fs::write(
                         failed_note(&home),
                         format!(
@@ -3420,11 +3433,23 @@ impl Runner {
             let at_work = self.restoring.load(Ordering::SeqCst);
             let mut left = self.coming.as_ref().map(|c| c.paths()).unwrap_or_default();
             left.retain(|p| p.starts_with(path) || path.starts_with(p));
-            if left.is_empty() || !at_work || !live() {
+            let wont = self.not_back.lock().unwrap_or_else(PoisonError::into_inner);
+            let settled = left.iter().all(|p| wont.contains_key(p));
+            drop(wont);
+            if settled || !at_work || !live() {
                 return left;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// `clones_back` for a job that ends an agent: for ENDING_WAIT at most, and not once this githostd
+    /// is stopping.
+    fn clones_back_to_end(&self, path: &Path) -> Vec<PathBuf> {
+        let until = Instant::now() + ENDING_WAIT;
+        self.clones_back(path, || {
+            !self.stopping.load(Ordering::Relaxed) && Instant::now() < until
+        })
     }
 
     /// Note what `plan_behind` left for the session, now that it's launched.
@@ -4164,7 +4189,7 @@ impl Runner {
         let around = |p: &PathBuf| real != *p && real.starts_with(p);
         if self.coming.as_ref().is_some_and(|c| c.paths().iter().any(around))
             && self
-                .clones_back(&real, || !self.stopping.load(Ordering::Relaxed))
+                .clones_back_to_end(&real)
                 .iter()
                 .any(around)
         {
@@ -4247,7 +4272,7 @@ impl Runner {
             return Ok(v);
         }
         // Ended before this container came up: a clone put back after the folder went would stay.
-        let left = self.clones_back(&f.workdir, || !self.stopping.load(Ordering::Relaxed));
+        let left = self.clones_back_to_end(&f.workdir);
         if !left.is_empty() {
             v["ok"] = json!(false);
             v["error"] = json!(format!(
@@ -4296,7 +4321,7 @@ impl Runner {
         }
         // Its work is in its clones, and a container that came up for this may still be putting them
         // back. Cut off while it waits, it isn't ended: the next container is asked again.
-        let missing = self.clones_back(&s.workdir, || !self.stopping.load(Ordering::Relaxed));
+        let missing = self.clones_back_to_end(&s.workdir);
         if !missing.is_empty() && self.stopping.load(Ordering::Relaxed) {
             return Ok(json!({
                 "ok": false,
@@ -4321,13 +4346,22 @@ impl Runner {
         let mut kept = Vec::new();
         let mut all_kept = missing.is_empty();
         for p in &missing {
+            let why = self
+                .not_back
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(p)
+                .cloned()
+                .unwrap_or_else(|| "it wasn't back in time".into());
             kept.push(ended::Kept {
                 repo: p.strip_prefix(&s.workdir).unwrap_or(p).display().to_string(),
                 url: None,
                 result: "failed",
                 ref_name: None,
                 sha: None,
-                notes: vec!["it couldn't be put back from the saved folder, where it still is".into()],
+                notes: vec![format!(
+                    "it couldn't be put back from the agent's saved folder, where what was saved of it still is: {why}"
+                )],
                 bundle: None,
                 bundle_bytes: None,
             });

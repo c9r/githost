@@ -2128,11 +2128,15 @@ fn a_sleeping_agent_stopped_or_retired_keeps_the_work_of_a_clone_not_back_yet() 
         let folder = person.join(".githostd/agents/kim");
         fake.hold_disk(Some(folder.join(".work.githost-restoring")));
         // The container comes up for this alone.
-        fake.push_job(json!({ "id": "j2", "kind": kind, "agent": { "login": "kim", "name": "kim" }, "session": "s-kim", "by": "owner" }));
+        let job = json!({ "id": "j2", "kind": kind, "agent": { "login": "kim", "name": "kim" }, "session": "s-kim", "by": "owner" });
+        fake.push_job(job.clone());
         let c = Contained::start(&fake, &person);
         half_way(&c, "kim");
         fake.wait_call(30, |c| c.1 == "/api/runner/jobs/take");
+        // Its lease lapsed meanwhile, so githost offers it again.
+        fake.push_job(job);
         std::thread::sleep(Duration::from_secs(3));
+        assert!(fake.state.0.lock().unwrap().jobs.is_empty(), "{kind}: not taken again");
         assert!(
             fake.calls("/api/runner/jobs/j2/ack").is_empty(),
             "{kind}: answered before its clone was back"
@@ -2155,7 +2159,72 @@ fn a_sleeping_agent_stopped_or_retired_keeps_the_work_of_a_clone_not_back_yet() 
             assert!(a["reclaimed"]["bytes"].as_u64().unwrap() > 0, "{a}");
             assert!(!folder.exists(), "a retired agent's folder goes, and nothing comes back into it");
         }
+        c.sleeps();
+        assert_eq!(
+            fake.calls("/api/runner/jobs/j2/ack").len(),
+            1,
+            "{kind}: answered once, by the one that did it"
+        );
     }
+}
+
+/// A container does its job, and goes before githost hears the answer. The one that comes next has
+/// nothing but what was saved of the home: it gives that answer, and doesn't look for a session that's
+/// already ended.
+#[test]
+fn an_answer_lost_with_its_container_is_given_by_the_next_one() {
+    for kind in ["stop", "retire"] {
+        let fake = Fake::start();
+        let person = asleep_with_its_home_saved(&fake, "ona", unpushed());
+        let ack = "/api/runner/jobs/j2/ack";
+        let job = json!({ "id": "j2", "kind": kind, "agent": { "login": "ona", "name": "ona" }, "session": "s-ona", "by": "owner" });
+        fake.state.0.lock().unwrap().lose_acks.insert("j2".into());
+        fake.push_job(job.clone());
+        let c = Contained::start(&fake, &person);
+        fake.wait_call(60, |c| c.0 == "LOST" && c.1 == ack);
+        // Its disk goes with it.
+        drop(c);
+        assert!(!person.exists());
+        let first = {
+            let mut g = fake.state.0.lock().unwrap();
+            g.lose_acks.clear();
+            g.calls.iter().find(|c| c.0 == "LOST" && c.1 == ack).unwrap().2.clone()
+        };
+        let kept = first["kept"].as_array().unwrap();
+        assert_eq!((kept.len(), &kept[0]["result"]), (1, &json!("kept")), "{kind}: {first}");
+
+        std::fs::create_dir_all(&person).unwrap();
+        fake.push_job(job);
+        let c = Contained::start(&fake, &person);
+        assert_eq!(ack_heard(&fake, "j2"), first, "{kind}");
+        c.sleeps();
+        let g = fake.state.0.lock().unwrap();
+        let heard = g.calls.iter().filter(|c| c.0 == "POST" && c.1 == ack).count();
+        assert_eq!(heard, 1, "{kind}: answered once");
+        drop(g);
+        let branches = git(&fake.bare("work"), &["for-each-ref", "--format=%(refname)", "refs/heads/ended/ona"]);
+        assert_eq!(branches.lines().count(), 1, "{kind}: {branches}");
+    }
+}
+
+#[test]
+fn a_clone_that_cant_come_back_isnt_called_kept() {
+    let fake = Fake::start();
+    let person = asleep_with_its_home_saved(&fake, "ned", unpushed());
+    let folder = person.join(".githostd/agents/ned");
+    fake.hold_disk(Some(folder.join(".work.githost-restoring")));
+    fake.push_job(json!({ "id": "j2", "kind": "retire", "agent": { "login": "ned" }, "session": "s-ned", "by": "owner" }));
+    let c = Contained::start(&fake, &person);
+    half_way(&c, "ned");
+    fake.state.0.lock().unwrap().disk.retain(|n, _| !n.starts_with("pack-"));
+    fake.hold_disk(None);
+    // At once, and not after every try: what was saved of it is gone for good.
+    let a = ack_of(&fake, "j2", 30);
+    assert_eq!(a["ok"], false, "{a}");
+    let k = &a["kept"][0];
+    assert_eq!((&k["repo"], &k["result"]), (&json!("work"), &json!("failed")), "{a}");
+    assert!(k["notes"][0].as_str().unwrap().contains("is missing"), "{a}");
+    assert!(folder.exists(), "its folder stays: not all of its work was kept");
 }
 
 #[test]

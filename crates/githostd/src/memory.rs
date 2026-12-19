@@ -46,6 +46,9 @@ pub(crate) const RESTORING: &str = ".githost-restoring";
 /// What's added to a saved clone's name when something else was made at its path before it was back:
 /// both are kept, side by side.
 const ASIDE: &str = ".from-memory";
+/// Why a clone doesn't come back, said so `Behind::for_good` knows it.
+const NO_ROOM: &str = "the disk has no room for it";
+const PACK_GONE: &str = " is missing";
 /// Clones a restore left that aren't back yet: each folder as it was saved, and where it goes now
 /// (the same, unless something was made there first), relative to the memory's root.
 type Pending = std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>;
@@ -459,6 +462,9 @@ fn clone_roots(entries: &BTreeMap<String, Entry>) -> Vec<String> {
     roots
 }
 
+/// What a pack gives a file: the file, where in it, and which of the pack's bytes.
+type Want = (PathBuf, u64, Part);
+
 /// A saved file's bytes, without writing it anywhere.
 fn read_parts(store: &dyn Store, parts: &[Part]) -> Res<Vec<u8>> {
     let mut out = Vec::new();
@@ -488,7 +494,7 @@ fn put_back(store: &dyn Store, entries: &mut [(PathBuf, &mut Entry)]) -> Res<Res
     }
     let mut stats = Restored::default();
     // What each pack gives, to which file, and where in it: each pack is read once.
-    let mut wants: HashMap<String, Vec<(PathBuf, u64, Part)>> = HashMap::new();
+    let mut wants: HashMap<String, Vec<Want>> = HashMap::new();
     for (p, e) in entries.iter() {
         match &**e {
             Entry::Dir { .. } => {}
@@ -513,16 +519,16 @@ fn put_back(store: &dyn Store, entries: &mut [(PathBuf, &mut Entry)]) -> Res<Res
     }
     stats.packs = wants.len();
     let clock = std::time::Instant::now();
-    let wants: Vec<(String, Vec<(PathBuf, u64, Part)>)> = wants.into_iter().collect();
+    let wants: Vec<(String, Vec<Want>)> = wants.into_iter().collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let written = std::sync::atomic::AtomicU64::new(0);
     let failed = std::sync::Mutex::new(None::<String>);
     std::thread::scope(|scope| {
         for _ in 0..FETCHES.min(wants.len()) {
             scope.spawn(|| {
-                let one = |(pack, files): &(String, Vec<(PathBuf, u64, Part)>)| -> Res<()> {
+                let one = |(pack, files): &(String, Vec<Want>)| -> Res<()> {
                     let (bytes, _) = read_unpacked(store, pack)?
-                        .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
+                        .ok_or_else(|| format!("the saved memory's {pack}{PACK_GONE}"))?;
                     for (p, off, part) in files {
                         let b = bytes
                             .get(part.at as usize..(part.at + part.len) as usize)
@@ -650,6 +656,13 @@ impl Behind {
         self.clones.iter().map(|(c, _)| c.clone()).collect()
     }
 
+    /// Whether trying again is no use for a clone that failed so: the disk has no room for it, or what
+    /// was saved of it is gone.
+    pub fn for_good(why: &str) -> bool {
+        // ENOSPC, the same number on Linux and macOS.
+        why.contains(NO_ROOM) || why.contains("(os error 28)") || why.ends_with(PACK_GONE)
+    }
+
     /// Clone `rel` back beside where it goes (its packs read FETCHES at once), with its time and
     /// bytes for githostd's record. None: it isn't one of these.
     pub fn stage(&self, rel: &str) -> Option<(Res<Staged>, Restored)> {
@@ -662,7 +675,16 @@ impl Behind {
                 _ => 0,
             })
             .sum();
-        let r = self.one(rel, entries.clone());
+        let free = crate::disk::free(&self.root);
+        let r = if free < bytes {
+            Err(format!(
+                "{NO_ROOM} ({} needed, {} free)",
+                crate::disk::human(bytes),
+                crate::disk::human(free)
+            ))
+        } else {
+            self.one(rel, entries.clone())
+        };
         let files = entries.iter().filter(|(_, e)| matches!(e, Entry::File { .. })).count();
         Some((
             r,
