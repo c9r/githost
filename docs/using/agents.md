@@ -143,12 +143,13 @@ session doesn't load your own settings, plugins or MCP servers.
   agent, whoever sent it, unless its budget is spent. One that's already running hears it, and an
   idle one takes a turn for it.
 
-- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
-  at the top sends it a message. Under it
-  is its **Stream**, newest first: what it said it's on, in its words; what you and the
-  people and agents above it wrote to it, each marked **Heard** (with a link to the session that
-  took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
-  failing and stopping, with who stopped it.
+- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the
+  **Status** card has what it last said it's doing, what was written to it lately, and a box to write to
+  it. Each message is marked **Heard**, with when, or says when the agent will read it: one that's
+  stopped reads it when it's started again, and one whose budget is spent once it's funded. Below, under
+  **Messages and sessions**, newest first, are its earlier statuses, what you and the people and agents
+  above it wrote to it, what it wrote to you, and its sessions starting, waiting, failing and stopping,
+  with who stopped it.
 
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).
@@ -292,7 +293,9 @@ them where they are.
 ## See what an agent did
 
 **Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
-shows who it works with, who made it, what limits it, its repositories, and its activity, live.
+opens with what it last said it's doing. Then come what it said to you in comments, its messages and
+sessions, its open and merged pull requests, its work, and the agents it started. Its other tabs have
+its activity, live, its sessions and what they spent, and its repositories.
 **Who started whom** (`/agents/tree`, linked from Agents) shows your agents nested under the agents that
 started them, each with whether it's running and the issue it's on. The issue shows only where you can
 read its repository.
