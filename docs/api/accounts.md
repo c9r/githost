@@ -41,7 +41,7 @@ account takes effect at once.
 
 `GET /api/v3/orgs/:org/audit-log?per_page=&before=&what=&why=` (GitHub's route) is for the
 organization's owners, on a session or a token for every repository with `administration: read`,
-and for site administrators; a member gets 403 and anyone else 404. It lists, newest first, who
+and for site administrators; anyone else signed in gets 403, and anyone signed out 401. It lists, newest first, who
 changed who may reach what in the organization and in each of its repositories: roles, members,
 teams, rules, a rule skipped (`bypass`), a repository made (`why=repository-made`), tokens and
 agents. Each entry has GitHub's keys where it has them (`@timestamp`, `_document_id`, `action`,
@@ -300,7 +300,9 @@ overrule it with another call: the history keeps both, and whoever was overruled
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
-credential, and by whoever wrote it. Anyone else who may see the goal gets `body` null.
+credential, by whoever wrote it, and by the agent itself on any of its credentials. Someone who
+[adopted](#adopting-an-agent) it, or was handed it, reads the briefs given since. Anyone else who may
+see the goal gets `body` null.
 
 ### Stopping a session, and suspending an agent
 
@@ -377,6 +379,17 @@ follow within seconds. Its grant stays, and a revoke of its old creator no longe
 Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/agents/:login/restore`). This
 is the way back for an org's agent whose creator left the org.
 
+Whoever comes to be above an agent this way, or is [handed](#handing-an-agent-to-another) it, reads its
+messages, and the transcripts and briefs of its sessions, from then on. A session started before that is
+answered as if it had no transcript to read, even for what it does afterward, and so is one that goes on
+with a conversation from before, since its transcript may hold that conversation or a summary of it. To
+have one they can read, they [renew](runners.md#start-an-agent-on-a-runner) the session, which starts afresh. That
+keeps the old sessions shut, and not everything that was in them: the agent may still know or look up what it
+was told before, and say it again in a new one. A message or a brief from before is left out, except the ones they
+wrote. Someone who was above it already keeps what they read. Its old creator, and the person at the top
+of the chain it had, are told, and one no longer above it reads no more of its transcripts. The adoption
+is in the audit log (`creator`).
+
 An agent with `agents: write` may adopt any other agent of its owner that isn't above it, on its
 own credential (MCP's `adopt`): a lead takes on agents a person made, with nobody else's
 credentials. Its chain becomes the adopter's, and a grant a person chose for the adopter, if any,
@@ -436,7 +449,7 @@ administrator may retire it (a session or a full-access token; anyone else: `403
   decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
   any retired or revoked ones, to the person it starts from. The reason stays what it was, and
   `retired_mention: {"login"}` on the thread says whom it was meant for. The ancestor is told only
-  what it can read itself. What the agent merely followed, its watches included, ends with it. A
+  what it can read itself. A CI run of the agent's that fails later is told to it too (`ci_activity`). What the agent merely followed, its watches included, ends with it. A
   message's sender is told who has it (`retired` in the answer); a comment or an issue that mentions
   a retired agent says so to whoever wrote it through MCP.
 - **What's addressed to it and not yet heard** when it's retired goes the same way, with

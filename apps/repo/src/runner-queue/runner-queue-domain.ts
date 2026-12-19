@@ -67,6 +67,7 @@ import * as RunnerQueue from "./runner-queue.ts";
 import * as SessionsOps from "./sessions/sessions-ops.ts";
 import * as SessionsSql from "./sessions/sessions-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. */
 const MIGRATIONS: readonly Migration[] = [
@@ -76,6 +77,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SessionsSql.migrations,
   ...OutboxSql.migrations,
   ...OutboxSql.causesMigrations,
+  ...SessionsSql.ranMigrations,
   ...BootSql.migrations,
 ];
 
@@ -159,6 +161,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("RunnerQueue", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.askedAt = undefined;
@@ -199,7 +202,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       watchAt = LinkOps.watch(context, Date.now());
       await QueueOps.drain<Ctx.Context, RunnerQueueMessage>(context, {
         retrying: alarmInfo?.isRetry,
-        entity: "runner-queue:" + this.self(),
+        entity: "runner-queue:" + RunnerQueue.objectName(context.entity),
         ...QueueOps.drainBudget<Ctx.Context, RunnerQueueMessage>(
           ALARM_BUDGETS.RunnerQueueDomain,
           POLICIES,
@@ -239,10 +242,6 @@ class RunnerQueueDomain extends DurableObject<Env> {
       ports: this.ports,
     };
     return this.context;
-  }
-
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(request: Request): Promise<Response> {
@@ -459,7 +458,13 @@ class RunnerQueueDomain extends DurableObject<Env> {
     opened: OpenedClaims | undefined,
   ): Promise<Response> {
     const def = Parse.parseDef(await readObject(request));
-    if (RunnerQueue.objectName(def) !== this.self())
+    if (
+      !isNamed(
+        this.env.RunnerQueueDomain,
+        this.ctx.id,
+        RunnerQueue.objectName(def),
+      )
+    )
       throw new HttpError({
         status: 400,
         type: "wrong-runner",
@@ -529,7 +534,13 @@ class RunnerQueueDomain extends DurableObject<Env> {
     const made = body.container;
     if (made === undefined || opened?.iss !== "auth" || !isService(opened))
       return;
-    if (RunnerQueue.objectName(made) !== this.self())
+    if (
+      !isNamed(
+        this.env.RunnerQueueDomain,
+        this.ctx.id,
+        RunnerQueue.objectName(made),
+      )
+    )
       throw new HttpError({
         status: 400,
         type: "wrong-runner",
@@ -706,4 +717,4 @@ class RunnerQueueDomain extends DurableObject<Env> {
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
 meterRows(RunnerQueueDomain);
 
-export { MIGRATIONS, RunnerQueueDomain };
+export { MIGRATIONS, POLICIES, RunnerQueueDomain };

@@ -21,6 +21,7 @@ import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminPlaces from "./admin/admin-places.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
+import { routeAdminProjects } from "./admin/admin-projects.ts";
 import { postRestoredRepo } from "./admin/admin-restored-repo.ts";
 import * as AdminNotifyStats from "./admin/admin-notify-stats.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
@@ -237,6 +238,7 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : routing.request.method === "POST"
         ? await postRestoredRepo(call)
         : notAllowed();
+  if (s[0] === "projects") return await routeAdminProjects(call, s.slice(1));
   // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
   if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
     return get
@@ -871,7 +873,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   // The caller's own Inbox (rest/user-inbox-ops.ts): push devices, mutes, watches, read markers.
   if (
     a === "user" &&
-    (b === "push" || b === "mutes" || b === "watches" || b === "marks")
+    (b === "push" ||
+      b === "mutes" ||
+      b === "watches" ||
+      b === "subscriptions" ||
+      b === "marks")
   ) {
     const m = routing.request.method;
     const d = s[3];
@@ -899,6 +905,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return m === "DELETE"
         ? await UserInbox.deleteMutes(call)
         : await get(() => UserInbox.getMutes(call));
+    if (s.length === 2 && b === "subscriptions")
+      return await get(() => UserInbox.getSubscriptions(call));
     if (s.length === 2 && b === "watches")
       return await get(() => UserInbox.getWatches(call));
     // A marker's thing may hold slashes (main's record:<repo id>/<project>): the rest of the path.
@@ -1295,7 +1303,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
     if (tail[0] === "watches" && tail.length <= 2)
       return await WatchesOps.watches(call, b, c, tail[1]);
-    // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
+    // The caller's subscription to the repository, and who watches it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "notifications") {
       if (routing.request.method === "GET")
         return await NotificationsOps.getRepoNotifications(call, b, c);
@@ -1312,6 +1320,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await WatchesOps.deleteSubscription(call, b, c);
       return notAllowed();
     }
+    if (tail.length === 1 && tail[0] === "subscribers")
+      return await get(() => WatchesOps.getSubscribers(call, b, c));
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
     // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`

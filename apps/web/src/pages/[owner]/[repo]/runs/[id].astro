@@ -1,0 +1,120 @@
+---
+// A check run a tool reported through the API (GitHub's html_url for one, `/<owner>/<repo>/runs/<id>`):
+// what the tool said first (its title, its summary and text rendered as comments are, and its
+// annotations, each linking the lines it's about), then who reported it, on which commit and pull
+// requests, the tool's own page, and when. A workflow job's check run is the Actions job page's.
+// Always as it stands now: nothing here is cached. On repo's CI client (lib/ci/read.ts checkPage):
+// the repository (2), the check run (1), then together its page of annotations (1), the person who
+// reported it (1) and its summary and text rendered (at most 3), and the pull requests holding its
+// commit (1).
+import Body from "../../../../components/collab/Body.astro";
+import CheckAnnotation from "../../../../components/CheckAnnotation.astro";
+import Oid from "../../../../components/Oid.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Ref from "../../../../components/Ref.astro";
+import StateLabel from "../../../../components/StateLabel.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { checkPage } from "../../../../lib/ci/read";
+import { blobPath, ciState, ciWord, commitPath, jobPath, ms, pullPath, repoParam, short, took as tookOf } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+import { repoPage } from "../../../../lib/repo/page";
+import { commitPullsOf } from "../../../../lib/repo/read";
+import { HttpError } from "@githost/lib/http-error";
+
+const name = repoParam(Astro.params);
+const id = Astro.params.id ?? "";
+if (!/^\d{1,15}$/.test(id)) return Astro.rewrite("/404");
+const checkId = Number(id);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const s = Astro.locals.services;
+// The next page of annotations, by repo's cursor; one that isn't (made up, or stale) reads from the start.
+const after = Astro.url.searchParams.get("after");
+const read = async () => {
+  try {
+    return await checkPage(s, { repoId: found.repoId, full: name }, checkId, after);
+  } catch (e) {
+    if (after !== null && e instanceof HttpError && e.status === 400) return null;
+    throw e;
+  }
+};
+const page = await load(Astro, read);
+if (page instanceof Response) return page;
+if (page === null) return Astro.redirect(Astro.url.pathname);
+if (page.job) return Astro.redirect(jobPath(name, checkId));
+const { check } = page;
+const pulls = await commitPullsOf(s, found.repoId, page.headOid);
+const st = ciState(check.status, check.conclusion);
+const started = ms(check.started_at);
+const completed = ms(check.completed_at);
+const took = tookOf(check.started_at, check.completed_at, check.status === "completed", check.conclusion);
+// The tool's own page, an http(s) address only.
+const details = check.details_url !== null && /^https?:\/\//.test(check.details_url) ? check.details_url : null;
+const host = details !== null ? new URL(details).host : null;
+const said = page.summaryHtml !== undefined || page.textHtml !== undefined || check.output.annotations_count > 0;
+const shown = page.annotations.length;
+const nextHref = page.next !== null ? `${Astro.url.pathname}?${new URLSearchParams({ after: page.next })}#annotations-h` : null;
+---
+<Layout title={`${check.name} · ${short(page.headOid)} · ${name}`} repo={{ name, tab: "code", code: "commits", detail: found.detail, openPulls: found.openPulls }}>
+  <div class="stack-lg">
+    <div class="stack">
+      <nav aria-label="Commit" class="small back"><a href={commitPath(name, page.headOid)}>← Checks on <span class="mono">{short(page.headOid)}</span></a></nav>
+      <PageHeader title={check.name}>
+        <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
+      </PageHeader>
+      {check.output.title && <p class="prose">{check.output.title}</p>}
+    </div>
+    {page.summaryHtml !== undefined && (
+      <section aria-labelledby="summary-h" class="stack">
+        <h2 id="summary-h">Summary</h2>
+        <div class="panel check-said"><Body text={check.output.summary} html={page.summaryHtml} /></div>
+      </section>
+    )}
+    {page.textHtml !== undefined && (
+      <section aria-labelledby="text-h" class="stack">
+        <h2 id="text-h">Details</h2>
+        <div class="panel check-said"><Body text={check.output.text} html={page.textHtml} /></div>
+      </section>
+    )}
+    {check.output.annotations_count > 0 && (
+      <section aria-labelledby="annotations-h" class="stack">
+        <h2 id="annotations-h">Annotations <span class="muted">{page.total}</span></h2>
+        {page.annotationsExpiredAt !== null ? <p class="empty">Its annotations expired <Time at={ms(page.annotationsExpiredAt)!} />.</p> : (
+          <>
+            <ul class="stack check-annotations" role="list">
+              {page.annotations.map((a) => <li><CheckAnnotation annotation={a} file={`${blobPath(name, page.headOid, a.path)}#L${a.start_line}`} /></li>)}
+            </ul>
+            {(nextHref !== null || after !== null) && (
+              <p class="small muted row">
+                {after !== null && <a href={`${Astro.url.pathname}#annotations-h`}>From the first</a>}
+                {nextHref !== null && <a href={nextHref}>Next {shown} annotations</a>}
+              </p>
+            )}
+          </>
+        )}
+        {page.dropped > 0 && <p class="small muted">It reported {page.dropped} more past the {page.total} githost keeps for a check run.</p>}
+      </section>
+    )}
+    {!said && <p class="empty">{check.name} said nothing more than {check.output.title ? "this" : "its state"}.{details !== null && <> Its own page is on <a href={details} rel="noopener noreferrer nofollow">{host}</a>.</>}</p>}
+    <dl class="summary sum panel">
+      <div><dt>Reported by</dt><dd><Who name={check.creator.login} kind={check.creator.type === "Bot" ? "Bot" : "User"} size={16} forWhom={check.creator.agent_owner?.login} /></dd></div>
+      <div><dt>Commit</dt><dd class="row"><Oid oid={page.headOid} href={commitPath(name, page.headOid)} />{page.headBranch && <Ref name={page.headBranch} />}</dd></div>
+      {pulls.length > 0 && <div><dt>{pulls.length === 1 ? "Pull request" : "Pull requests"}</dt><dd class="row">{pulls.map((p) => <a href={pullPath(name, p.number)}>#{p.number}</a>)}</dd></div>}
+      {details !== null && <div><dt>Its own page</dt><dd><a class="check-host" href={details} rel="noopener noreferrer nofollow">{host}</a></dd></div>}
+      {started !== null && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
+      {completed !== null && <div><dt>Finished</dt><dd><Time at={completed} /></dd></div>}
+      {took && <div><dt>{check.status === "completed" ? "Took" : "Running for"}</dt><dd>{took}</dd></div>}
+    </dl>
+  </div>
+</Layout>
+<style>
+  .sum { padding: var(--space-4) var(--card-pad); }
+  /* What the tool wrote: a wide table or long line scrolls inside its panel, not the page. */
+  .check-said { padding: var(--space-4) var(--card-pad); overflow-x: auto; }
+  .check-annotations { padding: 0; margin: 0; }
+  .check-host { overflow-wrap: anywhere; }
+  .back a { color: var(--fg-muted); text-decoration: none; }
+  .back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+</style>

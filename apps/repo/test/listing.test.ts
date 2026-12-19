@@ -21,6 +21,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
+import { TENANT_ROUTES } from "../src/tenant/tenant-routes.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type * as Listing from "../src/tenant/listing/listing.ts";
 import * as StatusSql from "../src/tenant/status/status-sql.ts";
@@ -34,6 +35,7 @@ import * as SpendSql from "../src/tenant/listing/spend-sql.ts";
 import { applyDirectory } from "./directory.ts";
 import { ACCOUNTS } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { declared, rowsOf as routeRows } from "./rows-of.ts";
 import { testSeal } from "./seal.ts";
 
 const A = ACCOUNTS;
@@ -893,6 +895,18 @@ describe("the owner's listing row", () => {
     expect(
       await ok("GET", "/agents/spend?at=" + at.join(","), seal),
     ).toMatchObject({ days: [0, 3_000_000] });
+    // Home asks for both at once: each as its own route answers it.
+    expect(await ok("GET", "/agents/home?at=" + at.join(","), seal)).toEqual({
+      incidents: await ok("GET", "/agents/incidents", seal),
+      spend: await ok("GET", "/agents/spend?at=" + at.join(","), seal),
+    });
+    // Within the rows it declares.
+    const used = await routeRows(env.TenantDomain.getByName(T), () =>
+      ok("GET", "/agents/home?at=" + at.join(","), seal),
+    );
+    const most = declared(TENANT_ROUTES, "GET", "/agents/home");
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBeLessThanOrEqual(most.written);
     expect(
       (await call("GET", "/agents/spend?at=" + String(at[0] ?? 0), seal))
         .status,
@@ -966,7 +980,8 @@ describe("the owner's listing row", () => {
   });
 
   it("keeps Home's reads, its step and a stop's in and out within their rows, however many agents", async () => {
-    const n = 100;
+    // A team githost's own size: a few hundred agents, each a lead with spend on all nine days.
+    const n = 300;
     const now = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 43_200_000;
     const stop = (i: number): Ingest.AgentStopped => ({
       cause: "turn-refused",
@@ -1033,6 +1048,7 @@ describe("the owner's listing row", () => {
           (_, i) => now + (i - 7.5) * 86_400_000 + 3_600_000,
         );
         return {
+          bounds,
           step: { read: step.read / n, written: step.written / n },
           spend: rowsOf((on) => void SpendOps.spendOf(on, bounds, now)),
           stops: rowsOf((on) => void ListingOps.incidentsOf(on)),
@@ -1041,7 +1057,29 @@ describe("the owner's listing row", () => {
         };
       },
     );
-    console.log("HOME ROWS", JSON.stringify(measured));
+    // And the routes Home calls, whole: what they read besides the ops (the people, the access).
+    const seal = await personSeal();
+    const at = measured.bounds.join(",");
+    const routes = {
+      home: await routeRows(env.TenantDomain.getByName(T), () =>
+        ok("GET", "/agents/home?at=" + at, seal),
+      ),
+      spend: await routeRows(env.TenantDomain.getByName(T), () =>
+        ok("GET", "/agents/spend?at=" + at, seal),
+      ),
+      incidents: await routeRows(env.TenantDomain.getByName(T), () =>
+        ok("GET", "/agents/incidents", seal),
+      ),
+    };
+    console.log(
+      "HOME ROWS",
+      JSON.stringify({ ...measured, bounds: undefined, routes }),
+    );
+    for (const [name, used] of Object.entries(routes)) {
+      const most = declared(TENANT_ROUTES, "GET", "/agents/" + name);
+      expect(used.read).toBeLessThanOrEqual(most.read);
+      expect(used.written).toBeLessThanOrEqual(most.written);
+    }
     // MECHANISMS.md's budgets for Home.
     expect(measured.step.written).toBeLessThanOrEqual(3.1);
     for (const move of [measured.in, measured.out]) {
@@ -1587,8 +1625,9 @@ describe("the owner's listing row", () => {
     expect(measured.fill.written).toBeLessThanOrEqual(3_100);
   });
 
-  it("asks whether a page of agents have a role on a repository for a few rows each", async () => {
-    const ask = async (n: number) =>
+  it("asks whether a page of agents have a role on a repository for a few rows each, however deep their chains", async () => {
+    // `depth` agents above each, the lowest its maker, every one with a role, then the person.
+    const ask = async (n: number, depth = 1) =>
       await runInDurableObject(
         env.TenantDomain.getByName(T),
         (instance: TenantDomain, state: DurableObjectState) => {
@@ -1601,20 +1640,29 @@ describe("the owner's listing row", () => {
             REPO,
             A.person,
           );
-          // A lead a person made, with a role, and those it made, every other one shut out.
-          const lead = AGENT + 5000;
-          const made = Array.from({ length: n }, (_, i) => lead + 1 + i);
+          // Leads a person made, each making the next, with a role, and the agents the last made,
+          // every other one shut out.
+          const leads = Array.from(
+            { length: depth },
+            (_, i) => AGENT + 5000 + depth * 1000 + i,
+          );
+          const lead = leads.at(-1) ?? AGENT;
+          const made = Array.from(
+            { length: n },
+            (_, i) => AGENT + 9000 + depth * 1000 + i,
+          );
           AuditSql.act(state.storage, { actor: Audit.NOBODY, now: 1 }, () => {
-            ReachSql.putAccess(sql, REPO, lead, {
-              role: "write",
-              refs: null,
-              paths: null,
-            });
+            for (const id of leads)
+              ReachSql.putAccess(sql, REPO, id, {
+                role: "write",
+                refs: null,
+                paths: null,
+              });
             for (const [i, accountId] of made.entries()) {
               MadeSql.put(sql, {
                 accountId,
                 anchorId: lead,
-                chain: JSON.stringify([lead, A.person]),
+                chain: JSON.stringify([...leads.toReversed(), A.person]),
                 repos: null,
                 seenAt: 1,
               });
@@ -1630,13 +1678,21 @@ describe("the owner's listing row", () => {
           return { agents: agents.length, read: meter.rows().read };
         },
       );
-    const measured = { 30: await ask(30), 100: await ask(100) };
+    const measured = {
+      30: await ask(30),
+      100: await ask(100),
+      // The deepest chain an agent may have: 7 agents above it, then its person.
+      deep: await ask(100, 7),
+    };
     console.log("which agents have a role on a repository", measured);
     expect(measured[30].agents).toBe(15);
     expect(measured[100].agents).toBe(50);
-    // As many for each however many are asked: 25 for one another agent made.
-    expect(measured[100].read).toBeLessThanOrEqual(100 * 25);
-    expect(measured[30].read).toBeLessThanOrEqual(30 * 25);
+    expect(measured.deep.agents).toBe(50);
+    // As many for each however many are asked: 15 for one another agent made (measured 15), and about
+    // 12 more for each agent above it, 100 at the deepest (measured 99).
+    expect(measured[100].read).toBeLessThanOrEqual(100 * 15);
+    expect(measured[30].read).toBeLessThanOrEqual(30 * 15);
+    expect(measured.deep.read).toBeLessThanOrEqual(100 * 100);
   });
 
   it("counts only the live agents each made, once the revoked ones held before are taken off", async () => {

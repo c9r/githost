@@ -5,7 +5,7 @@
 // Pending reviews and their comments live in their own tables and are read only by the functions
 // named `pending…`, which take their author: nothing else (lists, counts, threads, the merge gate,
 // events) can show a draft to anyone else.
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -834,6 +834,26 @@ function selectOpenPullsForHeads(
   });
 }
 
+/**
+ * Of `oids`, those that are or were a pull request's head, with the newest such pull's number: each
+ * a lookup in pull_revisions_head. A ref log page's commits, so its length bounds them.
+ */
+function selectProposedAt(
+  sql: SqlStorage,
+  oids: readonly (Repo.Oid | null)[],
+): ReadonlyMap<string | null, number> {
+  return new Map(
+    sql
+      .exec<{ oid: string; number: number }>(
+        "SELECT head_oid AS oid, max(number) AS number FROM pull_revisions " +
+          "WHERE head_oid IN (SELECT value FROM json_each(?)) GROUP BY head_oid",
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => [r.oid, r.number] as const),
+  );
+}
+
 /** A pull that merged as one of the commits asked about (pulls_merged_oid). */
 interface MergedAs {
   readonly number: number;
@@ -1470,7 +1490,10 @@ function selectPusher(
   if (row === undefined) return null;
   const act = ActsSql.select(sql, row.act);
   // A CI job's push is no account's: its run's people stand for it.
-  const accountId = act.accountId === JOB_ID ? null : act.accountId;
+  const accountId =
+    act.accountId === null || isBuiltinBot(act.accountId)
+      ? null
+      : act.accountId;
   const runPeople = ActsSql.runPeopleOf(sql, act);
   return accountId === null && runPeople.length === 0
     ? null
@@ -2678,6 +2701,7 @@ export {
   selectGoneHeadedIn,
   markHeadKept,
   selectOpenPullsForHeads,
+  selectProposedAt,
   selectCommitPulls,
   selectMergedAs,
   selectMergedInto,

@@ -8,6 +8,7 @@
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
 import type { AgentImage } from "@githost/lib/agent-image";
+import type { RanOn } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { JobDevcontainer } from "@githost/lib/devcontainer";
 import type { DomainStub } from "@githost/lib/domain-fetch";
@@ -312,6 +313,8 @@ interface Report {
     readonly native_id?: string | undefined;
     /** Its Remote Control link (isRemoteControlUrl), once it has one: a link can come after the start's ack. */
     readonly remote_control_url?: string | undefined;
+    /** What its newest answer really ran on, once a turn has said. */
+    readonly ran?: RanOn | undefined;
     readonly state: "running" | "asleep" | "ended";
     readonly why?: string | undefined;
   }[];

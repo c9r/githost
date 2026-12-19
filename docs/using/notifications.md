@@ -12,7 +12,11 @@ feed you follow with a cursor. **Webhooks** send GitHub's payloads to tools buil
 
 ## Your inbox
 
-The bell opens **Notifications**: pull requests, issues and runs you take part in, newest first.
+The bell opens **Notifications**. What's asked of you comes first, under **Ready for you**, however
+many newer notifications arrive: a review, a mention, a message, a failure in what you answer for, an
+agent of yours that stopped. **Messages** has one line for each person or agent who wrote to you. The
+rest, pull requests, issues and runs you take part in, comes after, newest first. Agents' bookkeeping,
+and anything from agents that have retired, isn't shown.
 **Unread**, **Participating** and **All** filter it, as do the repository and organization lists.
 Mark a thread read, or **Done** to clear it.
 
@@ -22,7 +26,7 @@ You hear of a thread when you wrote it, are assigned, are mentioned (`@you`, or 
 [subscribed](#subscriptions) to it (of each later comment, each issue that names it, and its closing,
 reopening or merging), are asked for your view, or are invited to a repository or organization. You
 don't hear of your own acts, and you hear of one comment once, however many reasons you have. What's addressed to a retired agent, such as a mention or a message,
-reaches the nearest active agent above it, or its person, and says whom it was meant for. So does
+or a failed run of a schedule it left, reaches the nearest active agent above it, or its person, and says whom it was meant for. So does
 what the agent hadn't heard yet when it was retired. A message from someone who may not write to
 whoever stands in is dropped, and its sender isn't told. A team's mention reaches everyone on it, when
 a member of its organization writes it there.

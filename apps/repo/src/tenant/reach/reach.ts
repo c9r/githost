@@ -448,6 +448,12 @@ interface GrantChange {
   readonly role: Role;
   readonly refs?: readonly string[] | null | undefined;
   readonly paths?: readonly string[] | null | undefined;
+  /**
+   * The grant whoever is changing it was looking at, null for none. With it, what they left alone
+   * stays as it's stored, and what someone else has changed since is refused (409
+   * `access-changed`), so an old page can't undo a limit set after it opened.
+   */
+  readonly was?: GrantPut | null | undefined;
 }
 
 type InvitationKind = "org" | "repo";

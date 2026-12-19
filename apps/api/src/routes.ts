@@ -122,6 +122,96 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/admin/projects",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?limit (≤500)&after (an id): every Project on the instance, by id, from the directory's primary (1), after the caller and auth's site-admin (1). 200 [{id, owner, number}], a full page linking the next.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/export",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A snapshot of the Project started, after auth's site-admin (1): the Project on S(api, admin) (1). A backup token's is recorded in its administrator's audit log (auth, 1). 201 the manifest; 404 no such Project.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/projects/:id/export/:export",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The open snapshot's manifest, after auth's site-admin (1): the Project (1). 404 when it's gone.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/projects/:id/export/:export/tables/:table",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?after=: a page of a table at the snapshot's moment {columns, rows, next}, after auth's site-admin (1): the Project (1).",
+  },
+  {
+    aspect: "admin",
+    method: "DELETE",
+    path: "/api/admin/projects/:id/export/:export",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The snapshot ended, after auth's site-admin (1): the Project (1). 204.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{manifest}: a backup's Project begun again under its owner and number, after auth's site-admin (1): RepoService on S(api, admin) (1). 201 {id, restore}; 404 no such owner; 409 the number is taken, or an export from a newer githost.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/restore/:restore/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{columns, rows}: a page of the backup staged, after auth's site-admin (1): the Project (1). {staged}.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/restore/:restore/commit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The staged rows made the Project, private, after auth's site-admin (1): the Project (1). {rows, repositories}.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/restore/:restore/repositories/:repo",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One repository told its issues that are items there, and linked again, after auth's site-admin (1): the Project (1). 204.",
+  },
+  {
+    aspect: "admin",
+    method: "DELETE",
+    path: "/api/admin/projects/:id/restore/:restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The restore over, after auth's site-admin (1): the Project (1), which gives its number back if it wasn't committed. 204.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/admin/export/accounts",
     accepts: [raw, INSTANCE_EXPORT],
     subrequests: CALLER_CALLS + 3,
@@ -674,6 +764,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "The caller's watches everywhere, Link-paged: rest listWatches (≤2). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/subscriptions",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repositories the caller watches, Link-paged: rest listUserSubscriptions (≤2). 401 signed out.",
   },
   {
     aspect: "rest",
@@ -1745,25 +1844,34 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "The caller's subscription to a repository they read, which is their mute of it ({subscribed: false, ignored: true}); 404 when there's none, or for a repository they can't read: rest getRepoSubscription (≤3). 401 for anonymous.",
+      "The caller's subscription to a repository they read: watching it (subscribed) or ignoring it (their mute of it); 404 when neither, or for a repository they can't read: rest getRepoSubscription (≤3). 401 for anonymous.",
   },
   {
     aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/subscription",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{ignored?}: ignored mutes a repository the caller reads, otherwise unmutes it; 422 when ignored isn't a boolean; a full credential's (the Inbox refuses a fine-grained token): rest setRepoSubscription (≤3). 401 for anonymous.",
+      "{subscribed?, ignored?}: watch a repository the caller reads, or ignore (mute) it, which stops watching; neither does neither; 422 for a flag that isn't a boolean; a full credential's (the Inbox refuses a fine-grained token): rest setRepoSubscription (≤4). 401 for anonymous.",
   },
   {
     aspect: "rest",
     method: "DELETE",
     path: "/api/v3/repos/:owner/:repo/subscription",
     accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "204: neither watches nor ignores a repository the caller reads; a full credential's: rest deleteRepoSubscription (≤4). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/subscribers",
+    accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "204: unmutes a repository the caller reads; a full credential's: rest deleteRepoSubscription (≤3). 401 for anonymous.",
+      "Who watches a repository the caller reads, Link-paged: rest listSubscribers (≤3).",
   },
   {
     aspect: "rest",
@@ -4476,7 +4584,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{sub_issue_id, replace_parent?}: that issue (its id, which is its number here) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
+      "{sub_issue_id, replace_parent?}: that issue (by its id) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
   },
   {
     aspect: "rest",
@@ -4521,7 +4629,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{issue_id}: that issue (its id, which is its number here) blocks this one, this one after (201): rest addBlockedBy (≤3). 422 for a pull request, an issue file, the issue itself, or past 50 each way.",
+      "{issue_id}: that issue (by its id) blocks this one, this one after (201): rest addBlockedBy (≤3). 422 for a pull request, an issue file, the issue itself, or past 50 each way.",
   },
   {
     aspect: "rest",

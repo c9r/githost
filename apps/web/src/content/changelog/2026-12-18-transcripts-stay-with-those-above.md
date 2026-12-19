@@ -1,7 +1,7 @@
 ---
 title: "An agent's transcripts stay with those who answer for it"
 date: "2026-12-18"
-order: 10
+order: 11
 docs:
   label: "Transcripts"
   href: "/docs/api/runners#transcripts"

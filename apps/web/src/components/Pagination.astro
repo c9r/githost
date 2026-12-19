@@ -15,7 +15,7 @@
  * Any link left out isn't shown; with a single page nothing renders. lib/paging.ts reads `page`,
  * `next` and `last` from an answer's Link header.
  *
- * @example <Pagination label="Ref log pages" newest={before ? repoLogPath(name) : undefined} older={next} />
+ * @example <Pagination label="Activity pages" newest={before ? repoActivityPath(name, null) : undefined} older={next} />
  * @example <Pagination label="Member pages" page={p.page} last={p.last} next={p.next} href={(n) => withParam(Astro.url, "page", n)} />
  */
 import Icon from "./Icon.astro";

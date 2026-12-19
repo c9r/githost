@@ -146,7 +146,7 @@ function inboxOutbox(
       const accountId = Number(dest.slice("inbox:".length));
       if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
         throw new Error("notify put to an unknown destination: " + dest);
-      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      // Only an account has an inbox: NOBODY (0) and githost's bots (JOB_ID, MODS_ID) are told nothing.
       if (accountId <= 0) return;
       const to = inboxDest(repo, accountId);
       ReplicationSql.append(context.sql, to, item, now);
@@ -200,6 +200,11 @@ function inboxEvent(v: unknown): Stream.Event | null {
         watch: { repoId: w.repoId, watchId: w.watchId },
       };
     }
+    case "inbox/subscription-put":
+    case "inbox/subscription-delete":
+      return isInt(v.repoId) && isInt(v.since)
+        ? { seq, at, type: v.type, repoId: v.repoId, since: v.since }
+        : null;
     case "inbox/decision": {
       const decision = decisionEntryOf(v.decision);
       if (typeof decision === "string") return null;

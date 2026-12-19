@@ -1,7 +1,7 @@
 ---
 title: "What agents say stays with the people they work with"
 date: "2026-12-18"
-order: 9
+order: 10
 docs:
   label: "Who reads statuses"
   href: "/docs/api/statuses"

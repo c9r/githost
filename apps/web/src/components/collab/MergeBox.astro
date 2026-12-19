@@ -13,7 +13,7 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, names, queueAbilities, rebaseNote, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
+import { checkHref, commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import MergeNote from "./MergeNote.astro";
 import Bypassed from "./Bypassed.astro";
@@ -35,7 +35,7 @@ interface Props {
   /** Offer "Ask the author to rebase" on a conflict. */
   canComment?: boolean;
   /** The viewer asked for a rebase of this very head (lib/collab.ts askedToRebase): said in the button's place. */
-  asked?: { readonly at: number; readonly href: string } | null;
+  asked?: { readonly at: number; readonly href: string; readonly now?: boolean } | null;
   /** The head's check runs and statuses, to link a required check to its run. */
   checks?: CheckRun[];
   /** The viewer's approval would count toward the rule (said in the head's subline). */
@@ -72,7 +72,7 @@ const needMore = reviewBlock.find((b) => b.reason === "approval required");
 const others = blockers.filter((b) => !["required_pull_request_reviews", "draft", "conflict"].includes(b.rule));
 // Where a check's name leads: its job (a workflow's), its details URL, its status's target; else the Checks box.
 const safe = (u: string | null | undefined) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
-const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c.workflow_run_id ? jobPath(repo, c.id) : safe(c.details_url)]));
+const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, checkHref(repo, c)]));
 const hrefOf = (name: string) => runs.get(name) ?? safe(statuses.find((x) => x.context === name)?.target_url) ?? (checks.length || statuses.length ? "#checks" : null);
 const headShort = short(pull.head.sha);
 // The viewer's can_merge reason is the first blocker's hint; don't say it again under the list.
@@ -105,7 +105,7 @@ const rowOf = (b: Blocker): Row =>
     : b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
-      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: pushes ? `Merge ${REF} into it, or rebase it onto ${REF}, then push, so checks run on what will land.` : `It needs ${REF}'s latest commits first, so checks run on what will land.` }
+      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: pushes ? `Merge ${REF} into it, or rebase it onto ${REF}, then push, so checks run on what will merge.` : `It needs ${REF}'s latest commits first, so checks run on what will merge.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 // What holds it, named in the headline's line rather than counted ("1 requirement not met" left the
 // reader to find which): a few words per blocker, its row below saying what to do.
@@ -119,6 +119,13 @@ const shortOf = (b: Blocker): string =>
       : b.rule === "strict"
         ? `Behind ${REF}`
         : `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}`;
+// "Waiting on ci, and behind main": one clause, the rest lowercased after the first. A semicolon
+// between them read as two sentences with a capital after it. Check names keep their case: each
+// part starts with a word of ours ("Waiting", "Behind", "Failing", a reason).
+const heldBy = (bs: readonly Blocker[]): string => {
+  const ps = bs.map(shortOf).map((t, i) => (i === 0 ? t : t.charAt(0).toLowerCase() + t.slice(1)));
+  return ps.length <= 1 ? (ps[0] ?? "") : `${ps.slice(0, -1).join(", ")}, and ${ps.at(-1)}`;
+};
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
@@ -160,7 +167,7 @@ const notSuccessful = checks.some((c) => c.conclusion === "failure" || c.conclus
 const caveat = !met || pull.draft || conflict ? null : notSuccessful ? { headline: "Some checks were not successful", sub: "None of them is required here, so it can still merge." } : changes.length ? { headline: "Changes requested", sub: "No rule here requires an approving review, so it can still merge." } : null;
 const headline = caveat !== null ? caveat.headline : met ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${REF}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
 const tone = caveat !== null ? "wait" : met ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
-const sub = caveat !== null ? caveat.sub : met ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : others.length > 0 ? `${others.map(shortOf).join("; ")}.` : "You can't merge this pull request.";
+const sub = caveat !== null ? caveat.sub : met ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : others.length > 0 ? `${heldBy(others)}.` : "You can't merge this pull request.";
 const branch = headBranch(pull);
 // "Update branch", on the row that says it's behind: a branch of this repository that merges cleanly.
 // A fork's head is updated in the fork, and one from refs/for has no branch. A conflict has its own
@@ -359,7 +366,7 @@ const reviewHead = q === null && !met && !pull.draft && !conflict && !failing &&
       /* A conflict is said by the headline and its row, on a queue base too: what's left is asking for
          the rebase, by anyone but its author (the subline already tells them). */
       canComment && pull.user.login.toLowerCase() !== (Astro.locals.me?.name ?? "").toLowerCase() && (asked !== null ? (
-        <p class="mb-why ink-links"><Icon name="check" /> <span>You asked {sentenceName(pull.user)} to rebase <Time at={asked.at} />. <a href={asked.href}>See your comment</a></span></p>
+        <p class="mb-why ink-links" {...(asked.now ? { tabindex: "-1", "data-focus-on-load": "" } : {})}><Icon name="check" /> <span>You asked {sentenceName(pull.user)} to rebase <Time at={asked.at} />. <a href={asked.href}>See your comment</a></span></p>
       ) : (
         <form method="post" class="mb-form">
           <input type="hidden" name="action" value="comment" />
@@ -392,9 +399,9 @@ const reviewHead = q === null && !met && !pull.draft && !conflict && !failing &&
           </div>
         </details>
         {skips.length > 0 && (
-          <label class="choice mb-bypass"><input type="checkbox" name="bypass" value="1" required /><span class="mb-choice-t">Merge without meeting the rule on <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> <span class="hint">You may, as someone it lets through. It skips what isn't met: {parts(skips.map(shortOf).join("; ")).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}. This pull request, Activity and the audit log will say you bypassed it.</span></span></label>
+          <label class="choice mb-bypass"><input type="checkbox" name="bypass" value="1" required /><span class="mb-choice-t">Merge without meeting the rule on <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> <span class="hint">You may, as someone it lets through. It skips what isn't met: {parts(heldBy(skips)).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}. This pull request, Activity and the audit log will say you bypassed it.</span></span></label>
         )}
-        <div>{skips.length > 0
+        <div class="mb-go">{skips.length > 0
           ? <button type="submit" class="btn btn-danger"><Icon name="git-merge" />Bypass the rule and merge</button>
           : <button type="submit" class="btn btn-merge"><Icon name="git-merge" />Merge into {pull.base.ref}</button>}</div>
         <p class="hint">The update to <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> is attributed to you.</p>
@@ -403,6 +410,9 @@ const reviewHead = q === null && !met && !pull.draft && !conflict && !failing &&
   </section>
 )}
 <style>
+  /* "Bypass the rule and merge" shows once its checkbox is ticked, so the two read in order: a
+     deliberate choice, then the act. Without :has() it shows, and the required box still holds it. */
+  form:has(input[name="bypass"]:not(:checked)) .mb-go:has(.btn-danger) { display: none; }
   .merge-box { border: 1px solid var(--border-surface); border-radius: var(--radius-container); padding: var(--space-4) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-3); background: var(--bg-canvas); }
   .merge-box.merged { border-color: var(--fg-done); }
   .merge-box p { margin: 0; }

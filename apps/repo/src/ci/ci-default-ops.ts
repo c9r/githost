@@ -17,7 +17,7 @@
 //
 // Missing: an issue kept as a file starts nothing here, and no webhook hears of it either. Only the
 // record pass sees what changed in one, and it records an event only when there's someone to tell.
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Acts from "../acts/acts.ts";
@@ -128,7 +128,7 @@ function recorded(
 ): void {
   const { sql } = context;
   const person =
-    event.actor === null || event.actor.accountId === JOB_ID
+    event.actor === null || isBuiltinBot(event.actor.accountId)
       ? null
       : event.actor;
   if (person !== null && !CI_KINDS.has(event.subject.kind))

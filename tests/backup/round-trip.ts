@@ -31,6 +31,7 @@ import {
   verifyExport,
 } from "../../scripts/backup.ts";
 import type { Manifest, SeedPrincipal } from "./seed.ts";
+import { makeProject, projectFacts } from "./project.ts";
 import { compare, snapshot } from "./snapshot.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { signInByLink } from "../signin/claim.ts";
@@ -561,16 +562,37 @@ export async function exportRestoreCheck({
     problems.push(
       `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
     );
-  const repeat = join(work, "export-upa-again");
-  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
-  const links = second.objects.filter(
-    (o) =>
-      o.path.startsWith("packs/") &&
-      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  // The repository's own upkeep (a repack, a cover, a check's swap) may replace its packs between
+  // two exports, and a pack that's new can't be linked. So export again until two exports in a row
+  // hold the same packs, and judge the links on that pair.
+  const packKeys = (export_: { objects: { path: string }[] }): string =>
+    export_.objects
+      .map((o) => o.path)
+      .filter((p) => p.startsWith("packs/"))
+      .sort()
+      .join("\n");
+  let held = dir;
+  let heldKeys = packKeys(contents);
+  let repeat = join(work, "export-upa-again-0");
+  let second = await exportRepo(c, "acceptance/upa", repeat, held);
+  for (let i = 1; packKeys(second) !== heldKeys && i < 4; i++) {
+    process.stderr.write(
+      `[export] upa: its packs changed between exports; again\n`,
+    );
+    held = repeat;
+    heldKeys = packKeys(second);
+    repeat = join(work, `export-upa-again-${String(i)}`);
+    second = await exportRepo(c, "acceptance/upa", repeat, held);
+  }
+  const repeated = second.objects.filter((o) => o.path.startsWith("packs/"));
+  const links = repeated.filter(
+    (o) => statSync(join(repeat, localPath(o.path))).nlink > 1,
   ).length;
-  if (links !== packs.length)
+  if (packKeys(second) !== heldKeys)
+    problems.push("upa's packs kept changing across four exports");
+  else if (links !== repeated.length)
     problems.push(
-      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+      `a repeat export linked ${String(links)} of ${String(repeated.length)} packs`,
     );
   for (const b of await verifyExport(repeat))
     problems.push(`the repeat export isn't whole: ${b}`);
@@ -716,11 +738,32 @@ export async function exportRestoreCheck({
 
   await makeWikis(base, c, halC, hal.token);
 
-  // The instance backup: every repository, one bounded request at a time, each export whole.
+  // A Project of uporg's, private, with issues of three repositories and a draft (project.ts). One is
+  // hal/wiki-public's, which is published after the restore: that's refused once anyone has acted in a
+  // repository, so bringing its item back must record nothing there (restore-sql.ts publishable).
+  const crash = manifest.issues?.upa?.crash;
+  const port = manifest.issues?.svc?.port;
+  if (crash === undefined || port === undefined)
+    throw new Error("the manifest lacks the issues a Project is made of");
+  const shown = await halC.json<{ number: number }>(
+    "POST",
+    "/api/v3/repos/hal/wiki-public/issues",
+    { body: { title: "On a board", body: "In a public repository." } },
+  );
+  const project = await makeProject(halC, [
+    { owner: "acceptance", repo: "upa", number: crash },
+    { owner: "uporg", repo: "svc", number: port },
+    { owner: "hal", repo: "wiki-public", number: shown.number },
+  ]);
+  const projectWas = await projectFacts(halC, project);
+
+  // The instance backup: every repository and Project, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
   for (const f of b.failed)
-    problems.push(`backup: ${f.repo} failed: ${f.error}`);
+    problems.push(`backup: ${f.repo ?? f.project} failed: ${f.error}`);
+  if (b.projects?.includes(project) !== true)
+    problems.push(`backup: Project ${project} not backed up`);
   for (const name of ["acceptance/upa", "uporg/svc", "acceptance/upa-copy"]) {
     if (!b.done.includes(name))
       problems.push(
@@ -941,10 +984,25 @@ export async function exportRestoreCheck({
     problems.push(
       ...restoredKeys("restored on another instance", want, thereUpa),
     );
+    if (!r.projects.includes(project))
+      problems.push(`restore-all: Project ${project} not restored`);
+
     // An org repository's team grant came back by slug (regrant).
     // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
     const halThere = principals.hal;
     if (halThere === undefined) throw new Error("no restored principal hal");
+    // The Project, read by its owner, is as it was: fields, views, items, values and draft.
+    if (r.projects.includes(project)) {
+      const is = await projectFacts(
+        client(other.base, halThere.token),
+        project,
+      );
+      for (const [k, was] of Object.entries(projectWas))
+        if (JSON.stringify(was) !== JSON.stringify(is[k]))
+          problems.push(
+            `Project ${project}: ${k} differs:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is[k])}`,
+          );
+    }
     const adaThere = principals.ada;
     if (adaThere === undefined) throw new Error("no restored principal ada");
     for (const p of await wikisBack(

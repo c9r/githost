@@ -1456,10 +1456,15 @@ function writeAccess(
     access,
     now,
     () => {
-      const grant = withLimits(
-        change,
+      const { was, ...asked } = change;
+      const whole = withLimits(
+        asked,
         ReachSql.limitsInForce(sql, repoId, accountId, now),
       );
+      const grant =
+        was === undefined
+          ? whole
+          : changedFrom(was, whole, standingGrant(sql, repoId, accountId));
       if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
@@ -1473,6 +1478,54 @@ function writeAccess(
     },
     why,
   );
+}
+
+/** The direct grant stored for an account, or null. */
+function standingGrant(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): GrantPut | null {
+  const row = ReachSql.selectAccess(sql, repoId, accountId);
+  return row === undefined
+    ? null
+    : {
+        role: row.role,
+        refs: ReachSql.patterns(row.refs),
+        paths: ReachSql.patterns(row.paths),
+      };
+}
+
+/**
+ * `asked`, from someone who was looking at `was`, over what's `stored` now: a part they left alone
+ * stays as stored, and one changed on both sides is refused, as is a grant given or taken away since.
+ */
+function changedFrom(
+  was: GrantPut | null,
+  asked: GrantPut,
+  stored: GrantPut | null,
+): GrantPut {
+  if (was === null && stored === null) return asked;
+  if (was === null || stored === null)
+    return refuse(
+      409,
+      "access-changed",
+      stored === null
+        ? "Their access here was removed meanwhile"
+        : "They have access here already",
+    );
+  const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const part = <K extends keyof GrantPut>(k: K): GrantPut[K] => {
+    if (same(asked[k], was[k])) return stored[k];
+    if (same(stored[k], was[k]) || same(stored[k], asked[k])) return asked[k];
+    return refuse(
+      409,
+      "access-changed",
+      "Someone else changed their access here meanwhile",
+    );
+  };
+  return { role: part("role"), refs: part("refs"), paths: part("paths") };
 }
 
 /** Where an agent is giving a role, the first agent of its tree (the one a person made); else null. */
@@ -2575,6 +2628,7 @@ async function accept(
 }
 
 export {
+  judgedRank,
   putGrant,
   retired,
   revoked,

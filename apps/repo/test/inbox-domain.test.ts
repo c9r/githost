@@ -715,6 +715,27 @@ async function replayAgainstDomain(
       expect(sameShape(Reflect.get(got, field), want), field).toBe(true);
 }
 
+describe("an Inbox started without its name", () => {
+  it("is constructed by its own body and no other, and runs its alarm", async () => {
+    const name = "i" + String(A.person + 700_000);
+    const id = env.InboxDomain.idFromName(name).toString();
+    const stub = env.InboxDomain.get(env.InboxDomain.idFromString(id));
+    await runInDurableObject(stub, (_d: InboxDomain, state) => {
+      expect(state.id.name).toBeUndefined();
+    });
+    const other = await call(name, "POST", "/", auth("construct"), {
+      accountId: A.person,
+    });
+    expect(other.status).toBe(400);
+    await ok(name, "POST", "/", auth("construct"), {
+      accountId: A.person + 700_000,
+    });
+    await runInDurableObject(stub, async (d: InboxDomain) => {
+      await d.alarm();
+    });
+  });
+});
+
 describe("the Inbox against its contract fixtures", () => {
   beforeEach(buildWorld);
   for (const [key, f] of Object.entries(INBOX_FIXTURES))
@@ -1629,6 +1650,79 @@ describe("a Repo's stream of notifications", () => {
       acked: 2,
       refused: [],
     });
+  });
+
+  it("keeps the repositories the person watches, as each Repo's stream puts and removes its own", async () => {
+    const name = await fresh("person");
+    const at = 1_700_000_000_000;
+    const listed = async () =>
+      (
+        (await ok(
+          name,
+          "GET",
+          "/subscriptions",
+          as("person"),
+        )) as Inbox.SubscriptionsAnswer
+      ).subscriptions;
+    const repoId = REPOS.personRepo;
+    expect(
+      await send(name, [
+        {
+          seq: 1,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId,
+          since: at,
+        },
+        // Another repository's: this stream can't speak for it.
+        {
+          seq: 2,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId: repoId + 1,
+          since: at,
+        },
+      ]),
+    ).toEqual({ acked: 2, refused: [2] });
+    expect(await listed()).toEqual([{ repoId, at }]);
+    // Listed only while they read it; the copy stays.
+    const role = String(repoId) + ":" + String(A.person);
+    fake.roles.set(role, null);
+    expect(await listed()).toEqual([]);
+    fake.roles.delete(role);
+    expect(await listed()).toEqual([{ repoId, at }]);
+    // A delete older than the watch leaves it, and a late put doesn't move it back.
+    expect(
+      await send(name, [
+        {
+          seq: 3,
+          at: at + 9,
+          type: "inbox/subscription-delete",
+          repoId,
+          since: at - 1,
+        },
+        {
+          seq: 4,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId,
+          since: at - 1,
+        },
+      ]),
+    ).toEqual({ acked: 4, refused: [] });
+    expect(await listed()).toEqual([{ repoId, at }]);
+    expect(
+      await send(name, [
+        {
+          seq: 5,
+          at: at + 9,
+          type: "inbox/subscription-delete",
+          repoId,
+          since: at,
+        },
+      ]),
+    ).toEqual({ acked: 5, refused: [] });
+    expect(await listed()).toEqual([]);
   });
 
   it("keeps the person's watch copies by (repository, id), refusing odd ids and other repositories'", async () => {
@@ -3159,6 +3253,64 @@ describe("the agents' channel and the wake", () => {
     await settle(name, 35_000);
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
+
+  it("wakes a session that sleeps again without listening on the backoff, never at once", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "u1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    const sleeps = async (n: number, everyMs: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        // Woken, it took a turn without taking what waits, and went to sleep again.
+        await ok(name, "POST", "/asleep", auth("asleep"), {
+          sessionId: "s-" + String(i),
+          at: 0,
+        });
+        await settle(name, everyMs);
+      }
+    };
+    // Asleep every 2 s for 50 s: before, each sleep woke it again at once.
+    await sleeps(25, 2_000);
+    expect(fake.wakes).toHaveLength(1);
+    // Then, for two hours: spaced by the backoff, at most WAKE_TRIES (6) in all.
+    await sleeps(120, 60_000);
+    const said = fake.wakes.filter((m) => m.kind === "wake");
+    expect(said.length).toBeGreaterThan(1);
+    expect(said.length).toBeLessThanOrEqual(6);
+    const at = said.map((m) => m.at);
+    for (let i = 1; i < at.length; i++)
+      expect((at[i] ?? 0) - (at[i - 1] ?? 0)).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it("wakes at once one that listened, then slept with something new waiting", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "l1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    // It listened and took it.
+    const second = await openChannel(name);
+    await until(() => second.frames.length >= 2);
+    second.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-2",
+      at: 0,
+    });
+    const before = fake.wakes.filter((m) => m.kind === "wake").length;
+    await deliver(name, delivery(2, { event: "l2" }));
+    await settle(name, 35_000);
+    expect(fake.wakes.filter((m) => m.kind === "wake")).toHaveLength(
+      before + 1,
+    );
+  });
 });
 
 describe("taking without the channel, and a narrowed token", () => {
@@ -3719,6 +3871,15 @@ describe("a retired agent", () => {
         actor: { accountId: A.person, kind: "User", ownerId: null },
       }),
     );
+    // A run of its that failed since, as its schedules' may, has nobody else to hear of it.
+    await deliver(
+      gone,
+      delivery(6, {
+        event: "r6",
+        reason: "ci_activity",
+        actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+      }),
+    );
     // Sent again: heard once.
     await deliver(gone, delivery(1, { event: "r1" }));
     await settle(heir);
@@ -3730,6 +3891,7 @@ describe("a retired agent", () => {
     ).toEqual([
       "Issue 1 mention " + String(A.agent),
       "Issue 2 assign " + String(A.agent),
+      "Issue 6 ci_activity " + String(A.agent),
     ]);
     const kept = await runInDurableObject(
       stubOf(gone),
@@ -3739,6 +3901,30 @@ describe("a retired agent", () => {
           .one().n,
     );
     expect(kept).toBe(0);
+  });
+
+  it("tells who stands in of a failed run only in a repository they read themselves", async () => {
+    const { gone, heir } = await retired();
+    const unread = { ...personRepo, repoId: 781, visibility: "private" };
+    const read = { ...personRepo, repoId: 782, visibility: "private" };
+    fake.readable.set(unread.repoId, false);
+    fake.readable.set(read.repoId, true);
+    for (const [n, repo] of [unread, read].entries())
+      await deliver(
+        gone,
+        delivery(n + 1, {
+          event: "f" + String(n + 1),
+          repo: repo as Inbox.RepoRef,
+          reason: "ci_activity",
+          // The agent administered both: that isn't passed on.
+          admin: true,
+          actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+        }),
+      );
+    await settle(heir);
+    expect(
+      (await threadsOf(heir, "person")).threads.map((t) => t.subject.title),
+    ).toEqual(["Issue 2"]);
   });
 
   /** The agent's Inbox before it's retired, and its person's. */

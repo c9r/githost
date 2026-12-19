@@ -65,6 +65,7 @@ import type * as Reads from "@githost/repo/reads";
 import type * as Commits from "@githost/repo/commits";
 import type * as RecordPage from "@githost/repo/record";
 import type * as Said from "@githost/repo/said";
+import type * as Subscriptions from "@githost/repo/subscriptions";
 import type * as Webhooks from "@githost/repo/webhooks";
 import { REACTIONS } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
@@ -3049,6 +3050,26 @@ async function fakeRepo(
     return { status: 200, body: editedRepo(s.body) };
   if (s.method === "DELETE" && s.path === "/")
     return { status: 204, body: null };
+  // Watching it: nobody does until they ask to.
+  if (s.path === "/subscription") {
+    if (s.method === "DELETE") return { status: 204, body: null };
+    const subscribed = s.method === "PUT";
+    return {
+      status: 200,
+      body: {
+        subscribed,
+        at: subscribed ? Date.UTC(2026, 11, 3) : null,
+      } satisfies Subscriptions.Val,
+    };
+  }
+  if (s.method === "GET" && s.path.startsWith("/subscribers"))
+    return {
+      status: 200,
+      body: {
+        subscribers: [{ accountId: 101, at: Date.UTC(2026, 11, 3) }],
+        next: null,
+      } satisfies Subscriptions.Page,
+    };
   // What its agents are doing (repo-agents-ops.ts).
   if (s.method === "GET" && s.path === "/agents/now")
     return {
@@ -4899,6 +4920,11 @@ function directoryRows(
     )
   )
     return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
+  // Every Project on the instance, for its backup (instanceProjects).
+  if (sql.includes("WHERE p.id > ? ORDER BY p.id LIMIT ?"))
+    return FAKE_PROJECT_ROWS.filter((p) => p.id > Number(params[0])).map(
+      (p) => ({ id: p.id, owner: p.login, number: p.number }),
+    );
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

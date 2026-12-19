@@ -318,6 +318,25 @@ async function listInboxWatches(
   ).json<Inbox.WatchesAnswer>();
 }
 
+// subscriptions
+
+/** `GET /subscriptions` (the owner). */
+async function listInboxSubscriptions(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.PageQuery,
+): Promise<Inbox.SubscriptionsAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/subscriptions" +
+        query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
+    )
+  ).json<Inbox.SubscriptionsAnswer>();
+}
+
 // decisions
 
 /** `POST /feed` (repo `feed`). Applied by version. */
@@ -654,6 +673,7 @@ export {
   listInboxMutes as mutes,
   listInboxOpenWork as openWork,
   listInboxThreads as threads,
+  listInboxSubscriptions as subscriptions,
   listInboxWatches as watches,
   markInboxRead as markRead,
   markInboxSubjectsRead as markSubjectsRead,

@@ -7,7 +7,12 @@
 // Where it runs: RepoDomain's push start hands RepoService the registration (`Start`); RepoService
 // calls the leaf between the engine's answer and commit (≤ 1 register and 1 judge call), and
 // commit applies the verdict (`Verdict`) in its one transaction, with no call.
-import type { Every, Registration, Run } from "@githost/hooks/types";
+import type {
+  Every,
+  ModsPermissions,
+  Registration,
+  Run,
+} from "@githost/hooks/types";
 import type * as Acts from "../acts/acts.ts";
 
 /** Matchers, and globs per matcher, at most (crates/engine pushhooks.rs MATCHERS, GLOBS). */
@@ -92,7 +97,7 @@ interface RegistrationWrite {
 
 /** How the registered register.ts got onto the default branch. */
 interface Landing {
-  /** The act that landed it: whom its hooks act for. */
+  /** The act that landed it: who answers for its hooks. */
   readonly act: Acts.Def;
   readonly ref: string;
   readonly old: string;
@@ -126,8 +131,6 @@ interface Scheduled {
 interface Landed {
   readonly by: string | null;
   readonly pull: number | null;
-  /** Why its hooks on events can't comment, as far as how it landed decides it. */
-  readonly problem: string | null;
   /** Why the credential it landed with starts no agent; null: it could, or no hook here starts one. */
   readonly startProblem: string | null;
 }
@@ -138,7 +141,9 @@ interface Landed {
  */
 interface Listing {
   readonly registration: Registration | null;
-  /** Who landed it: whom its hooks on events act as. Null: not recorded. */
+  /** What its mods may do, as the repository's own bot: what it declares, or the default. Null: none registered. */
+  readonly permissions: ModsPermissions | null;
+  /** Who landed it, and so answers for it. Null: not recorded. */
   readonly landed: Landed | null;
   readonly registering: Registering;
   /** Its schedule hooks: when each is next due, and its last run. */

@@ -16,7 +16,8 @@
 // How stale an item's copy can be: one queue hop, normally under a second after the write; while a
 // Project is unreachable, as long as the queue's retries (Queue.QUEUE_RETRY, about two minutes).
 // What changes elsewhere and not on the issue (a label's color, a milestone's title, a person's
-// login) reaches an item at the issue's next change.
+// login) reaches an item at the issue's next change; a parent's new title is sent to its
+// sub-issues' Projects at once, since the Parent issue column and its groups show it.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -27,6 +28,7 @@ import type * as Issues from "../issues/issues.ts";
 import type * as Projects from "../projects/projects.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordNumbers from "../record/record-numbers.ts";
 import * as ProjectItemsSql from "./project-items-sql.ts";
 
 /** Tell `projectId` that issue `number` changed. */
@@ -36,7 +38,17 @@ interface ProjectItemsFactsMessage {
   readonly projectId: number;
 }
 
-type ProjectItemsMessage = ProjectItemsFactsMessage;
+/** Offer issue `number` to `projectId`, which adds from here by itself (GitHub's auto-add). */
+interface ProjectItemsOfferMessage {
+  readonly type: "project-items/offer";
+  readonly number: number;
+  readonly projectId: number;
+}
+
+type ProjectItemsMessage = ProjectItemsFactsMessage | ProjectItemsOfferMessage;
+
+/** The most Projects that add from one repository by themselves: the offers one event can queue. */
+const MAX_AUTO_ADD_PROJECTS = 20;
 
 /** The events that change what an item copies (projects.ts ContentFacts). */
 const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
@@ -75,6 +87,12 @@ const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "pulls.converted_to_draft",
 ]);
 
+/** What opens one: offered to the Projects adding from here, as a change is. */
+const OPENS: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "issues.opened",
+  "pulls.opened",
+]);
+
 /**
  * An issue closing or reopening changes its parent's summary (subIssues.completed) and whether each
  * issue it blocks is blocked (at most Issues.MAX_DEPENDENCIES) too.
@@ -97,23 +115,55 @@ function queueFacts(sql: SqlStorage, number: number, now: number): void {
     );
 }
 
+function queueOffers(sql: SqlStorage, number: number, now: number): void {
+  for (const projectId of ProjectItemsSql.markOffered(sql, number))
+    QueueSql.enqueue(
+      sql,
+      {
+        type: "project-items/offer",
+        number,
+        projectId,
+      } satisfies ProjectItemsOfferMessage,
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+    );
+}
+
 /**
  * recordEvent's hook, in the write's transaction: an event on an issue or pull request that changes
- * its facts queues a message for each of its Projects not already waiting. Local and synchronous.
+ * its facts queues a message for each of its Projects not already waiting, and one that opens or
+ * changes is offered to each Project adding from here that hasn't it. Local and synchronous.
  */
 function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
   const { subject } = event;
   if (subject.kind !== "issue" && subject.kind !== "pull") return;
-  if (!CHANGES_FACTS.has(event.type)) return;
+  const opens = OPENS.has(event.type);
+  if (!opens && !CHANGES_FACTS.has(event.type)) return;
   const number = Number(subject.id);
   if (!Number.isSafeInteger(number)) return;
+  queueOffers(sql, number, now);
+  if (opens) return;
   queueFacts(sql, number, now);
+  // A new title is its sub-issues' parent title too (extrasOf): at most Issues.MAX_SUB_ISSUES.
+  if (event.type === "issues.edited" && retitled(event))
+    for (const child of IssuesSql.selectSubIssueNumbers(sql, number))
+      queueFacts(sql, child, now);
   if (CHANGES_OTHERS.has(event.type)) {
     const parent = IssuesSql.selectRow(sql, number)?.parent ?? null;
     if (parent !== null) queueFacts(sql, parent, now);
     for (const blocked of IssuesSql.selectBlockedNumbers(sql, number))
       queueFacts(sql, blocked, now);
   }
+}
+
+/** Whether an edit changed the title (its payload's `changes.title`). */
+function retitled(event: Events.Def): boolean {
+  const changes = event.payload["changes"];
+  return (
+    typeof changes === "object" &&
+    changes !== null &&
+    !Array.isArray(changes) &&
+    "title" in changes
+  );
 }
 
 /**
@@ -156,6 +206,46 @@ async function factsStep(
   });
 }
 
+/**
+ * project-items/offer: the issue as it is now, to a Project that adds from here, one call. Its
+ * filter decides; added, the membership is recorded from its answer. An issue file, one already its
+ * item or one gone sends nothing; "gone" (the Project is no more) ends the listening.
+ */
+async function offerStep(
+  context: Repo.Context,
+  message: ProjectItemsOfferMessage,
+): Promise<void> {
+  const { sql, entity } = context;
+  const { number, projectId } = message;
+  const access: Repo.ContextAccess = {
+    context,
+    claims: undefined,
+    iss: undefined,
+  };
+  const issue = context.storage.transactionSync(() =>
+    ProjectItemsSql.takeOffer(sql, number, projectId) &&
+    IssuesSql.selectRow(sql, number) !== undefined &&
+    RecordNumbers.fileAt(sql, number) === undefined
+      ? IssuesOps.mustIssue(access, number)
+      : undefined,
+  );
+  if (issue === undefined) return;
+  const answer = await context.ports.projectFacts.offer(projectId, {
+    repoId: entity.repoId,
+    repo: entity.name,
+    issue,
+    extras: extrasOf(sql, issue),
+  });
+  context.storage.transactionSync(() => {
+    if (answer === "gone") ProjectItemsSql.setAutoAdd(sql, projectId, false);
+    else if (answer.itemId !== null) {
+      const m = { projectId, itemId: answer.itemId, status: answer.status };
+      ProjectItemsSql.join(sql, number, m, Date.now());
+      ProjectItemsSql.rejoin(sql, number, m);
+    }
+  });
+}
+
 /** What an item keeps beside its issue, read here: its parent's title, and a pull's draft flag. */
 function extrasOf(
   sql: Repo.Context["sql"],
@@ -174,14 +264,23 @@ function receiveProjectItemsMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: ProjectItemsMessage,
 ): Promise<void> {
-  // One type so far: the union grows a switch with its second.
-  return factsStep(access.context, message);
+  switch (message.type) {
+    case "project-items/facts":
+      return factsStep(access.context, message);
+    case "project-items/offer":
+      return offerStep(access.context, message);
+  }
 }
 
 const projectItemsPolicies: Queue.Policies<ProjectItemsMessage> = {
   "project-items/facts": {
     kind: "must-not-be-lost",
     why: "One Project told that its item's issue changed (one call, idempotent: it carries the issue as it is when it runs). Queued so the write makes no call and a burst is one message per Project, its membership marked waiting meanwhile. Lost, the item's copy would be stale until the issue's next change.",
+    cost: 1,
+  },
+  "project-items/offer": {
+    kind: "must-not-be-lost",
+    why: "An issue offered to one Project that adds from here by itself (one call, idempotent: the Project answers the item it already has). Queued so the write makes no call. At most MAX_AUTO_ADD_PROJECTS an event. Lost, the issue would be missing from the Project until its next change.",
     cost: 1,
   },
 };
@@ -191,6 +290,8 @@ export type {
   ProjectItemsFactsMessage as FactsMessage,
 };
 export {
+  MAX_AUTO_ADD_PROJECTS,
+  offerStep,
   extrasOf,
   CHANGES_FACTS,
   factsStep,

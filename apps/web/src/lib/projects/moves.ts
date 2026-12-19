@@ -167,6 +167,46 @@ export function itemRefOf(text: string): ItemRef | undefined {
   return { owner: m[1] ?? "", repo: m[2] ?? "", number: Number(m[3]) };
 }
 
+/** Add item's `#` picker (lib/projects/pick.ts): `#name`, `#owner/name`. */
+const PICK_REPOS = new RegExp(`^#(?:(${NAME})/)?([A-Za-z0-9._-]{0,100})$`);
+/** And a repository's issues: `owner/repo#words`, or `#12`. */
+const PICK_ISSUES = new RegExp(`^(${NAME})/(${NAME})#(.{0,256})$`);
+
+/** What Add item's text asks the picker for; undefined when it's a draft's title. */
+export type PickAsk =
+  | {
+      readonly kind: "repos";
+      readonly owner: string | null;
+      readonly words: string;
+    }
+  | {
+      readonly kind: "issues";
+      readonly owner: string;
+      readonly repo: string;
+      /** Words a title holds; "" for the most recently updated. */
+      readonly words: string;
+      /** Asked for by number. */
+      readonly number: number | null;
+    };
+
+/** What `text` asks the picker for: `#name`, `#owner/name`, or `owner/repo#words` (or `#12`). */
+export function pickAskOf(text: string): PickAsk | undefined {
+  const r = PICK_REPOS.exec(text);
+  if (r !== null)
+    return { kind: "repos", owner: r[1] ?? null, words: r[2] ?? "" };
+  const i = PICK_ISSUES.exec(text);
+  if (i === null) return undefined;
+  const words = (i[3] ?? "").trim();
+  const n = /^[1-9]\d{0,9}$/.test(words) ? Number(words) : null;
+  return {
+    kind: "issues",
+    owner: i[1] ?? "",
+    repo: i[2] ?? "",
+    words: n === null ? words : "",
+    number: n,
+  };
+}
+
 /** Adding an item: an issue or pull request it names (itemRefOf), else a draft by its title. */
 export interface AddForm {
   readonly op: "add";
@@ -217,10 +257,27 @@ export interface ArchiveForm {
   readonly items: readonly number[];
 }
 
+/**
+ * GitHub's "Add item from repository": several of one repository's issues and pull requests at once
+ * (the Project's POST /items/batch), with the column's or group's values the page was opened from.
+ */
+export interface AddBatchForm {
+  readonly op: "add-batch";
+  readonly owner: string;
+  readonly repo: string;
+  /** Each once, at most MAX_ADD_BATCH. */
+  readonly numbers: readonly number[];
+  readonly values: readonly KeySet[];
+}
+
+/** The most one "Add selected items" adds: the Project's batch (projects.ts MAX_BATCH_ADD). */
+export const MAX_ADD_BATCH = 50;
+
 export type WriteForm =
   | MoveForm
   | SetForm
   | AddForm
+  | AddBatchForm
   | FieldForm
   | ArchiveForm
   | ViewForm;
@@ -345,6 +402,25 @@ export function writeFormOf(
     if (new Set(names.map((n) => n.toLowerCase())).size < names.length)
       return { bad: "the two fields need different names" };
     return { op, names };
+  }
+  if (op === "add-batch") {
+    const m = new RegExp(`^(${NAME})/(${NAME})$`).exec(get("repo").trim());
+    if (m === null) return { bad: "name the repository as owner/name" };
+    const raw = all("n");
+    if (raw.length === 0)
+      return { bad: "choose an issue or pull request to add" };
+    const numbers = [...new Set(raw.map((n) => id(n)))];
+    if (numbers.some((n) => n === undefined))
+      return { bad: "the form's issues aren't numbers" };
+    if (numbers.length > MAX_ADD_BATCH)
+      return { bad: `add at most ${MAX_ADD_BATCH} at a time` };
+    return {
+      op,
+      owner: m[1] ?? "",
+      repo: m[2] ?? "",
+      numbers: numbers.filter((n): n is number => n !== undefined),
+      values,
+    };
   }
   if (op === "add") {
     const title = get("title").trim();
