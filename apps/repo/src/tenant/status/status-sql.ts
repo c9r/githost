@@ -157,6 +157,35 @@ function selectCopies(sql: SqlStorage, id: number): readonly number[] {
   return row.issue === null ? others : [row.issue, ...others];
 }
 
+/**
+ * The repositories an agent's newest `looked` statuses named, newest first, each once with the newest
+ * status that named it, at most `most`: each status's issue's, then its copies'. One range of
+ * status_agent, `looked` rows.
+ */
+function selectNamedIn(
+  sql: SqlStorage,
+  agentId: number,
+  looked: number,
+  most: number,
+): Status.NamedIn[] {
+  const rows = sql
+    .exec<{ seq: number; issue: number | null; copies: string }>(
+      "SELECT seq, issue_repo_id AS issue, copies FROM status INDEXED BY status_agent " +
+        "WHERE agent_id = ? ORDER BY seq DESC LIMIT ?",
+      agentId,
+      looked,
+    )
+    .toArray();
+  const named = new Map<number, number>();
+  for (const row of rows) {
+    // This column's own writer, insertStatus.
+    const others = JSON.parse(row.copies) as readonly number[];
+    for (const repoId of row.issue === null ? others : [row.issue, ...others])
+      if (named.size < most && !named.has(repoId)) named.set(repoId, row.seq);
+  }
+  return [...named].map(([repoId, statusId]) => ({ repoId, statusId }));
+}
+
 /** Empty one's words, keeping its place; the first removal stands. */
 function removeStatus(
   sql: SqlStorage,
@@ -280,6 +309,7 @@ export {
   selectCopies,
   selectLatest,
   selectMadeNow,
+  selectNamedIn,
   selectNow,
   selectStatus as select,
 };

@@ -57,7 +57,6 @@ import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlaps } from "../overlaps/overlaps-http.ts";
 import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as DefaultChecksSql from "../default-checks/default-checks-sql.ts";
-import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -162,7 +161,6 @@ const MIGRATIONS: readonly Migration[] = [
   ...DeploymentsSql.migrations,
   ...WatchesSql.migrations,
   ...SubscriptionsSql.migrations,
-  ...OverlapSql.migrations,
   ...OverlapsSql.migrations,
   ...DefaultChecksSql.migrations,
   ...ForksSql.migrations,

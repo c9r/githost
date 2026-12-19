@@ -163,6 +163,7 @@ const COLLAB_FIXTURES = {
           react: signIn,
         },
         reactions: [],
+        reacted: [],
         subscription: null,
       },
       timeline: {
