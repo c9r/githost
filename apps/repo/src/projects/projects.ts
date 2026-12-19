@@ -920,9 +920,11 @@ interface Grid {
   readonly fields: readonly FieldVal[];
   /** [{key: "all"}] for a table. */
   readonly columns: readonly GridColumn[];
-  /** [{key: "all"}] ungrouped; "none" first. */
+  /** [{key: "all"}] ungrouped; "none" first, when an item is in it. */
   readonly groups: readonly GridGroup[];
   readonly groupsAfter: string | null;
+  /** Groups before this page. */
+  readonly groupsBefore: number;
   /** Groups past this page. */
   readonly groupsMore: number;
   /** Items the filter (and the slice) match, each once. */
@@ -1015,9 +1017,14 @@ interface ViewItemsQuery {
   readonly after: string | null;
 }
 
-/** The most items a cell's page holds, and the most groups a first answer holds. */
+/** The most items a cell's page holds. */
 const MAX_PER_CELL = 50;
-const MAX_GROUPS = 20;
+/**
+ * A page of groups ends at this many groups, or before the group that would take its rows past
+ * this many: a Project of many small groups fits one page, and no answer grows with the Project.
+ */
+const MAX_GROUPS = 100;
+const MAX_GROUP_ROWS = 500;
 
 /** An item's place in a page: `<position>:<itemId>`, base64url, opaque to the caller (`after`). */
 function itemCursor(item: ItemVal): string {
@@ -1177,6 +1184,7 @@ export {
   WORKFLOWS,
   MAX_COPIED_DRAFTS,
   MAX_GROUPS,
+  MAX_GROUP_ROWS,
   MAX_PER_CELL,
   COLUMNS_DEFAULT,
   LAYOUTS,

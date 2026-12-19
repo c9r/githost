@@ -33,6 +33,7 @@ import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
 import FieldValue from "./FieldValue.astro";
+import GroupPages from "./GroupPages.astro";
 import HeadingName from "./HeadingName.astro";
 import SumWords from "./SumWords.astro";
 import ItemState from "./ItemState.astro";
@@ -237,7 +238,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
     ))}
   </table>
 </div>
-{grid.groupsMore > 0 && <p class="small muted">{grid.groupsMore === 1 ? "1 more group" : `${grid.groupsMore} more groups`} not shown.</p>}
+<GroupPages read={grid} href={href} />
 <style>
   .pj-t-plus { width: 1%; padding-inline: var(--space-1) !important; text-align: end; }
   .pj-fields { min-width: 14rem; max-height: min(28rem, 70vh); overflow-y: auto; }

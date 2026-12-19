@@ -591,10 +591,16 @@ function build(input: GridInput): {
     sums: sumsOf(columnItems.get(h.key) ?? []),
   }));
   const shown = columns.filter((c) => !c.hidden);
-  const groupHeads =
+  // "No <field>" is a group only when an item is in it, or when there'd be no group at all (a new
+  // item needs one to be added in). An option or an iteration is a group whether or not it's empty.
+  const allHeads =
     rowField === undefined
       ? [heading(ALL, view.name)]
       : headingsOf(rowField, items, input.now);
+  const groupHeads =
+    allHeads.length === 1 || cells.has(NONE)
+      ? allHeads
+      : allHeads.filter((h) => h.key !== NONE);
   const perCell = Math.max(1, Math.min(Projects.MAX_PER_CELL, query.perCell));
   const cellOf = (g: string, c: string, from: number): Projects.GridCell => {
     const all = cells.get(g)?.get(c) ?? [];
@@ -649,7 +655,13 @@ function build(input: GridInput): {
     const h = groupHeads.find((x) => x.key === page.cell.group);
     if (h === undefined || !shown.some((c) => c.key === page.cell.column))
       return {
-        grid: { ...base, groups: [], groupsAfter: null, groupsMore: 0 },
+        grid: {
+          ...base,
+          groups: [],
+          groupsAfter: null,
+          groupsBefore: 0,
+          groupsMore: 0,
+        },
         cells,
       };
     return {
@@ -661,13 +673,27 @@ function build(input: GridInput): {
           ]),
         ],
         groupsAfter: null,
+        groupsBefore: 0,
         groupsMore: 0,
       },
       cells,
     };
   }
-  const from = offsetOf("G", page.groups.after);
-  const heads = groupHeads.slice(from, from + Projects.MAX_GROUPS);
+  // A page the groups no longer reach (a filter, or a group gone since) is the first one.
+  const start = offsetOf("G", page.groups.after);
+  const from = start < groupHeads.length ? start : 0;
+  const firstRows = (g: string): number =>
+    shown.reduce(
+      (n, c) => n + Math.min(perCell, cells.get(g)?.get(c.key)?.length ?? 0),
+      0,
+    );
+  const heads: Projects.Heading[] = [];
+  let rows = 0;
+  for (const h of groupHeads.slice(from, from + Projects.MAX_GROUPS)) {
+    rows += firstRows(h.key);
+    if (heads.length > 0 && rows > Projects.MAX_GROUP_ROWS) break;
+    heads.push(h);
+  }
   const next = from + heads.length;
   return {
     grid: {
@@ -679,6 +705,7 @@ function build(input: GridInput): {
         ),
       ),
       groupsAfter: next < groupHeads.length ? cursorOf("G", next) : null,
+      groupsBefore: from,
       groupsMore: groupHeads.length - next,
     },
     cells,

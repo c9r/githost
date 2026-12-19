@@ -30,6 +30,7 @@ import TitleText from "../TitleText.astro";
 import ProjectRoadmapDrag from "./ProjectRoadmapDrag.astro";
 import SumWords from "./SumWords.astro";
 import { paneHref } from "../../lib/projects/item-pane";
+import GroupPages from "./GroupPages.astro";
 import { roadmapOf, daysOf, type Bar, type Row } from "../../lib/project-roadmap";
 import { dayLabel, dayOf, firstOf, isoOf, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, stepped, yearOf, ZOOMS, type Zoom } from "../../lib/roadmap";
 
@@ -241,7 +242,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                 <span class="rm-row">
                   <span class="rm-t rm-gt">
                     <button type="button" class="rm-foldbtn" aria-expanded="true" aria-controls={`rmg-${gi}`} data-rm-fold><Icon name="chevron-right" class="rm-fold" /><span class="sr-only">Fold {g.name}</span></button>
-                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span><span class="rm-gcount">{g.count}</span><SumWords sums={read.groups.find((x) => x.key === g.key)?.sums ?? null} fields={read.fields} /></span>
+                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span>{g.count > 0 && <span class="rm-gcount">{g.count}</span>}<SumWords sums={read.groups.find((x) => x.key === g.key)?.sums ?? null} fields={read.fields} /></span>
                   </span>
                   <span class="rm-track">
                     {g.span !== undefined && g.span.outside === undefined && (() => {
@@ -315,8 +316,6 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     </div>
   </div>
   </div>
-  {m.groupsMore > 0 && <p class="rm-more small muted">{m.groupsMore === 1 ? "1 more group" : `${m.groupsMore} more groups`} past this page.</p>}
-
   {/* The phone's reading: an agenda by month. */}
   <div class="rm-agenda">
     <h2 class="sr-only">Roadmap, by month</h2>
@@ -358,6 +357,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
       </details>
     )}
   </div>
+  <GroupPages read={read} href={href} />
 
   {/* Each row's dates: what drag, the keyboard, a click on an empty track and a tap all end in. A form that
       posts one write of the item's start and target fields. */}
