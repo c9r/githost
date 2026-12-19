@@ -181,6 +181,12 @@ const PROJECT_TABLES: OwnerTables = {
     views: "its views: layout, filter, sorting and grouping",
     collaborators: "who may read or change it besides its owner",
     workflows: "its workflows: which are on, and what each sets",
+    charts: "its insights charts: what each counts, by what, and its filter",
+    auto_adds:
+      "its auto-adds: which repositories' new issues and pulls it takes, by what filter, and who set each up",
+    auto_archive: "its auto-archive: whether it's on, and its filter",
+    auto_archive_kept:
+      "the items somebody restored that auto-archive leaves alone until its filter stops matching them",
     ...AUDIT.missing,
   },
   leftOut: {
