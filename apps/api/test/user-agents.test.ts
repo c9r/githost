@@ -98,7 +98,7 @@ describe("GET /api/v3/user/agents?sort= (the listing rows)", () => {
     ).toEqual([]);
   });
 
-  it("takes below= in tree order only, ready_for_you in changed order only", async () => {
+  it("takes below= in tree order only, creator= in status order only, ready_for_you in changed order only", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
     const tree = await call(
@@ -111,9 +111,22 @@ describe("GET /api/v3/user/agents?sort= (the listing rows)", () => {
     expect(calls(w.sent, "tenant")).toContain(
       "GET /agents/listing?sort=tree&limit=30&below=scout",
     );
+    const made = await call(
+      w,
+      "GET",
+      "/api/v3/user/agents?sort=status&creator=mona%2Fscout",
+      { auth },
+    );
+    expect(made.status).toBe(200);
+    expect(calls(w.sent, "tenant")).toContain(
+      "GET /agents/listing?sort=status&limit=30&creator=scout",
+    );
     for (const q of [
       "sort=changed&below=scout",
       "sort=tree&ready_for_you=true",
+      "sort=changed&creator=scout",
+      "sort=status&ready_for_you=true",
+      "creator=scout",
       "sort=oldest",
       "below=scout",
     ])

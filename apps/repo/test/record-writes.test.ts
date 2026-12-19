@@ -2400,7 +2400,9 @@ describe("record: a hook's comment on an issue file", () => {
         issue: issue.path,
       };
     });
-    const credit = "<sub>register.ts's hook say, on octo's push</sub>\n\n";
+    // Marked as a mod's: which, where, on what by whom, linked at the version that ran, and who
+    // githost saw land it, who answers for it.
+    const credit = `<sub>mod [say](http://127.0.0.1:8787/octo/web/blob/${"a".repeat(40)}/.githost/register.ts) in octo/web, on push by octo · octo answers for it</sub>\n\n`;
     expect(out.files).toEqual([
       ["say", expect.any(Number), out.issue, credit + "Noted."],
       ["say", expect.any(Number), out.issue, credit + "Again."],

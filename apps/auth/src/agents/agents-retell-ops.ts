@@ -1,7 +1,7 @@
 // The owner asks each agent it made, once, to tell its home Tenant what the listing row keeps of it:
 // its run, its spend and why it's stopped, which the agent's own Account holds and otherwise sends only
-// as they change (agents/0013). A retired one says only that it is (agents/0014). The owner's next wake queues agents/retell, which asks RETELL_PAGE agents, one call
-// each, and queues itself for the rest. Asking twice is harmless: the same facts say the same thing.
+// as they change (agents/0013). A retired one says only that it is (agents/0014). The owner's next wake queues agents/retell for FIRST_MS later, which
+// asks RETELL_PAGE agents, one call each, and queues itself for the rest. Asking twice is harmless: the same facts say the same thing.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -13,6 +13,13 @@ import * as AgentsSql from "./agents-sql.ts";
 
 /** Agents one agents/retell message asks: each one call. */
 const RETELL_PAGE = 8;
+
+/**
+ * How long after the owner wakes on this code the asking starts. A deploy reaches each object when it next
+ * restarts, so for a few minutes an agent can tell its home something the home's older code can't read,
+ * which the home refuses and nobody sends again.
+ */
+const FIRST_MS = 10 * 60_000;
 
 /** How long until an agent that couldn't answer is asked again. */
 const AGAIN_MS = 60_000;
@@ -26,11 +33,11 @@ interface AgentsRetellMessage {
   readonly agentId?: number;
 }
 
-function enqueue(context: Account.Context): void {
+function enqueue(context: Account.Context, scheduled: number): void {
   QueueSql.enqueue(
     context.sql,
     { type: "agents/retell" },
-    { priority: Queue.PRIORITY_BACKGROUND },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled },
   );
 }
 
@@ -39,7 +46,7 @@ function resume(context: Account.Context): void {
   if (AgentsSql.selectRetell(context.sql)?.queued !== false) return;
   context.storage.transactionSync(() => {
     AgentsSql.setRetellQueued(context.sql);
-    enqueue(context);
+    enqueue(context, Date.now() + FIRST_MS);
   });
 }
 
@@ -86,7 +93,7 @@ async function retell(
           scheduled: Date.now() + AGAIN_MS,
         },
       );
-    if (ids.length === RETELL_PAGE) enqueue(context);
+    if (ids.length === RETELL_PAGE) enqueue(context, Date.now());
   });
 }
 
@@ -117,4 +124,4 @@ async function ask(
 }
 
 export type { AgentsRetellMessage as RetellMessage };
-export { RETELL_PAGE, resume, retell };
+export { FIRST_MS, RETELL_PAGE, resume, retell };

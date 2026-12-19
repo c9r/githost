@@ -1,7 +1,7 @@
 ---
 /**
  * What's new on an agent's page since this reader last opened it: a line at the top ("Since you looked
- * 4 hours ago: 1 landed, 2 statuses") and a "New" mark on each row that came after. Rows say when they
+ * 4 hours ago: 1 merged, 2 statuses") and a "New" mark on each row that came after. Rows say when they
  * happened and what they are (`data-at`, ms; `data-new-kind`), and where the mark goes
  * (`data-new-here`, else the row).
  *
@@ -23,17 +23,23 @@ const { agent } = Astro.props;
   const box = document.querySelector<HTMLElement>("[data-since-looked]");
   if (box !== null) {
     const key = `githost:looked:${box.dataset["sinceLooked"] ?? ""}`;
-    const read = (): number | null => {
+    const read = (k: string): number | null => {
       try {
-        const v = localStorage.getItem(key);
+        const v = localStorage.getItem(k);
         const n = v === null ? NaN : Number(v);
         return Number.isFinite(n) ? n : null;
       } catch {
         return null;
       }
     };
-    const was = read();
     const now = Date.now();
+    // One visit is its looks within VISIT of each other, so a reload, or sending a message, keeps
+    // what was new when the visit began marked new.
+    const VISIT = 10 * 60_000;
+    const visitKey = `${key}:visit`;
+    const last = read(key);
+    const began = read(visitKey);
+    const was = last !== null && now - last < VISIT ? began : last;
     if (was !== null) {
       const rows = [...document.querySelectorAll<HTMLElement>("[data-at]")].filter((r) => Number(r.dataset["at"]) > was);
       const counts = new Map<string, number>();
@@ -54,13 +60,13 @@ const { agent } = Astro.props;
         return "just now";
       })();
       const WORDS: Record<string, [string, string]> = {
-        ready: ["ready for you", "ready for you"],
-        wrong: ["going wrong", "going wrong"],
-        landed: ["landed", "landed"],
-        open: ["pull request moved", "pull requests moved"],
+        asked: ["comment to you", "comments to you"],
+        merged: ["merged", "merged"],
+        open: ["open pull request updated", "open pull requests updated"],
         status: ["status", "statuses"],
+        wrote: ["message from it", "messages from it"],
         said: ["said to it", "said to it"],
-        work: ["other act", "other acts"],
+        work: ["other thing it did", "other things it did"],
       };
       const parts = [...counts].map(([k, n]) => `${String(n)} ${(WORDS[k] ?? [k, k])[n === 1 ? 0 : 1]}`);
       box.textContent = parts.length === 0 ? `Nothing new since you looked ${ago}.` : `Since you looked ${ago}: ${parts.join(", ")}.`;
@@ -68,6 +74,8 @@ const { agent } = Astro.props;
     }
     try {
       localStorage.setItem(key, String(now));
+      if (was === null) localStorage.removeItem(visitKey);
+      else localStorage.setItem(visitKey, String(was));
     } catch {
       // Private browsing: nothing is kept, and every visit is a first.
     }

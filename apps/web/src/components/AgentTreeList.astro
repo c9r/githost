@@ -98,7 +98,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
               // Not working: its words are its last, said with their age, so they don't read as now.
               <span class="at-old"><span class="at-age">Last said <Time at={a.said.at} format="words" />:</span> {a.said.text}</span>
             ) : (
-              <span class="at-old">No status yet</span>
+              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : "No status yet"}</span>
             )}
             {full && a.said !== null && live(a) && why(a) === null && <span class="at-old"> · <Time at={a.said.at} /></span>}
             {issue !== null && (
