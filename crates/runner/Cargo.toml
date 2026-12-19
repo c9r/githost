@@ -21,11 +21,11 @@ serde_json = { version = "1", features = ["preserve_order"] }
 libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 shlex = "2"
 githost-wire = { path = "../wire" }
 githost-workflow = { path = "../workflow" }
 regex = "1"
 
 [build-dependencies]
-sha2 = "0.10"
+sha2 = "0.11"

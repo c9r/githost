@@ -702,6 +702,20 @@ pub mod wasm {
 mod tests {
     use super::*;
 
+    /// A pack's trailer is SHA-1 over its bytes, and clients check it: these are `shasum -a 1` of the
+    /// same bytes, so a hash crate that changed a byte fails here.
+    #[test]
+    fn pack_trailer_is_sha1_of_the_bytes_sent() {
+        let hex = |b: [u8; 20]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let (empty, _) = PackConcat::new(0);
+        assert_eq!(hex(empty.finish()), "029d08823bd8a8eab510ad6ac75c823cfd3ed31e");
+        let (mut p, header) = PackConcat::new(3);
+        assert_eq!(&header, b"PACK\0\0\0\x02\0\0\0\x03");
+        p.update(b"a");
+        p.update(b"bc");
+        assert_eq!(hex(p.finish()), "cb20e0a66c5b2e375fed3d7754969042c603d4da");
+    }
+
     fn refs(n: usize) -> Vec<AdvertisedRef> {
         (0..n)
             .map(|i| AdvertisedRef { name: format!("refs/heads/b{i:05}"), oid: format!("{:040x}", i + 1), peeled: (i % 7 == 0).then(|| "e".repeat(40)) })

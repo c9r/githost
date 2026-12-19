@@ -8,7 +8,7 @@
 //! host's image proxy (`/-/img/<mac>/<url>`, apps/gateway/src/imageproxy.ts), which only this
 //! renderer can mint, so a README can't log its readers' addresses or plant tracking pixels.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use crate::highlight;
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, CowStr, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd, html};
 use std::borrow::Cow;
@@ -896,6 +896,16 @@ pub fn encode_path(p: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The image proxy checks this MAC in TypeScript: it's `openssl dgst -sha256 -hmac key` of the
+    /// same message, so a hash or MAC crate that changed a byte fails here, not as every README image
+    /// refused.
+    #[test]
+    fn hmac_sha256_is_the_standard_one() {
+        let hex: String =
+            hmac256(b"key", b"The quick brown fox jumps over the lazy dog").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+    }
 
     fn res(p: &str, k: Target) -> Option<String> {
         let path = join("docs", p);
