@@ -122,7 +122,8 @@ function link(
         String(by) +
         " can't block it: that would be a loop",
     );
-  if (IssuesSql.blocksThrough(sql, number, by, Issues.MAX_LOOP_WALK) === "yes")
+  const walk = Issues.MAX_LOOP_WALK;
+  if (IssuesSql.blocksThrough(sql, number, by, walk) === "yes")
     invalid(
       "#" +
         String(number) +

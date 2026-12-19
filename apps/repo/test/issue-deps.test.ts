@@ -167,9 +167,10 @@ describe("issue dependencies", () => {
 
   it("refuses a link that would make a loop, of two issues or through others, and says which", async () => {
     const out = await withCollab((access) => {
-      const [a, b, c, d] = ["a", "b", "c", "d"].map((t) => open(access, t));
-      if (a === undefined || b === undefined || c === undefined || d === undefined)
-        throw new Error("four issues");
+      const a = open(access, "a");
+      const b = open(access, "b");
+      const c = open(access, "c");
+      const d = open(access, "d");
       change(access, a, [b]);
       change(access, b, [c]);
       return {
@@ -182,28 +183,27 @@ describe("issue dependencies", () => {
         beside: change(access, d, [a]).dependencies.totalBlockedBy,
       };
     });
-    expect(out.two).toMatchObject({ status: 422 });
-    expect(JSON.stringify(out.two)).toContain("would be a loop");
-    expect(out.three).toMatchObject({ status: 422 });
-    expect(JSON.stringify(out.three)).toContain("through other issues");
-    expect(out.allOrNone).toMatchObject({ status: 422 });
+    expect(out.two.status).toBe(422);
+    expect(out.two.message).toContain("would be a loop");
+    expect(out.three.status).toBe(422);
+    expect(out.three.message).toContain("through other issues");
+    expect(out.allOrNone.status).toBe(422);
     expect(out.dAfter).toBe(0);
     expect(out.beside).toBe(1);
   });
 
-  it("follows at most MAX_LOOP_WALK issues looking for a loop, and links past them", async () => {
+  it("follows at most MAX_LOOP_WALK issues looking for a loop", async () => {
     const out = await withCollab((access) => {
-      const chain = Array.from({ length: Issues.MAX_LOOP_WALK + 2 }, (_, i) =>
-        open(access, "n" + String(i)),
-      );
+      const walk = Issues.MAX_LOOP_WALK;
+      const chain: number[] = [];
+      for (let i = 0; i < walk + 2; i++) chain.push(open(access, String(i)));
       const { sql } = access.context;
       for (let i = 1; i < chain.length; i++)
         IssuesSql.insertDependency(sql, chain[i] ?? 0, chain[i - 1] ?? 0, T0);
       const first = chain[0] ?? 0;
-      const last = chain.at(-1) ?? 0;
       return {
-        far: IssuesSql.blocksThrough(sql, first, last, Issues.MAX_LOOP_WALK),
-        near: IssuesSql.blocksThrough(sql, first, chain[5] ?? 0, Issues.MAX_LOOP_WALK),
+        far: IssuesSql.blocksThrough(sql, first, chain.at(-1) ?? 0, walk),
+        near: IssuesSql.blocksThrough(sql, first, chain[5] ?? 0, walk),
       };
     });
     expect(out).toEqual({ far: "unknown", near: "yes" });
