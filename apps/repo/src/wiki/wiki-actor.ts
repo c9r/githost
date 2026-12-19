@@ -1,6 +1,6 @@
 // The wiki aspect's queued work: `wiki/sync`, a parent's changed row told to its wiki (wiki-ops.ts),
 // and `wiki/index`, a step of a wiki's index (wiki-index-ops.ts).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import type { IndexMessage } from "./wiki-index-note.ts";
 import * as WikiIndexOps from "./wiki-index-ops.ts";
@@ -17,6 +17,8 @@ async function receiveWikiMessage(
       return WikiOps.syncStep(access.context);
     case "wiki/index":
       return WikiIndexOps.receive(access.context);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
