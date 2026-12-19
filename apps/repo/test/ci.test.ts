@@ -619,6 +619,26 @@ describe("ci checks and statuses", () => {
         })
       ).status,
     ).toBe(422);
+    // An address becomes a link, so only http and https are taken.
+    for (const url of ["javascript:alert(1)", "data:text/html,x", "/run/1"]) {
+      expect(
+        (
+          await post(stub, "/ci/statuses/" + HEAD, {
+            state: "success",
+            targetUrl: url,
+          })
+        ).status,
+      ).toBe(422);
+      expect(
+        (
+          await post(stub, "/ci/checks", {
+            name: "build",
+            headOid: HEAD,
+            detailsUrl: url,
+          })
+        ).status,
+      ).toBe(422);
+    }
     // Past a MiB, the body is refused before it's read whole.
     expect(
       (
