@@ -524,6 +524,11 @@ interface Person {
    * for a person, and on a trimmed page, which hides the org's roles and so the owner's.
    */
   readonly limitedBy: LimitedBy | null;
+  /**
+   * For an organization's agent: the team it's in with the highest role here, where that's above
+   * the agent's own. A team's role doesn't reach an agent, so the page can say why it has less.
+   */
+  readonly teamAbove?: { readonly team: string; readonly role: Role };
 }
 
 /** Who caps an agent's role on a repository, and to what (null: no role). */

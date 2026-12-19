@@ -1767,7 +1767,8 @@ async function people(
     const grant = ReachSql.selectAccess(sql, q.repoId, k.accountId);
     if (grant !== undefined) sources.push({ kind: "direct", role: grant.role });
     // An organization's agent here holds its grant's role, and nothing else gives it one: no team,
-    // no base role. A role added to it directly follows, so its row can say what the grant limited.
+    // no base role. A role added to it directly follows, so its row can say what the grant limited,
+    // and a team of its above that role is named apart, so the row can say it doesn't reach it.
     const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
     if (granted !== undefined) {
       if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
@@ -1778,7 +1779,13 @@ async function people(
       }
       const role = ReachSql.roleAt(granted);
       if (role === null) continue;
+      const teams = sources.filter((x) => x.kind === "team");
+      teams.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
+      const above = teams[0];
       out.push({
+        ...(above?.team !== undefined && ReachSql.rankOf(above.role) > granted
+          ? { teamAbove: { team: above.team, role: above.role } }
+          : {}),
         accountId: k.accountId,
         role,
         sources: [

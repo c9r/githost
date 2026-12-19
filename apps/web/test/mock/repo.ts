@@ -4639,6 +4639,7 @@ const TENANTS: Record<
                   { kind: "grant", role: "read" },
                   { kind: "direct", role: "write" },
                 ],
+                teamAbove: { team: "core", role: "maintain" },
                 refs: null,
                 paths: null,
               },

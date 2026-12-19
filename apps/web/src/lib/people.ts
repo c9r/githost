@@ -36,6 +36,8 @@ export interface Person {
   refs: string[] | undefined;
   /** A direct grant's folders and files; undefined for every path. */
   paths?: string[] | undefined;
+  /** An organization's agent's team whose role is above its own, which doesn't reach agents. */
+  teamAbove?: { team: string; role: ExactRole } | undefined;
 }
 export type GroupKey = ExactRole | "none";
 export interface PeopleGroup {
