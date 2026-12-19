@@ -145,13 +145,13 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     <h2 id="rm-h" class="rm-caption small"><span class="sr-only">Roadmap, showing </span><span data-rm-shown>{rangeLabel(w.start, w.end - 1)}</span></h2>
     <div class="rm-nav">
       <Menu label="Date fields" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
-        <p class="menu-head small">Start date</p>
+        <p class="menu-head small">Bars start on</p>
         <ul class="menu-list">
-          {dated.map((f) => <li><a href={go({ startField: f.fieldId })} aria-current={f.fieldId === settings.startField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
+          {dated.map((f) => <li><a href={go({ startField: f.fieldId })} aria-current={f.fieldId === settings.startField ? "true" : undefined}><span class="rm-check" aria-hidden="true">{f.fieldId === settings.startField && <Icon name="check" />}</span>{f.name}</a></li>)}
         </ul>
-        <p class="menu-head small">Target date</p>
+        <p class="menu-head small">Bars end on</p>
         <ul class="menu-list">
-          {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
+          {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><span class="rm-check" aria-hidden="true">{f.fieldId === settings.targetField && <Icon name="check" />}</span>{f.name}</a></li>)}
         </ul>
         {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet.</p>}
         {can.write && (
@@ -580,6 +580,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-a-bar { position: absolute; inset-block: 0; left: calc(var(--a) * 100%); width: max(calc((var(--b) - var(--a)) * 100%), 6px); border-radius: 3px; background: var(--fg-default); }
   .rm-a-more { border-start-end-radius: 0; border-end-end-radius: 0; }
   .rm-a-edit { grid-area: e; align-self: center; }
+  @media (pointer: coarse) { .rm-a-edit { min-width: 44px; min-height: 44px; } }
   .rm-a-today { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--sheet-inset); font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-accent); }
   .rm-a-today::after { content: ""; flex: 1; height: 2px; background: var(--bg-accent-emphasis); opacity: .8; }
   .rm-a-mile { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--space-2); padding: var(--space-2) var(--sheet-inset); background: var(--bg-subtle); }
