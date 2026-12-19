@@ -926,6 +926,31 @@ pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
 /// under another id and without its settings, plugin or tools.
 const CLAUDE_PROCESSES: [&str; 4] = ["sessions", "daemon", "daemon.lock", "daemon.status.json"];
 
+/// Where a session's clones are made before they're moved into its folder: githostd's, which a session
+/// can't write, and a save leaves out. One made in a session's own files was saved half made, and
+/// again when it was whole.
+fn staging_dir(home: &Path, key: &str) -> PathBuf {
+    home.join("clones").join(key)
+}
+
+/// What a save of a container's agent leaves out of its home folder, `person`; `home` is githostd's.
+fn not_saved(person: &Path, home: &Path) -> Vec<PathBuf> {
+    let mut skip = vec![
+        // Made again by whoever needs them.
+        person.join(".cache"),
+        person.join(".npm/_cacache"),
+        person.join(".claude/plugins/marketplaces"),
+        home.join("tmp"),
+        home.join("clones"),
+        home.join("githostd.sock"),
+        // A person's own sign-in to Claude, where someone signed in here: theirs, and never
+        // githost's to keep. It ends with the container.
+        person.join(".claude/.credentials.json"),
+    ];
+    skip.extend(CLAUDE_PROCESSES.map(|p| person.join(".claude").join(p)));
+    skip
+}
+
 /// In a container, before anything runs: the agent's memory put back (its home folder, which holds
 /// githostd's own), and Claude Code's first-run state for an agent that's new.
 pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
@@ -939,24 +964,12 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         ));
     }
     let processes = CLAUDE_PROCESSES.map(|p| person.join(".claude").join(p));
-    let mut skip = vec![
-        // Made again by whoever needs them.
-        person.join(".cache"),
-        person.join(".npm/_cacache"),
-        person.join(".claude/plugins/marketplaces"),
-        home.join("tmp"),
-        home.join("githostd.sock"),
-        // A person's own sign-in to Claude, where someone signed in here: theirs, and never
-        // githost's to keep. It ends with the container.
-        person.join(".claude/.credentials.json"),
-    ];
-    skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
     // Clones are kept whole (objects and all): a restore from the saved folder takes a minute or
     // two, where one fetched again from githost waits on githost building a pack for it, which took
     // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
     // this are still woken (wake_clones).
-    let mut memory = Memory::new(&person, skip, Box::new(store));
+    let mut memory = Memory::new(&person, not_saved(&person, home), Box::new(store));
     let from = std::time::Instant::now();
     let found = memory
         .restore()
@@ -2137,8 +2150,10 @@ impl Runner {
         private_dir_in(&shm_root(&self.home), key).unwrap_or_else(|| tmp.to_path_buf())
     }
 
-    /// Remove a session's temporary folder, and its secrets' folder on /dev/shm.
+    /// Remove a session's temporary folder, what's left of its clones being made, and its secrets'
+    /// folder on /dev/shm.
     fn remove_tmp(&self, key: &str) {
+        let _ = std::fs::remove_dir_all(staging_dir(&self.home, key));
         let _ = std::fs::remove_dir_all(self.home.join("tmp").join(key));
         let _ = std::fs::remove_dir_all(shm_root(&self.home).join(key));
     }
@@ -3363,12 +3378,13 @@ impl Runner {
         }
     }
 
-    /// One clone for a running session: into githostd's own files for the session, which the session
+    /// One clone for a running session: into githostd's own folder (`staging_dir`), which the session
     /// can't write (in its temporary folder it could change the clone's config while this git, outside
     /// its sandbox, acts on it), then moved into place whole. Tried again when it fails in a way that
     /// may pass, or stalls.
     fn clone_behind(&self, s: &Session, c: &Coming, env: &[(String, String)]) {
-        let staging = self.files_dir(s).join("clones").join(&c.name);
+        let staging =
+            staging_dir(&self.home, s.files_of.as_deref().unwrap_or(&s.session)).join(&c.name);
         let live = || {
             !self.stopping.load(Ordering::Relaxed)
                 && self
@@ -4872,6 +4888,57 @@ fn goal_line(g: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_during_a_clone_carries_none_of_it() {
+        use std::collections::BTreeMap;
+        #[derive(Clone, Default)]
+        struct Stored(Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
+        impl crate::memory::Store for Stored {
+            fn get(&self, name: &str) -> Res<Option<Vec<u8>>> {
+                Ok(self.0.lock().unwrap().get(name).cloned())
+            }
+            fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
+                self.0.lock().unwrap().insert(name.into(), bytes.into());
+                Ok(())
+            }
+            fn delete(&self, name: &str) -> Res<()> {
+                self.0.lock().unwrap().remove(name);
+                Ok(())
+            }
+        }
+        let base = std::env::temp_dir().join(format!("githostd-staging-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let at = |container: &str| {
+            let person = base.join(container);
+            let home = person.join(".githostd");
+            std::fs::create_dir_all(&home).unwrap();
+            (person, home)
+        };
+        let (person, home) = at("first");
+        let half = staging_dir(&home, "s-1").join("big/.git/objects/pack");
+        let files = home.join("sessions/s-1");
+        for d in [&half, &files] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(half.join("tmp_pack_x"), "half a pack").unwrap();
+        std::fs::write(files.join("settings.json"), "{}").unwrap();
+        let store = Stored::default();
+        Memory::new(&person, not_saved(&person, &home), Box::new(store.clone()))
+            .save()
+            .unwrap();
+
+        // The container went midway, and the next one has what was saved.
+        let (person, home) = at("next");
+        assert!(
+            Memory::new(&person, not_saved(&person, &home), Box::new(store))
+                .restore()
+                .unwrap()
+        );
+        assert!(home.join("sessions/s-1/settings.json").is_file());
+        assert!(!home.join("clones").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_codespace_runs_in_its_goal_repositorys_clone() {

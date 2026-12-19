@@ -1312,6 +1312,9 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
         !gus.join("slow").exists(),
         "a clone still coming is in the folder"
     );
+    // It's made where a save doesn't look (`not_saved`) and no session can write.
+    let making = r.home.join("clones/s-gus-1/slow");
+    assert!(making.exists(), "{} isn't there", making.display());
     let told = std::fs::read_to_string(r.home.join("claude/fake/roster.json")).unwrap();
     assert!(
         told.contains("cloning these for you now") && told.contains("slow.git into"),
@@ -1326,6 +1329,7 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
     }
     assert!(gus.join("slow/README.md").exists());
     assert!(!gus.join("slow.clone-failed").exists());
+    assert!(!making.exists());
 }
 
 #[test]
