@@ -3,17 +3,29 @@ import { describe, it } from "node:test";
 import { type Run, keep, standing } from "./keep.ts";
 import { GitHub } from "./watch.ts";
 
+const T0 = Date.parse("2026-12-19T06:00:00Z");
+const at = (minute: number) => new Date(T0 + minute * 60_000).toISOString();
+
+/** A run; one in progress got its machine at `since` (minutes after T0). */
 const run = (
   id: number,
   status: string,
   event = "workflow_dispatch",
   display_title = "watch",
-): Run => ({ id, status, event, display_title });
+  since = 0,
+): Run => ({
+  id,
+  status,
+  event,
+  display_title,
+  run_started_at: status === "queued" ? null : at(since),
+});
 
 void describe("standing", () => {
   const me = { id: 100, event: "workflow_dispatch" };
+  /** Ten minutes after T0, when runs started at T0 have been up long enough. */
   const leaves = (who: typeof me, ...runs: Run[]) =>
-    standing(who, runs).leave !== undefined;
+    standing(who, runs, T0 + 10 * 60_000).leave !== undefined;
 
   void it("leaves for a newer run once it's up, and not before", () => {
     assert.equal(leaves(me, run(101, "in_progress")), true);
@@ -21,6 +33,17 @@ void describe("standing", () => {
     assert.equal(leaves(me, run(101, "queued")), false);
     assert.equal(leaves(me, run(101, "completed")), false);
     assert.equal(leaves(me, run(100, "in_progress")), false, "itself");
+  });
+
+  void it("stays until the newer run has been up long enough to have checked", () => {
+    const newer = [run(101, "in_progress", "push", "watch", 0)];
+    assert.equal(standing(me, newer, T0 + 6 * 60_000).leave, undefined);
+    assert.equal(
+      standing(me, newer, T0 + 6 * 60_000).nextComing,
+      true,
+      "and starts no other meanwhile",
+    );
+    assert.notEqual(standing(me, newer, T0 + 7 * 60_000).leave, undefined);
   });
 
   void it("stays for an older run and for a drill", () => {
@@ -48,12 +71,10 @@ void describe("standing", () => {
   });
 
   void it("knows the next run is coming", () => {
-    assert.equal(standing(me, [run(101, "queued")]).nextComing, true);
-    assert.equal(
-      standing(me, [run(101, "queued", "schedule")]).nextComing,
-      false,
-    );
-    assert.equal(standing(me, [run(101, "completed")]).nextComing, false);
+    const coming = (r: Run) => standing(me, [r], T0).nextComing;
+    assert.equal(coming(run(101, "queued")), true);
+    assert.equal(coming(run(101, "queued", "schedule")), false);
+    assert.equal(coming(run(101, "completed")), false);
   });
 });
 
@@ -100,7 +121,7 @@ void describe("keep", () => {
       everyMs: 5 * MIN,
       handOverMs: 60 * MIN,
       endMs: 90 * MIN,
-      now: () => clock,
+      now: () => T0 + clock,
       sleep: async (ms) => {
         clock += ms;
       },
@@ -113,22 +134,34 @@ void describe("keep", () => {
     const { end, checked, dispatched } = await kept((minute, sent) =>
       sent.length === 0
         ? []
-        : [run(101, minute < 75 ? "queued" : "in_progress")],
+        : [
+            minute < 75
+              ? run(101, "queued")
+              : run(101, "in_progress", "workflow_dispatch", "watch", 75),
+          ],
     );
     assert.equal(end, "left");
     assert.deepEqual(dispatched, [60]);
     assert.deepEqual(
       checked,
-      Array.from({ length: 15 }, (_, i) => i * 5),
-      "also while the next run waits for a machine",
+      Array.from({ length: 17 }, (_, i) => i * 5),
+      "also while the next run waits for a machine, and in its first minutes",
     );
   });
 
   void it("starts another when the next run ended without taking over", async () => {
     const { dispatched } = await kept((_minute, sent) =>
-      sent.map((_at, i) => run(101 + i, i === 0 ? "completed" : "in_progress")),
+      sent.map((minute, i) =>
+        i === 0
+          ? run(101, "completed")
+          : run(101 + i, "in_progress", "workflow_dispatch", "watch", minute),
+      ),
     );
-    assert.deepEqual(dispatched, [60, 65]);
+    assert.deepEqual(
+      dispatched,
+      [60, 65],
+      "the second, and no third while it settles",
+    );
   });
 
   void it("keeps checking while GitHub or a check fails, and says when its time is up", async () => {

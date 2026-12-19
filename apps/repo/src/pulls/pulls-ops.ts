@@ -805,28 +805,33 @@ function moveHead(
         );
       }
     // The feed's synchronize names the revision the push made ("revision N").
-    if (move.forced && row.headOid !== move.head) {
-      const data: Issues.EventData = {
-        event: "head_ref_force_pushed",
-        before: row.headOid,
-        after: move.head,
-      };
-      IssuesSql.insertEvent(sql, move.number, by?.actor ?? null, data, now);
-      IssuesOps.emit(
-        access,
-        by,
-        "pulls.synchronized",
-        pullSubject(move.number),
-        { ...data, revision },
+    const pushed = { before: row.headOid, after: move.head };
+    const event = move.forced ? "head_ref_force_pushed" : "head_ref_pushed";
+    // The timeline's row. A head that stays put (only the base moved) has none.
+    if (row.headOid !== move.head)
+      IssuesSql.insertEvent(
+        sql,
+        move.number,
+        by?.actor ?? null,
+        { event, ...pushed },
         now,
       );
-    } else
+    if (move.forced && row.headOid !== move.head)
       IssuesOps.emit(
         access,
         by,
         "pulls.synchronized",
         pullSubject(move.number),
-        { before: row.headOid, after: move.head, revision },
+        { event, ...pushed, revision },
+        now,
+      );
+    else
+      IssuesOps.emit(
+        access,
+        by,
+        "pulls.synchronized",
+        pullSubject(move.number),
+        { ...pushed, revision },
         now,
       );
     touch(access, move.number, now);

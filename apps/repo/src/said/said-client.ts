@@ -141,8 +141,8 @@ async function getSaid(
 }
 
 /**
- * `GET /statuses/issues`: the titles of the issues statuses named, and whether each is open, as they
- * stand now; at most Said.MAX_ISSUES, and one that isn't there is left out.
+ * `GET /statuses/issues`: the issues and pull requests statuses named, each with its title and state
+ * as it stands now; at most Said.MAX_ISSUES, and one that isn't there is left out.
  */
 async function issuesSaid(
   access: CollabAccess,

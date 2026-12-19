@@ -158,6 +158,31 @@ async function stateAfter(
   }
 }
 
+/**
+ * A merge request the viewer holds, answered by their review, so it closes with it. A request for the
+ * review itself is closed by the review, in its own transaction, and isn't sent. The review is in by
+ * now: what a refusal here says is that, and why the rest wasn't done.
+ */
+async function mergeAnswered(
+  w: Pick<PullWrites, "answerDecision">,
+  form: FormData,
+  event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
+  body: string,
+): Promise<string | undefined> {
+  const held = Number(form.get("merge_request"));
+  if (!(held > 0) || event === "COMMENT") return undefined;
+  try {
+    await w.answerDecision(
+      held,
+      event === "APPROVE" ? "approve" : "feedback",
+      body !== "" ? body : undefined,
+    );
+    return undefined;
+  } catch (e) {
+    return `Your review was sent, but the merge request wasn't answered: ${failure(e)}`;
+  }
+}
+
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
 export async function issueAction(
   w: IssueWrites,
@@ -382,13 +407,7 @@ export async function pullAction(
           event,
           ...(body !== "" ? { body } : {}),
         });
-        const held = Number(form.get("decision"));
-        if (held > 0 && event !== "COMMENT")
-          await w.answerDecision(
-            held,
-            event === "APPROVE" ? "approve" : "feedback",
-            body !== "" ? body : undefined,
-          );
+        const failed = await mergeAnswered(w, form, event, body);
         const sent =
           event === "APPROVE"
             ? "Approved, with your review comments."
@@ -397,6 +416,7 @@ export async function pullAction(
               : "Review sent.";
         return {
           done: r.leftOut === undefined ? sent : `${sent} ${r.leftOut}`,
+          failed,
           anchor: `pullrequestreview-${r.id}`,
         };
       }
@@ -407,15 +427,9 @@ export async function pullAction(
         ...(body !== "" ? { body } : {}),
         head: formText(form, "head"),
       });
-      // A decision the viewer holds on this pull is answered too, so it closes with the review.
-      const held = Number(form.get("decision"));
-      if (held > 0 && event !== "COMMENT")
-        await w.answerDecision(
-          held,
-          event === "APPROVE" ? "approve" : "feedback",
-          body !== "" ? body : undefined,
-        );
+      const failed = await mergeAnswered(w, form, event, body);
       return {
+        failed,
         done:
           event === "APPROVE"
             ? "Approved."

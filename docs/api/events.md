@@ -29,7 +29,8 @@ An answer can be empty before `wait` is up, so ask again rather than take it for
 is a position, not a filter: use it with the same `repo` and `actor` you got it with.
 
 **Paging back.** Without `after`, `older` is where the events before these start; pass it as
-`before` until it is null. A page read with `before` has no `cursor`.
+`before` until it is null. A page can be short, or empty, while `older` goes on. A page read with
+`before` has no `cursor`.
 
 **What you see is decided at each read.** Every event is checked against what you can read now,
 whenever its cursor is from. A repository you have lost shows nothing more, its past events

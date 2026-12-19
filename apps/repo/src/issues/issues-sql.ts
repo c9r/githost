@@ -778,25 +778,34 @@ function selectHeadlines(
   );
 }
 
-/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+/** Each of `numbers`' title and how it stands, in one read. An issue file's number has no row here. */
 function selectTitles(
   sql: SqlStorage,
   numbers: readonly number[],
 ): {
   readonly number: number;
   readonly title: string;
-  readonly open: boolean;
+  readonly isPull: boolean;
+  readonly state: "open" | "closed" | "merged";
 }[] {
   return sql
-    .exec<{ number: number; title: string; state: string }>(
-      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+    .exec<{
+      number: number;
+      title: string;
+      isPull: number;
+      state: string;
+      mergedAt: number | null;
+    }>(
+      "SELECT number, title, is_pull AS isPull, state, merged_at AS mergedAt FROM issues WHERE number IN (SELECT value FROM json_each(?))",
       JSON.stringify(numbers),
     )
     .toArray()
     .map((r) => ({
       number: r.number,
       title: r.title,
-      open: r.state === "open",
+      isPull: r.isPull === 1,
+      state:
+        r.mergedAt !== null ? "merged" : r.state === "open" ? "open" : "closed",
     }));
 }
 

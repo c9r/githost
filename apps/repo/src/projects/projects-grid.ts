@@ -797,7 +797,7 @@ function roadmap(
   const win = query.window;
   const { grid: g, cells } = build({
     ...input,
-    view: { ...view, layout: "roadmap" },
+    // The query says the layout; the view stays as saved, so the page knows it's an unsaved change.
     query: { ...query, layout: "roadmap" },
   });
   const fieldOf = (id: number | null) =>

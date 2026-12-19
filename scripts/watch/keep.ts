@@ -7,7 +7,8 @@
 // starts the next run, and goes on checking until that one is up, however long it waits for a machine.
 //
 // Each time round, before it checks, a run looks at the others (`standing`), so that one is watching:
-//   - it leaves when a newer run is up, whether a push, a person or this script started it;
+//   - it leaves when a newer run has been up for SETTLE_MS, whether a push, a person or this script started it:
+//     long enough to have checked, so new code that fails at once doesn't take the watch's place;
 //   - a run the schedule started is only there in case nobody is watching, so it leaves when anybody else is.
 // Two can overlap for one check. At worst that opens two issues for one outage, and each is closed when it's over.
 
@@ -32,12 +33,17 @@ export interface Run {
   /** What started it: `schedule`, `push` or `workflow_dispatch`. */
   event: string;
   display_title: string;
+  /** When it got a machine (ISO), or null before. */
+  run_started_at?: string | null;
 }
+
+/** How long a newer run is up before an older one leaves it the watch: a round and its retries. */
+export const SETTLE_MS = 7 * 60_000;
 
 export interface Standing {
   /** Why this run should stop watching, when it should. */
   leave: string | undefined;
-  /** A newer run has been started and waits for a machine. */
+  /** A newer run has been started and isn't watching yet: it waits for a machine, or has only just got one. */
   nextComing: boolean;
 }
 
@@ -45,6 +51,7 @@ export interface Standing {
 export function standing(
   me: { id: number; event: string },
   runs: readonly Run[],
+  nowMs: number,
 ): Standing {
   const others = runs.filter(
     (r) =>
@@ -52,7 +59,11 @@ export function standing(
       r.display_title === ORDINARY &&
       r.status !== "completed",
   );
-  const up = others.filter((r) => r.status === "in_progress");
+  const up = others.filter(
+    (r) =>
+      r.status === "in_progress" &&
+      nowMs - Date.parse(r.run_started_at ?? "") >= SETTLE_MS,
+  );
   const watching =
     up.find((r) => r.id > me.id && r.event !== "schedule") ??
     (me.event === "schedule"
@@ -64,8 +75,7 @@ export function standing(
         ? undefined
         : `run ${String(watching.id)} is watching`,
     nextComing: others.some(
-      (r) =>
-        r.id > me.id && r.status !== "in_progress" && r.event !== "schedule",
+      (r) => r.id > me.id && !up.includes(r) && r.event !== "schedule",
     ),
   };
 }
@@ -114,7 +124,7 @@ export async function keep(
       const { workflow_runs: runs } = await o.github.must<{
         workflow_runs: Run[];
       }>("GET", `${path}/runs?per_page=50`);
-      const { leave, nextComing } = standing(o.me, runs);
+      const { leave, nextComing } = standing(o.me, runs, o.now());
       if (leave !== undefined) {
         o.say(`leaving: ${leave}`);
         done = "left";

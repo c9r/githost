@@ -343,7 +343,10 @@ export const events = (): IssueEvent[] => [
   ev(1, rhea, "labeled", { label: { name: "geocoding", color: "1f7a3d" } }),
   ev(2, rhea, "assigned", { assignee: builder }),
   ev(3, builder, "review_requested", { requested_reviewer: sam }),
-  ev(4, builder, "head_ref_force_pushed", { commit_id: sha("9c0d") }),
+  ev(4, builder, "head_ref_force_pushed", {
+    commit_id: sha("9c0d"),
+    before: sha("7b1e"),
+  }),
   ev(5, planner, "renamed", {
     rename: {
       from: "Docs: diacritics",

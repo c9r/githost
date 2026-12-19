@@ -2915,8 +2915,18 @@ describe("what agents said, over HTTP", () => {
       status: 200,
       body: {
         issues: [
-          { issue: { number }, title: "Warm the cache", open: true },
-          { issue: { number: held }, title: "File issues/b.md", open: true },
+          {
+            issue: { number },
+            title: "Warm the cache",
+            isPull: false,
+            state: "open",
+          },
+          {
+            issue: { number: held },
+            title: "File issues/b.md",
+            isPull: false,
+            state: "open",
+          },
           { issue: { path: "issues/a.md" }, title: "File issues/a.md" },
         ],
       },
@@ -2927,7 +2937,14 @@ describe("what agents said, over HTTP", () => {
     });
     const one = `/statuses/issues?number=${String(number)}`;
     expect((await call(stub, MEMBER, "GET", one)).body).toEqual({
-      issues: [{ issue: { number }, title: "Warm it at night", open: false }],
+      issues: [
+        {
+          issue: { number },
+          title: "Warm it at night",
+          isPull: false,
+          state: "closed",
+        },
+      ],
     });
     expect((await call(stub, OTHER, "GET", one)).status).toBe(404);
     expect((await call(stub, MEMBER, "GET", "/statuses/issues")).status).toBe(
