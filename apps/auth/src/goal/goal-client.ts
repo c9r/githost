@@ -80,4 +80,33 @@ async function callGoal(
   return response.json<Goal.View>();
 }
 
-export { callGoal, claimGoal, getGoal, goalHistory, setGoal };
+/** `POST /goal/turn`: the agent's own turn ended; its goal as it stands. */
+async function endTurn(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Goal.TurnBody,
+): Promise<Goal.Turn> {
+  const response = await Client.callAccount(access, ref, "POST", "/goal/turn", {
+    json: body,
+  });
+  return response.json<Goal.Turn>();
+}
+
+/** `POST /goal/rest`: the agent rests, its goal unmet. */
+async function restOnGoal(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Goal.RestBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/goal/rest", { json: body });
+}
+
+export {
+  callGoal,
+  claimGoal,
+  endTurn,
+  getGoal,
+  goalHistory,
+  restOnGoal,
+  setGoal,
+};

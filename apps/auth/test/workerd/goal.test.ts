@@ -14,6 +14,7 @@ import { AccountDomain } from "../../src/account/account-domain.ts";
 import type * as Goal from "../../src/goal/goal.ts";
 import * as GoalOps from "../../src/goal/goal-ops.ts";
 import * as GoalSql from "../../src/goal/goal-sql.ts";
+import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Who } from "../fixtures/fixture.ts";
@@ -111,6 +112,31 @@ const start = async (goal: unknown): Promise<void> => {
   expect(answer.status, JSON.stringify(answer.body)).toBe(202);
   await runDurableObjectAlarm(stubOf("agent"));
 };
+const turn = (nudged: Goal.TurnBody["nudged"], as: As = "agent") =>
+  call(as, "POST", "/goal/turn", { nudged });
+const rest = (more: object, as: As = "agent") =>
+  call(as, "POST", "/goal/rest", { version: 1, as: "idle", ...more });
+const goalState = () => inAgent((c) => GoalSql.select(c.sql, AGENT)?.state);
+const lastRest = () =>
+  inAgent((c) => {
+    const session = SessionSql.selectLive(c.sql, AGENT);
+    return session === undefined ? null : GoalSql.selectRest(c.sql, session);
+  });
+const wakesQueued = () =>
+  inAgent((c) =>
+    c.sql
+      .exec<{ scheduled: number }>(
+        "SELECT scheduled FROM actor_queue WHERE type = 'session/rested'",
+      )
+      .toArray()
+      .map((r) => r.scheduled),
+  );
+const moveTo = (state: "running" | "asleep") =>
+  inAgent((c) => {
+    const session = SessionSql.selectLive(c.sql, AGENT);
+    if (session === undefined) throw new Error("no live session");
+    SessionSql.move(c.sql, session, state, Date.now(), {});
+  });
 const live = () => inAgent((c) => SessionSql.selectLive(c.sql, AGENT));
 
 beforeEach(async () => {
@@ -319,6 +345,90 @@ describe("an agent's goal", () => {
     expect(GoalOps.standsOver(chain, 11, b)).toBe(true);
   });
 
+  it("goes idle when the agent rests on nothing, and whoever set it hears once", async () => {
+    await start(null);
+    await set();
+    const heard = async (): Promise<number> => {
+      await runDurableObjectAlarm(stubOf("agent"));
+      const sent = await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person));
+      return sent.filter((s) => /goal (is )?unmet/.test(JSON.stringify(s.body)))
+        .length;
+    };
+    expect((await rest({}, "person")).status).toBe(403);
+    expect((await turn(null, "person")).status).toBe(403);
+    expect((await turn(null)).body).toEqual({
+      goal: {
+        sentence: WORDS.sentence,
+        issue: null,
+        version: 1,
+        state: "working",
+      },
+    });
+    // Waiting on something, or said of a goal since changed: still working, and nobody hears.
+    expect((await rest({ as: "waiting", on: ["check"] })).status).toBe(204);
+    expect((await rest({ version: 9 })).status).toBe(204);
+    expect(await goalState()).toBe("working");
+    expect(await lastRest()).toMatchObject({ as: "waiting", on: ["check"] });
+    await rest({});
+    await rest({});
+    expect(await goalState()).toBe("idle");
+    expect(await heard()).toBe(1);
+    // Its next turn works on it again, so the next stop is said too.
+    expect((await turn({ usedTool: true })).body).toMatchObject({
+      goal: { state: "working" },
+    });
+    await turn({ usedTool: false });
+    await rest({ as: "stalled" });
+    expect(await heard()).toBe(2);
+    expect(
+      await inAgent((c) =>
+        c.sql.exec("SELECT nudges, nudgesWorked FROM GoalRest").one(),
+      ),
+    ).toEqual({ nudges: 2, nudgesWorked: 1 });
+    expect((await rest({ on: ["Lunch!"] })).status).toBe(422);
+    await set(null);
+    expect((await turn(null)).body).toEqual({ goal: null });
+  });
+
+  it("wakes an asleep session at the time its newest rest asked for, and no other", async () => {
+    await start(null);
+    await set();
+    const later = Date.now() + 3_600_000;
+    await rest({ as: "waiting", on: ["wake"], wakeAt: later });
+    const first = await lastRest();
+    await rest({ as: "waiting", on: ["wake"], wakeAt: later });
+    expect(await lastRest()).toEqual(first);
+    await rest({ as: "waiting", on: ["wake"], wakeAt: later + 1 });
+    expect(await wakesQueued()).toEqual([later + 1]);
+    const fire = (wakeAt: number) =>
+      runInDurableObject(stubOf("agent"), async (instance) => {
+        if (
+          !(instance instanceof AccountDomain) ||
+          instance.context === undefined
+        )
+          throw new Error("no context");
+        const { context } = instance;
+        const session = SessionSql.selectLive(context.sql, AGENT)?.id ?? "";
+        await SessionOps.tellRested(context, { session, wakeAt });
+      });
+    const woken = async (): Promise<number> =>
+      (await sentTo(env.RunnerQueueDomain, "rr1")).filter((s) =>
+        JSON.stringify(s.body).includes('"kind":"wake"'),
+      ).length;
+    // Running, its own timer does it.
+    await moveTo("running");
+    await fire(later + 1);
+    expect(await woken()).toBe(0);
+    await moveTo("asleep");
+    await fire(later);
+    expect(await woken()).toBe(0);
+    await fire(later + 1);
+    expect(await woken()).toBe(1);
+    // A rest that asks for none takes back the one before.
+    await rest({ as: "waiting", on: ["review"] });
+    expect(await wakesQueued()).toEqual([]);
+  });
+
   it("writes two rows for each act", async () => {
     const rows = await inAgent((c) => {
       const spent: number[] = [0];
@@ -354,5 +464,66 @@ describe("an agent's goal", () => {
       return spent;
     });
     expect(rows).toEqual([2, 2, 2]);
+  });
+
+  it("keeps each act's whole request within its rows", async () => {
+    // Every statement the object runs while one request is answered, as Cloudflare bills them.
+    let cursors: { rowsRead: number; rowsWritten: number }[] = [];
+    await runInDurableObject(stubOf("agent"), (instance, state) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const sql = instance.context?.sql ?? state.storage.sql;
+      const exec = sql.exec.bind(sql);
+      Object.defineProperty(sql, "exec", {
+        configurable: true,
+        value: (query: string, ...bindings: unknown[]) => {
+          const cursor = exec(query, ...bindings);
+          cursors.push(cursor);
+          return cursor;
+        },
+      });
+    });
+    const rowsOf = async (act: () => Promise<{ status: number }>) => {
+      cursors = [];
+      const { status } = await act();
+      expect(status).toBeLessThan(300);
+      return [
+        cursors.reduce((n, c) => n + c.rowsRead, 0),
+        cursors.reduce((n, c) => n + c.rowsWritten, 0),
+      ] as const;
+    };
+    await set();
+    const spent = {
+      set: await rowsOf(() => set({ ...WORDS, sentence: "Keep it green" })),
+      claim: await rowsOf(() => claim()),
+      call: await rowsOf(() => judge("not_yet")),
+    };
+    await start(null);
+    await moveTo("running");
+    await turn(null);
+    const waiting = { version: 2, as: "waiting", on: ["review"] };
+    const turns = {
+      plain: await rowsOf(() => turn(null)),
+      rest: await rowsOf(() => rest(waiting)),
+      again: await rowsOf(() => rest(waiting)),
+    };
+    // A plain turn reads the goal and writes nothing: what it reads is what any request here does.
+    const floor = turns.plain[0];
+    const past = Object.fromEntries(
+      Object.entries({ ...spent, ...turns }).map(([act, [read, written]]) => [
+        act,
+        [read - floor, written],
+      ]),
+    );
+    // An act's own rows are two. A set and a call are audited too (12), and a claim queues the word
+    // to whoever set the goal (3).
+    expect(past).toEqual({
+      set: [23, 14],
+      claim: [13, 5],
+      call: [27, 14],
+      plain: [0, 0],
+      rest: [2, 1],
+      again: [2, 0],
+    });
   });
 });

@@ -119,6 +119,29 @@ interface GoalCallBody {
   readonly version: number | null;
 }
 
+/** POST /goal/turn: a turn of the agent's ended; `nudged` when it followed a nudge. */
+interface GoalTurnBody {
+  readonly nudged: { readonly usedTool: boolean } | null;
+}
+
+interface GoalTurn {
+  readonly goal: {
+    readonly sentence: string;
+    readonly issue: GoalIssue | null;
+    readonly version: number;
+    readonly state: Exclude<GoalState, "done" | "cleared">;
+  } | null;
+}
+
+/** POST /goal/rest: it rests, its goal unmet. */
+interface GoalRestBody extends Pick<
+  Session.Rest,
+  "as" | "on" | "personOnly" | "wakeAt"
+> {
+  /** The goal's version it rested on. */
+  readonly version: number;
+}
+
 /** GET /goal. */
 interface GoalView {
   /** Null when it has none now: never set, cleared, or called done. */
@@ -191,7 +214,10 @@ export type {
   GoalHistory as History,
   GoalIssue as Issue,
   GoalLastCall as LastCall,
+  GoalRestBody as RestBody,
   GoalSetBody as SetBody,
+  GoalTurn as Turn,
+  GoalTurnBody as TurnBody,
   GoalState as State,
   GoalVal as Val,
   GoalVerdict as Verdict,

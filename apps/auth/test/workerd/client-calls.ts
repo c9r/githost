@@ -639,6 +639,10 @@ const CALLS = {
     }),
   "POST /goal/claim": (f: Fixture<Goal.ClaimBody, unknown>, sent: Sent[]) =>
     GoalClient.claimGoal(account(f, sent), refOf(f), f.body),
+  "POST /goal/turn": (f: Fixture<Goal.TurnBody, unknown>, sent: Sent[]) =>
+    GoalClient.endTurn(account(f, sent), refOf(f), f.body),
+  "POST /goal/rest": (f: Fixture<Goal.RestBody, unknown>, sent: Sent[]) =>
+    GoalClient.restOnGoal(account(f, sent), refOf(f), f.body),
   "POST /goal/calls": (f: Fixture<Goal.CallBody, unknown>, sent: Sent[]) =>
     GoalClient.callGoal(account(f, sent), refOf(f), f.body),
   "PUT /session/goal": (

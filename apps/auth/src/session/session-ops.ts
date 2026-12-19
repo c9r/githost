@@ -1290,6 +1290,7 @@ async function startAs(
     enqueuePrepare(context, ref.id, 0, now);
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
+    GoalSql.forgetRests(sql, accountId, pruned.ids);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     const lifted = StopOps.lift(context, ref.id);
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
@@ -3718,18 +3719,10 @@ async function tellWaited(
   }
   // The wait stays on the session until it runs (its running move clears it), so that move is said
   // to be back at work. Past `until`, it no longer holds a wake.
-  const over = (): void => SessionSql.setWaitsUntil(context.sql, live, null);
-  try {
-    const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
-    if (budget.spentAt !== null) return over();
-    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
-      id: agent.accountId,
-      login: agent.login,
-    });
-  } catch (error) {
-    console.error("session/waited: waking", agent.accountId, error);
-    if (error instanceof HttpError && error.status < 500) return over();
-    const attempt = (message.attempt ?? 0) + 1;
+  const attempt = (message.attempt ?? 0) + 1;
+  const woken = await wakeFromQueue(context, live, "session/waited");
+  if (woken === "refused") SessionSql.setWaitsUntil(context.sql, live, null);
+  if (woken === "later")
     QueueSql.enqueue(
       context.sql,
       { type: "session/waited", session: live.id, attempt },
@@ -3738,7 +3731,103 @@ async function tellWaited(
         scheduled: now + Session.listedRetryMs(attempt),
       },
     );
+}
+
+/**
+ * Wake an asleep session from the agent's own queue, as itself, unless its budget is spent (2 calls at
+ * most, the wake among them). `later`: it may pass when tried again.
+ */
+async function wakeFromQueue(
+  context: Account.Context,
+  live: Session.Val,
+  what: string,
+): Promise<"woken" | "refused" | "later"> {
+  const agent = context.entity;
+  try {
+    const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
+    if (budget.spentAt !== null) return "refused";
+    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
+      id: agent.accountId,
+      login: agent.login,
+    });
+    return "woken";
+  } catch (error) {
+    console.error(what + ": waking", agent.accountId, error);
+    return error instanceof HttpError && error.status < 500
+      ? "refused"
+      : "later";
   }
+}
+
+/**
+ * Keep a session's rest, and the wake it asked for in place of any it asked for before. The same rest
+ * said again is the one it has: since when it began, and no row written. Call it in a transaction.
+ */
+function keepRest(
+  context: Account.Context,
+  live: Session.Ref,
+  rest: Omit<Session.Rest, "wakeMessage">,
+): void {
+  const { sql } = context;
+  const before = GoalSql.selectRest(sql, live);
+  const same = (of: Omit<Session.Rest, "wakeMessage">): string =>
+    JSON.stringify([of.as, of.on, of.personOnly, of.wakeAt]);
+  if (before !== null && same(before) === same(rest)) return;
+  if (before !== null && before.wakeMessage !== null)
+    QueueSql.delete(sql, { messageId: before.wakeMessage });
+  const wakeMessage =
+    rest.wakeAt === null
+      ? null
+      : QueueSql.enqueue(
+          sql,
+          { type: "session/rested", session: live.id, wakeAt: rest.wakeAt },
+          { priority: Queue.PRIORITY_FOREGROUND, scheduled: rest.wakeAt },
+        ).messageId;
+  GoalSql.setRest(sql, live, { ...rest, wakeMessage });
+}
+
+/**
+ * The time a session asked to be woken at has come (session/rested): woken if it's asleep, since the
+ * harness's own timer died with its process. Running, that timer does it; on its owner's Claude limit,
+ * the limit's reset does (session/waited).
+ */
+async function tellRested(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly wakeAt: number;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const { sql, entity } = context;
+  const live = SessionSql.selectLive(sql, entity.accountId);
+  const now = Date.now();
+  if (
+    entity.type !== "Bot" ||
+    live === undefined ||
+    live.id !== message.session ||
+    live.state !== "asleep" ||
+    (live.waitsUntil !== null && live.waitsUntil > now) ||
+    StopOps.markOf(context) !== undefined ||
+    GoalSql.selectRest(sql, live)?.wakeAt !== message.wakeAt
+  )
+    return;
+  if ((await wakeFromQueue(context, live, "session/rested")) !== "later")
+    return;
+  const attempt = (message.attempt ?? 0) + 1;
+  QueueSql.enqueue(
+    sql,
+    {
+      type: "session/rested",
+      session: live.id,
+      wakeAt: message.wakeAt,
+      attempt,
+    },
+    {
+      priority: Queue.PRIORITY_FOREGROUND,
+      scheduled: now + Session.listedRetryMs(attempt),
+    },
+  );
 }
 
 /**
@@ -4192,6 +4281,8 @@ export {
   startOf,
   sessionToken,
   followGoal,
+  keepRest,
+  tellRested,
   isFinalRefusal,
   refreshAgent,
   requireMayRun,

@@ -3,11 +3,14 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/goal/0001-initial.sql";
+import migration0002 from "../../migrations/goal/0002-rest.sql";
+import type * as Session from "../session/session.ts";
 import type * as Goal from "./goal.ts";
 
 /** The goal aspect's migrations, spread into the Domain's list. Append only. */
 const goalMigrations: readonly Migration[] = [
   { aspect: "goal", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "goal", version: 2, name: "rest", sql: migration0002 },
 ];
 
 type GoalRow = {
@@ -133,6 +136,80 @@ function move(
   );
 }
 
+/** The goal held is worked on, or idle: no act of anyone's, so none is written. */
+function setState(
+  sql: SqlStorage,
+  accountId: number,
+  state: "working" | "idle",
+  now: number,
+): void {
+  sql
+    .exec(
+      "UPDATE Goal SET state = ?, stateAt = ? WHERE accountId = ? RETURNING accountId",
+      state,
+      now,
+      accountId,
+    )
+    .one();
+}
+
+/** Count a nudge the session's last turn followed, and whether work came of it. */
+function countNudge(sql: SqlStorage, ref: Session.Ref, worked: boolean): void {
+  sql
+    .exec(
+      "INSERT INTO GoalRest (accountId, session, nudges, nudgesWorked) VALUES (?1, ?2, 1, ?3) " +
+        "ON CONFLICT (accountId, session) DO UPDATE SET nudges = nudges + 1, " +
+        "nudgesWorked = nudgesWorked + ?3 RETURNING session",
+      ref.accountId,
+      ref.id,
+      worked ? 1 : 0,
+    )
+    .one();
+}
+
+/** The session's last rest; null before one. */
+function selectRest(sql: SqlStorage, ref: Session.Ref): Session.Rest | null {
+  const text = sql
+    .exec<{ rest: string | null }>(
+      "SELECT rest FROM GoalRest WHERE accountId = ? AND session = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0]?.rest;
+  if (text === null || text === undefined) return null;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- setRest wrote it from a Rest
+  return JSON.parse(text) as Session.Rest;
+}
+
+/** The rows of sessions no longer kept (SessionSql.prune), in one statement. */
+function forgetRests(
+  sql: SqlStorage,
+  accountId: number,
+  sessions: readonly string[],
+): void {
+  if (sessions.length === 0) return;
+  sql
+    .exec(
+      "DELETE FROM GoalRest WHERE accountId = ? AND session IN (SELECT value FROM json_each(?)) " +
+        "RETURNING session",
+      accountId,
+      JSON.stringify(sessions),
+    )
+    .toArray();
+}
+
+function setRest(sql: SqlStorage, ref: Session.Ref, rest: Session.Rest): void {
+  sql
+    .exec(
+      "INSERT INTO GoalRest (accountId, session, rest) VALUES (?1, ?2, ?3) " +
+        "ON CONFLICT (accountId, session) DO UPDATE SET rest = ?3 RETURNING session",
+      ref.accountId,
+      ref.id,
+      JSON.stringify(rest),
+    )
+    .one();
+}
+
 /** Clear the goal it has, and say so in its history. */
 function clear(sql: SqlStorage, accountId: number, act: ActBy): Goal.Val {
   const goal = move(sql, accountId, "cleared", null, act.now);
@@ -233,4 +310,9 @@ export {
   select,
   selectActs,
   set,
+  setState,
+  countNudge,
+  forgetRests,
+  selectRest,
+  setRest,
 };
